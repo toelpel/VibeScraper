@@ -1,0 +1,674 @@
+<script setup lang="ts">
+import {
+  CHAIN_META,
+  ROOM_SPECS,
+  STARTER_ROOM_KINDS,
+  TECH_NODES,
+  computeTechModifiers,
+  costMulFor,
+  isRoomUnlocked,
+  synergiesForKind,
+  type RoomKind,
+  type SynergyChain,
+  type SynergyRule,
+} from "@vibescraper/shared";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useBuildStore } from "../stores/build.js";
+import { useGameStore } from "../stores/game.js";
+import { useUiStore } from "../stores/ui.js";
+
+const build = useBuildStore();
+const game = useGameStore();
+const ui = useUiStore();
+
+const techMods = computed(() => computeTechModifiers(game.state.unlockedNodes ?? []));
+
+/** Find the tech node (if any) that gates the given room — used for tooltips and locked-state hints. */
+function nodeUnlockingRoom(kind: RoomKind): { id: string; title: string } | null {
+  for (const node of TECH_NODES) {
+    for (const eff of node.effects) {
+      if (eff.kind === "unlock-room" && eff.room === kind) {
+        return { id: node.id, title: node.title };
+      }
+    }
+  }
+  return null;
+}
+
+const STORAGE_KEY = "vibescraper:build-menu-collapsed";
+const collapsed = ref<boolean>(false);
+try {
+  collapsed.value = localStorage.getItem(STORAGE_KEY) === "1";
+} catch {
+  /* storage unavailable */
+}
+
+function toggle() {
+  collapsed.value = !collapsed.value;
+  try {
+    localStorage.setItem(STORAGE_KEY, collapsed.value ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+function onKey(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+  if (e.key === "b" || e.key === "B") {
+    toggle();
+  }
+}
+
+onMounted(() => window.addEventListener("keydown", onKey));
+onUnmounted(() => window.removeEventListener("keydown", onKey));
+
+const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string }> = {
+  lobby: { label: "Lobby", desc: "Eingang, Basis des Towers", category: "Basis" },
+  "elevator-shaft": { label: "Aufzug", desc: "Vertikaler Transport", category: "Transport" },
+  stairs: { label: "Treppe", desc: "Günstig, langsam", category: "Transport" },
+  office: { label: "Büro", desc: "Einnahme durch Miete", category: "Gewerbe" },
+  condo: { label: "Condo", desc: "Wohnen auf Niveau", category: "Wohnen" },
+  shop: { label: "Shop", desc: "Zieht Kundschaft", category: "Gewerbe" },
+  restaurant: { label: "Restaurant", desc: "Gastronomie", category: "Gewerbe" },
+  housekeeping: { label: "Housekeeping", desc: "Service", category: "Service" },
+  security: { label: "Security", desc: "Sicherheit", category: "Service" },
+  hotel: { label: "Hotel", desc: "Übernachtung", category: "Wohnen" },
+  cinema: { label: "Kino", desc: "Entertainment, 5 Zellen", category: "Entertainment" },
+  "party-hall": { label: "Ballroom", desc: "Grosse Events", category: "Entertainment" },
+  metro: { label: "Metro", desc: "Untergrund-Anbindung", category: "Transport" },
+  cathedral: { label: "Cathedral", desc: "5★ Ziel", category: "Special" },
+  "rooftop-garden": {
+    label: "Rooftop-Garten",
+    desc: "Grüne Oase, eco Vibe",
+    category: "Amenities",
+  },
+  coworking: {
+    label: "Coworking",
+    desc: "Flexibles Arbeiten, Community",
+    category: "Gewerbe",
+  },
+  "data-center": {
+    label: "Datacenter",
+    desc: "Server und Cooling",
+    category: "Gewerbe",
+  },
+  "ev-charger": {
+    label: "EV-Charger",
+    desc: "Schnellladen für Autos",
+    category: "Transport",
+  },
+  warehouse: {
+    label: "Lager",
+    desc: "Versorgt Gewerbe, schlechtere Atmosphäre",
+    category: "Service",
+  },
+  gym: {
+    label: "Fitness",
+    desc: "Steigert Bewohner-Zufriedenheit",
+    category: "Amenities",
+  },
+  cafe: {
+    label: "Café",
+    desc: "Tagesgastro, beliebt bei Bewohnern",
+    category: "Gewerbe",
+  },
+  library: {
+    label: "Bibliothek",
+    desc: "Kultur-Anker, leise, charmant",
+    category: "Amenities",
+  },
+  clinic: {
+    label: "Klinik",
+    desc: "Medizinische Versorgung, Bewohner-Plus",
+    category: "Service",
+  },
+};
+
+/**
+ * Icon glyph per room kind. Emoji-first because they render instantly across
+ * all platforms and need no asset pipeline. The build toolbar leans on these
+ * to stay scan-friendly even with 25+ rooms.
+ */
+const ICON: Record<RoomKind, string> = {
+  lobby: "🏛",
+  office: "💼",
+  condo: "🏠",
+  hotel: "🏨",
+  restaurant: "🍽",
+  cafe: "☕",
+  shop: "🛍",
+  cinema: "🎬",
+  "party-hall": "🎉",
+  housekeeping: "🧺",
+  security: "🛡",
+  gym: "🏋",
+  library: "📚",
+  clinic: "🏥",
+  "rooftop-garden": "🌿",
+  coworking: "💻",
+  "data-center": "🖥",
+  "ev-charger": "⚡",
+  warehouse: "📦",
+  stairs: "🪜",
+  "elevator-shaft": "🛗",
+  metro: "🚇",
+  cathedral: "⛪",
+};
+
+const SHORT: Record<RoomKind, string> = {
+  lobby: "Lobby",
+  office: "Büro",
+  condo: "Condo",
+  hotel: "Hotel",
+  restaurant: "Restaurant",
+  shop: "Shop",
+  housekeeping: "Housekeeping",
+  security: "Security",
+  cinema: "Kino",
+  "party-hall": "Ballroom",
+  metro: "Metro",
+  cathedral: "Cathedral",
+  stairs: "Treppe",
+  "elevator-shaft": "Aufzug",
+  "rooftop-garden": "Garten",
+  coworking: "Coworking",
+  "data-center": "Datacenter",
+  "ev-charger": "EV-Charger",
+  warehouse: "Lager",
+  gym: "Fitness",
+  cafe: "Café",
+  library: "Bibliothek",
+  clinic: "Klinik",
+};
+
+const byCategory = computed(() => {
+  const groups = new Map<string, Array<{ kind: RoomKind; label: string; desc: string }>>();
+  for (const kindStr of Object.keys(ROOM_SPECS)) {
+    const kind = kindStr as RoomKind;
+    const d = DISPLAY[kind];
+    if (!d) continue;
+    if (!groups.has(d.category)) groups.set(d.category, []);
+    groups.get(d.category)!.push({ kind, label: d.label, desc: d.desc });
+  }
+  return [...groups.entries()];
+});
+
+function effectiveCost(kind: RoomKind): number {
+  return Math.round(ROOM_SPECS[kind].cost * costMulFor(techMods.value, kind));
+}
+function isAffordable(kind: RoomKind) {
+  return game.state.cash >= effectiveCost(kind);
+}
+function isUnlocked(kind: RoomKind) {
+  return isRoomUnlocked(game.state.unlockedNodes ?? [], kind);
+}
+function isStarter(kind: RoomKind) {
+  return STARTER_ROOM_KINDS.has(kind);
+}
+function fmt(v: number) {
+  if (v >= 10_000_000) return `$${(v / 1_000_000).toFixed(0)}M`;
+  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `$${Math.round(v / 1_000)}k`;
+  return `$${v}`;
+}
+function pick(kind: RoomKind) {
+  if (!isUnlocked(kind)) {
+    // Locked? Send the player to the tech tree so they can do something about it.
+    ui.openTechTree();
+    return;
+  }
+  build.select(build.selected === kind ? null : kind);
+}
+function cancel() {
+  build.select(null);
+}
+
+// ─────────────────── Synergy preview ───────────────────
+// Non-zero count badge per build-item, plus a hover tooltip with full info.
+
+function synergyCount(kind: RoomKind): number {
+  const s = synergiesForKind(kind);
+  return s.receives.length + s.grants.length;
+}
+
+const hoveredKind = ref<RoomKind | null>(null);
+const tooltipY = ref<number>(0);
+const TOOLTIP_HEIGHT = 380; // approx max; clamp positions to viewport
+
+function onItemEnter(kind: RoomKind, ev: Event) {
+  hoveredKind.value = kind;
+  const target = ev.currentTarget as HTMLElement | null;
+  if (!target) return;
+  const rect = target.getBoundingClientRect();
+  const desired = rect.top;
+  // Clamp so tooltip stays inside viewport
+  const max = Math.max(8, window.innerHeight - TOOLTIP_HEIGHT - 16);
+  tooltipY.value = Math.max(8, Math.min(desired, max));
+}
+function onItemLeave() {
+  hoveredKind.value = null;
+}
+
+interface ChainGroup {
+  chain: SynergyChain;
+  meta: { label: string; color: string; blurb: string };
+  items: Array<{
+    pct: number;
+    happy: number;
+    label: string;
+    other: string;
+    tip: string;
+  }>;
+}
+
+function groupByChain(rules: SynergyRule[], dir: "receives" | "grants"): ChainGroup[] {
+  const map = new Map<SynergyChain, SynergyRule[]>();
+  for (const r of rules) {
+    const arr = map.get(r.chain) ?? [];
+    arr.push(r);
+    map.set(r.chain, arr);
+  }
+  const result: ChainGroup[] = [];
+  for (const [chain, list] of map.entries()) {
+    result.push({
+      chain,
+      meta: CHAIN_META[chain],
+      items: list.map((r) => ({
+        pct: Math.round((r.rentMul - 1) * 100),
+        happy: r.happinessBonus ?? 0,
+        label: r.label,
+        other: dir === "receives" ? SHORT[r.source] : SHORT[r.beneficiary],
+        tip: r.tip,
+      })),
+    });
+  }
+  // Stable order: positive chains first, noise last.
+  const order: SynergyChain[] = [
+    "logistics",
+    "tech",
+    "hospitality",
+    "entertainment",
+    "transport",
+    "wellness",
+    "service",
+    "noise",
+  ];
+  result.sort((a, b) => order.indexOf(a.chain) - order.indexOf(b.chain));
+  return result;
+}
+
+const tooltipInfo = computed(() => {
+  const k = hoveredKind.value;
+  if (!k) return null;
+  const display = DISPLAY[k];
+  const spec = ROOM_SPECS[k];
+  const syn = synergiesForKind(k);
+  const eff = effectiveCost(k);
+  const techLock = !isStarter(k) && !isUnlocked(k) ? nodeUnlockingRoom(k) : null;
+  return {
+    kind: k,
+    label: display.label,
+    desc: display.desc,
+    cost: spec.cost,
+    effectiveCost: eff,
+    discounted: eff < spec.cost,
+    width: spec.width,
+    height: spec.height,
+    minStars: spec.minStars,
+    unlocked: isUnlocked(k),
+    techLock,
+    receives: groupByChain(syn.receives, "receives"),
+    grants: groupByChain(syn.grants, "grants"),
+    hasAny: syn.receives.length + syn.grants.length > 0,
+  };
+});
+
+</script>
+
+<template>
+  <button
+    v-if="collapsed"
+    class="build-menu__rail"
+    title="Bau-Menü öffnen (B)"
+    @click="toggle"
+  >
+    <span class="build-menu__rail-icon">▤</span>
+    <span class="build-menu__rail-label">BAU</span>
+  </button>
+  <aside v-else class="build-menu">
+    <header class="build-menu__header">
+      <span class="build-menu__title">BAU</span>
+      <div class="build-menu__header-actions">
+        <button v-if="build.selected" class="build-menu__cancel" @click="cancel">abbrechen</button>
+        <button class="build-menu__collapse" title="Einklappen (B)" @click="toggle">›</button>
+      </div>
+    </header>
+    <div class="build-menu__scroll">
+      <section v-for="[cat, rooms] in byCategory" :key="cat" class="build-menu__group">
+        <h4 class="build-menu__category">{{ cat }}</h4>
+        <div class="build-menu__grid">
+          <button
+            v-for="room in rooms"
+            :key="room.kind"
+            :class="[
+              'build-tile',
+              { 'build-tile--active': build.selected === room.kind },
+              { 'build-tile--locked': !isUnlocked(room.kind) },
+              { 'build-tile--poor': isUnlocked(room.kind) && !isAffordable(room.kind) },
+            ]"
+            :aria-label="`${room.label} — ${fmt(effectiveCost(room.kind))}`"
+            @click="pick(room.kind)"
+            @mouseenter="onItemEnter(room.kind, $event)"
+            @mouseleave="onItemLeave"
+            @focus="onItemEnter(room.kind, $event)"
+            @blur="onItemLeave"
+          >
+            <span class="build-tile__icon" aria-hidden="true">{{ ICON[room.kind] }}</span>
+            <span
+              v-if="!isUnlocked(room.kind)"
+              class="build-tile__overlay"
+              title="Tech-Tree öffnen"
+            >⚛</span>
+            <span
+              v-else
+              class="build-tile__cost"
+              :class="{ 'build-tile__cost--discounted': effectiveCost(room.kind) < ROOM_SPECS[room.kind].cost }"
+            >{{ fmt(effectiveCost(room.kind)) }}</span>
+            <span
+              v-if="synergyCount(room.kind) > 0"
+              class="build-tile__syn-badge"
+              :title="`${synergyCount(room.kind)} Synergien`"
+            >⚡</span>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Synergy tooltip — anchored to the LEFT of the build menu -->
+    <aside
+      v-if="tooltipInfo"
+      class="syn-tip"
+      :style="{ top: tooltipY + 'px' }"
+      role="tooltip"
+    >
+      <header class="syn-tip__head">
+        <div class="syn-tip__title">{{ tooltipInfo.label }}</div>
+        <div class="syn-tip__meta">
+          <span>{{ tooltipInfo.width }}×{{ tooltipInfo.height }}</span>
+          <span>·</span>
+          <span class="syn-tip__cost">
+            <s v-if="tooltipInfo.discounted" class="syn-tip__cost-strike">${{ tooltipInfo.cost.toLocaleString("en-US") }}</s>
+            <span :class="{ 'syn-tip__cost--good': tooltipInfo.discounted }">${{ tooltipInfo.effectiveCost.toLocaleString("en-US") }}</span>
+          </span>
+          <span v-if="tooltipInfo.techLock">
+            ·
+            <span class="syn-tip__lock">⚛ {{ tooltipInfo.techLock.title }}</span>
+          </span>
+        </div>
+        <div class="syn-tip__desc">{{ tooltipInfo.desc }}</div>
+      </header>
+
+      <div v-if="!tooltipInfo.hasAny" class="syn-tip__empty">
+        Keine Synergien.
+      </div>
+
+      <section v-if="tooltipInfo.receives.length > 0" class="syn-tip__section">
+        <div class="syn-tip__section-head">
+          <span class="syn-tip__arrow">←</span>
+          <span>bekommt</span>
+        </div>
+        <div
+          v-for="g in tooltipInfo.receives"
+          :key="'r-' + g.chain"
+          class="syn-tip__chain"
+        >
+          <div class="syn-tip__chain-label">
+            <span class="syn-tip__dot" :style="{ background: g.meta.color }"></span>
+            {{ g.meta.label }}
+          </div>
+          <ul>
+            <li v-for="(it, i) in g.items" :key="i" :title="it.tip">
+              <span :class="['syn-tip__pct', it.pct >= 0 ? 'syn-tip__pct--good' : 'syn-tip__pct--bad']">
+                {{ it.pct >= 0 ? "+" : "" }}{{ it.pct }}%
+              </span>
+              <span v-if="it.happy !== 0" :class="['syn-tip__happy', it.happy >= 0 ? 'syn-tip__pct--good' : 'syn-tip__pct--bad']">
+                ♥{{ it.happy >= 0 ? "+" : "" }}{{ it.happy }}
+              </span>
+              <span class="syn-tip__from">von {{ it.other }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section v-if="tooltipInfo.grants.length > 0" class="syn-tip__section">
+        <div class="syn-tip__section-head">
+          <span class="syn-tip__arrow">→</span>
+          <span>verstärkt</span>
+        </div>
+        <div
+          v-for="g in tooltipInfo.grants"
+          :key="'g-' + g.chain"
+          class="syn-tip__chain"
+        >
+          <div class="syn-tip__chain-label">
+            <span class="syn-tip__dot" :style="{ background: g.meta.color }"></span>
+            {{ g.meta.label }}
+          </div>
+          <ul>
+            <li v-for="(it, i) in g.items" :key="i" :title="it.tip">
+              <span :class="['syn-tip__pct', it.pct >= 0 ? 'syn-tip__pct--good' : 'syn-tip__pct--bad']">
+                {{ it.pct >= 0 ? "+" : "" }}{{ it.pct }}%
+              </span>
+              <span v-if="it.happy !== 0" :class="['syn-tip__happy', it.happy >= 0 ? 'syn-tip__pct--good' : 'syn-tip__pct--bad']">
+                ♥{{ it.happy >= 0 ? "+" : "" }}{{ it.happy }}
+              </span>
+              <span class="syn-tip__from">{{ it.other }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </aside>
+  </aside>
+</template>
+
+<style scoped>
+.build-menu__header-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.build-menu__collapse {
+  background: none;
+  border: 1px solid rgba(245, 196, 81, 0.18);
+  color: var(--c-text-dim, #b8b8b0);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+  line-height: 1;
+  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.build-menu__collapse:hover {
+  color: #f5c451;
+  border-color: rgba(245, 196, 81, 0.5);
+}
+.build-menu__rail {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  bottom: 16px;
+  width: 38px;
+  background: rgba(10, 14, 28, 0.78);
+  border: 1px solid rgba(245, 196, 81, 0.18);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  z-index: 5;
+  color: var(--c-text-dim, #b8b8b0);
+  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.build-menu__rail:hover {
+  border-color: rgba(245, 196, 81, 0.55);
+  color: #f5c451;
+}
+.build-menu__rail-icon {
+  font-size: 18px;
+}
+.build-menu__rail-label {
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-family: var(--font-ui, "Inter", sans-serif);
+  font-weight: 600;
+}
+
+/* Synergy tooltip */
+.syn-tip {
+  position: fixed;
+  right: 240px; /* build menu width 208 + 16 right + 16 gap */
+  width: 280px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  padding: 12px 14px 14px;
+  background: rgba(10, 14, 28, 0.92);
+  border: 1px solid rgba(245, 196, 81, 0.28);
+  border-radius: 12px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  z-index: 30;
+  pointer-events: none;
+  font-size: 11px;
+  color: var(--c-text, #f5f5f0);
+  animation: syn-tip-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes syn-tip-in {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.syn-tip__head {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.syn-tip__title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f5c451;
+}
+.syn-tip__meta {
+  margin-top: 2px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 10px;
+  color: var(--c-text-dim, #888);
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+.syn-tip__cost {
+  color: var(--c-text, #f5f5f0);
+}
+.syn-tip__lock {
+  color: #ff9a6a;
+}
+.syn-tip__desc {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--c-text-dim, #b8b8b0);
+  line-height: 1.4;
+}
+.syn-tip__empty {
+  font-size: 10px;
+  color: var(--c-text-dim, #888);
+  font-style: italic;
+}
+.syn-tip__section {
+  margin-top: 10px;
+}
+.syn-tip__section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--c-text-dim, #888);
+  margin-bottom: 6px;
+}
+.syn-tip__arrow {
+  color: #f5c451;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.syn-tip__chain {
+  margin-bottom: 6px;
+}
+.syn-tip__chain-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--c-text-dim, #b8b8b0);
+  margin-bottom: 2px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.syn-tip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.syn-tip__chain ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.syn-tip__chain li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+.syn-tip__pct {
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-weight: 600;
+  min-width: 36px;
+}
+.syn-tip__pct--good {
+  color: #9de6a8;
+}
+.syn-tip__pct--bad {
+  color: #ff9d6a;
+}
+.syn-tip__happy {
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+.syn-tip__from {
+  flex: 1;
+  color: var(--c-text-dim, #b8b8b0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+</style>

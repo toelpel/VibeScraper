@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import NewTowerDialog from "../components/NewTowerDialog.vue";
+import SavesPanel from "../components/SavesPanel.vue";
+import StartScreenBg from "../components/StartScreenBg.vue";
+import { api } from "../lib/api.js";
+import { useGameStore } from "../stores/game.js";
+import { useSessionStore } from "../stores/session.js";
+import { createInitialState } from "@vibescraper/shared";
+
+const session = useSessionStore();
+const game = useGameStore();
+
+const showSaves = ref(false);
+const showNewTower = ref(false);
+const toast = ref<string | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function say(msg: string) {
+  toast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.value = null), 2600);
+}
+
+async function createTower(name: string, seed: number) {
+  try {
+    const state = createInitialState(seed);
+    const res = await api.createSave(name, state);
+    game.loadState(state);
+    session.enterGame(res.id, name);
+    showNewTower.value = false;
+  } catch (e) {
+    say(e instanceof Error ? e.message : "Fehler beim Erstellen");
+  }
+}
+
+async function loadSave(id: number, name: string) {
+  try {
+    const full = await api.getSave(id);
+    game.loadState(full.state);
+    session.enterGame(id, name);
+    showSaves.value = false;
+  } catch (e) {
+    say(e instanceof Error ? e.message : "Fehler beim Laden");
+  }
+}
+
+function onImport() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { name?: string; state?: unknown };
+      const name = typeof parsed.name === "string" ? parsed.name : file.name.replace(/\.json$/i, "");
+      const res = await api.createSave(name, parsed.state as never);
+      say(`Import ok — "${name}"`);
+      if (showSaves.value) {
+        const { useSavesStore } = await import("../stores/saves.js");
+        await useSavesStore().refresh();
+      }
+      void res;
+    } catch (e) {
+      say(e instanceof Error ? e.message : "Import fehlgeschlagen");
+    }
+  };
+  input.click();
+}
+</script>
+
+<template>
+  <section class="start">
+    <StartScreenBg />
+
+    <div class="start__logo">
+      <h1>VIBESCRAPER</h1>
+      <div class="start__sub">a vertical empire, reimagined</div>
+    </div>
+
+    <nav class="start__menu" role="menu">
+      <button class="menu-btn menu-btn__primary" @click="showNewTower = true">
+        Neuer Tower
+        <small>von null beginnen</small>
+      </button>
+      <button class="menu-btn" @click="showSaves = true">
+        Laden
+        <small>gespeicherte Türme</small>
+      </button>
+      <button class="menu-btn" @click="onImport">
+        Import
+        <small>JSON-Save laden</small>
+      </button>
+    </nav>
+
+    <div class="start__version">v0.0.1 · phase 0</div>
+
+    <SavesPanel
+      v-if="showSaves"
+      @close="showSaves = false"
+      @load="loadSave"
+      @toast="say"
+    />
+
+    <NewTowerDialog
+      v-if="showNewTower"
+      @close="showNewTower = false"
+      @create="createTower"
+    />
+
+    <div v-if="toast" class="toast">{{ toast }}</div>
+  </section>
+</template>

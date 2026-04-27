@@ -1,0 +1,1070 @@
+import {
+  CELL_PX,
+  FLOOR_PX,
+  ROOM_SPECS,
+  type GameState,
+  type PlacedRoom,
+  type Person,
+  type RoomKind,
+} from "@vibescraper/shared";
+import { Graphics } from "pixi.js";
+import {
+  ACTIVITY_ROOMS,
+  preferredActivity,
+  type Activity,
+} from "./tenant-routines.js";
+
+/**
+ * Person simulation — every named tenant in `state.persons` becomes a runtime
+ * entity with a real (worldX, floor) position and a state machine that walks
+ * them between rooms via real elevators with queues, doors and capacity.
+ *
+ * Architecture:
+ *  - One PersonRuntime per Person.id (added/removed reactively from syncRooms).
+ *  - One ElevatorCab per contiguous vertical run of `elevator-shaft` rooms at
+ *    the same x column. Cabs schedule stops via the SCAN algorithm (keep going
+ *    in current direction until no more requests, then reverse).
+ *  - Persons request a stop when waiting; cabs board them when doors are open
+ *    on their floor; persons inside request their destination floor as a stop.
+ *  - Off-tower employees (homeRoomId === null) are "absent" outside work hours
+ *    and only spawn at the lobby when commuting in for work.
+ *
+ * Movement is driven by `deltaMs` (real time) so it stays smooth across speed
+ * changes, but routine decisions key off `simTick` so they pause when paused.
+ */
+
+// --- Speeds (real-time ms) ---
+const WALK_SPEED_PX_MS = 0.05;       // ~640ms per cell (32px)
+const CAB_SPEED_PX_MS = 0.045;       // ~800ms per floor (36px) — feels weighty
+const DOOR_OPEN_MS = 320;            // door open animation
+const DOOR_HOLD_MS = 900;            // doors held open at a stop
+const WANDER_TARGET_MS = 2200;       // re-pick a wander target every ~2.2s
+const ARRIVE_FADE_MS = 450;
+const SPAWN_FADE_MS = 600;
+
+// --- Visual palettes ---
+const SKIN_PALETTE = [0xf6dec0, 0xf3d4a8, 0xe8c08a, 0xd9a472, 0xc88860, 0xa46742, 0x885633];
+const PET_PALETTE = [0xa07252, 0x6a4a36, 0xd0a878, 0x4a3424, 0xe8d4a8];
+const HAIR_PALETTE = [0x2a1810, 0x6a4028, 0xa07252, 0xd0a878, 0x8a8a8a, 0xb84a30];
+
+// --- Capacity ---
+const CAB_CAPACITY = 8;
+
+type PState =
+  | "absent"          // not currently in tower (off-tower employee outside work hours)
+  | "spawning"        // fading in at home/lobby
+  | "idle"            // wandering inside current room
+  | "walking_exit"    // walking to the elevator shaft on current floor
+  | "waiting"         // queued at shaft, doors closed
+  | "boarding"        // doors open, walking into cab
+  | "riding"          // inside cab
+  | "alighting"       // doors open at dest floor, walking out of cab
+  | "walking_in"      // walking to destination room interior
+  | "leaving";        // walking off-screen (off-tower commute home)
+
+interface PersonRuntime {
+  id: string;
+  // Data ref (re-bound on each syncPersons; never null while runtime exists)
+  data: Person;
+  // World position (pixels, world-space). y is floor-derived during ground
+  // states, but float during cab transit.
+  x: number;
+  y: number;
+  floor: number;
+  /** While riding, points at the cab; otherwise null. */
+  cabId: string | null;
+  state: PState;
+  /** Where the person currently "is" (room id) — null while in transit/waiting. */
+  currentRoomId: string | null;
+  /** Activity the person is currently aiming at (sleep/work/eat/...). */
+  activity: Activity;
+  activityStartTick: number;
+  /** Resolved destination room (set when a movement begins). */
+  destRoomId: string | null;
+  destFloor: number | null;
+  /** Target world-x inside dest room (set when boarding/alighting). */
+  destX: number | null;
+  /** Shaft x (cell index) currently being used; null = none. */
+  shaftX: number | null;
+  /** Wander target inside current room. */
+  wanderTargetX: number;
+  wanderUntilMs: number;
+  /** Cosmetic. */
+  bobPhase: number;
+  spawnFadeUntil: number;
+  arriveFadeUntil: number;
+  /** Last sim-tick we re-evaluated activity. */
+  lastDecisionTick: number;
+  /** Cached visual properties (deterministic per person.id). */
+  color: number;
+  skin: number;
+  hair: number;
+  hasPet: boolean;
+  petColor: number;
+}
+
+interface ElevatorCab {
+  id: string;
+  shaftX: number;            // cell index
+  lowFloor: number;
+  highFloor: number;
+  /** Float floor — animates between integer floors during travel. */
+  floor: number;
+  direction: 1 | -1 | 0;
+  /** Floors at which someone is waiting OR an in-cab rider wants to alight. */
+  stops: Set<number>;
+  /** Person ids currently inside. */
+  riders: string[];
+  /** Door open factor 0..1 (0 closed, 1 open). */
+  door: number;
+  /** Time held at current floor (ms) — drives the open/hold/close sequence. */
+  stoppedMs: number;
+  /** True while at a stop with doors transitioning/open. */
+  isStopped: boolean;
+}
+
+export interface PersonSimOptions {
+  state: GameState;
+  /** Graphics for the person avatars. */
+  avatarsGfx: Graphics;
+  /** Graphics for the elevator cabs + shaft lines. */
+  cabsGfx: Graphics;
+  getClockTick: () => number;
+  getBurningRoomIds?: () => Set<string>;
+}
+
+export interface PersonSimLayer {
+  /** Reconcile elevator chains + ensure persons aren't stranded after a placement. */
+  syncRooms: () => void;
+  /** Reconcile runtime entries with state.persons (called after syncPersons in store). */
+  syncPersons: () => void;
+  /** Per-frame: advance state machines + animate cabs + render. */
+  tick: (deltaMs: number, elapsedMs: number, simTick: number) => void;
+}
+
+// --- Helpers ---
+
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function rng(seed: number): () => number {
+  let s = seed | 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return ((s >>> 0) % 1_000_000) / 1_000_000;
+  };
+}
+
+function floorY(floor: number): number {
+  // Avatar feet stand on the floor surface (just above the slab line).
+  return -floor * FLOOR_PX - 5;
+}
+
+function roomCenterX(r: PlacedRoom): number {
+  const spec = ROOM_SPECS[r.kind];
+  return r.x * CELL_PX + (spec.width * CELL_PX) / 2;
+}
+
+function roomBounds(r: PlacedRoom) {
+  const spec = ROOM_SPECS[r.kind];
+  return {
+    minX: r.x * CELL_PX,
+    maxX: (r.x + spec.width) * CELL_PX,
+    width: spec.width * CELL_PX,
+  };
+}
+
+/** Per-RoomKind avatar tint. */
+const PROFESSION_COLOR: Record<RoomKind, number> = {
+  lobby: 0xffd79a,
+  office: 0x7fb6f0,
+  condo: 0xe89aa4,
+  hotel: 0xf0c478,
+  restaurant: 0xff9d6a,
+  shop: 0xf0d480,
+  housekeeping: 0x9ee0d4,
+  security: 0x7d88c8,
+  cinema: 0xe88adc,
+  "party-hall": 0xff9ad6,
+  metro: 0x7ad3ff,
+  cathedral: 0xfff0c4,
+  stairs: 0xc8c8c8,
+  "elevator-shaft": 0xc8c8c8,
+  "rooftop-garden": 0x9de6a8,
+  coworking: 0xc4a8ff,
+  "data-center": 0x7aa6ff,
+  "ev-charger": 0xb6e8a4,
+  warehouse: 0xc4b078,
+  gym: 0x6ad8c4,
+  cafe: 0xffb878,
+  library: 0xc8a878,
+  clinic: 0xb8e0d4,
+};
+
+/** Activities → preferred destination room kinds (preference-rough order). */
+function activityKinds(activity: Activity): RoomKind[] {
+  return ACTIVITY_ROOMS[activity];
+}
+
+function isWeekend(simTick: number): boolean {
+  const day = Math.floor(simTick / (24 * 60));
+  return (((day % 7) + 7) % 7) >= 5;
+}
+
+function activityForPerson(
+  p: Person,
+  hour: number,
+  weekend: boolean,
+): { activity: Activity; absent: boolean } {
+  // Off-tower employees: present only during work hours.
+  if (p.role === "employee" && p.homeRoomId === null) {
+    if (weekend) {
+      if (hour >= 10 && hour < 16) return { activity: "work", absent: false };
+      return { activity: "idle", absent: true };
+    }
+    if (hour >= 8 && hour < 18) return { activity: "work", absent: false };
+    return { activity: "idle", absent: true };
+  }
+  // Hotel guests roam during the day, sleep at night.
+  if (p.role === "guest") {
+    if (hour < 8 || hour >= 23) return { activity: "sleep", absent: false };
+    if (hour >= 11 && hour < 13) return { activity: "eat", absent: false };
+    if (hour >= 13 && hour < 17) return { activity: "leisure", absent: false };
+    if (hour >= 17 && hour < 19) return { activity: "shop", absent: false };
+    if (hour >= 19 && hour < 22) return { activity: "leisure", absent: false };
+    return { activity: "idle", absent: false };
+  }
+  // Resident or in-tower employee: classic resident routine.
+  return { activity: preferredActivity("resident", hour, weekend), absent: false };
+}
+
+/**
+ * Build the person simulation layer. Owns its own runtime maps and writes
+ * into the supplied `Graphics` instances each frame.
+ */
+export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
+  const runtimes = new Map<string, PersonRuntime>();
+  const cabs = new Map<string, ElevatorCab>();
+  const roomById = new Map<string, PlacedRoom>();
+  let liveRooms: PlacedRoom[] = [];
+
+  function rebuildRoomIndex(): void {
+    roomById.clear();
+    liveRooms = [];
+    for (const r of opts.state.rooms) {
+      roomById.set(r.id, r);
+      if (r.kind !== "elevator-shaft" && r.kind !== "stairs") liveRooms.push(r);
+    }
+  }
+
+  /**
+   * Group elevator-shaft rooms by their x column into contiguous vertical
+   * "chains". Each chain becomes one cab.
+   */
+  function recomputeCabs(): void {
+    rebuildRoomIndex();
+    const chainsByKey = new Set<string>();
+    const byColumn = new Map<number, number[]>();
+    for (const r of opts.state.rooms) {
+      if (r.kind !== "elevator-shaft") continue;
+      const arr = byColumn.get(r.x) ?? [];
+      arr.push(r.floor);
+      byColumn.set(r.x, arr);
+    }
+    for (const [x, floors] of byColumn) {
+      floors.sort((a, b) => a - b);
+      let runStart = floors[0]!;
+      let runEnd = floors[0]!;
+      for (let i = 1; i < floors.length; i++) {
+        const f = floors[i]!;
+        if (f === runEnd + 1) {
+          runEnd = f;
+        } else {
+          installCab(x, runStart, runEnd);
+          chainsByKey.add(`${x}:${runStart}:${runEnd}`);
+          runStart = f;
+          runEnd = f;
+        }
+      }
+      installCab(x, runStart, runEnd);
+      chainsByKey.add(`${x}:${runStart}:${runEnd}`);
+    }
+    // Drop cabs whose chain disappeared.
+    for (const id of [...cabs.keys()]) {
+      if (!chainsByKey.has(id)) {
+        const c = cabs.get(id)!;
+        // Eject any riders of dropped cab back to current floor.
+        for (const rid of c.riders) {
+          const rt = runtimes.get(rid);
+          if (rt) {
+            rt.cabId = null;
+            rt.state = "walking_in";
+            rt.shaftX = null;
+            rt.floor = Math.round(c.floor);
+            rt.y = floorY(rt.floor);
+          }
+        }
+        cabs.delete(id);
+      }
+    }
+  }
+
+  function installCab(x: number, lowFloor: number, highFloor: number): void {
+    const id = `${x}:${lowFloor}:${highFloor}`;
+    if (cabs.has(id)) {
+      // Update span if it grew; preserve floor/direction state.
+      const c = cabs.get(id)!;
+      c.lowFloor = lowFloor;
+      c.highFloor = highFloor;
+      return;
+    }
+    cabs.set(id, {
+      id,
+      shaftX: x,
+      lowFloor,
+      highFloor,
+      floor: lowFloor,
+      direction: 0,
+      stops: new Set(),
+      riders: [],
+      door: 0,
+      stoppedMs: 0,
+      isStopped: false,
+    });
+  }
+
+  /** Find a cab whose span covers both `fromFloor` and `toFloor`. */
+  function findCabForTrip(fromFloor: number, toFloor: number): ElevatorCab | null {
+    let best: ElevatorCab | null = null;
+    let bestDist = Infinity;
+    for (const c of cabs.values()) {
+      if (fromFloor < c.lowFloor || fromFloor > c.highFloor) continue;
+      if (toFloor < c.lowFloor || toFloor > c.highFloor) continue;
+      // Prefer closest-currently cab (lower expected wait).
+      const dist = Math.abs(c.floor - fromFloor) + c.riders.length * 0.5;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  // --- Person runtime lifecycle ---
+
+  function ensureRuntime(p: Person): PersonRuntime {
+    let rt = runtimes.get(p.id);
+    if (rt) {
+      rt.data = p;
+      return rt;
+    }
+    const seed = hashStr(p.id);
+    const r = rng(seed);
+    const skin = SKIN_PALETTE[Math.floor(r() * SKIN_PALETTE.length)] ?? 0xf3d4a8;
+    const hair = HAIR_PALETTE[Math.floor(r() * HAIR_PALETTE.length)] ?? 0x2a1810;
+    const petColor = PET_PALETTE[Math.floor(r() * PET_PALETTE.length)] ?? 0xa07252;
+    // Initial position: at home if exists, else lobby (or first room).
+    const home = p.homeRoomId ? roomById.get(p.homeRoomId) : null;
+    const anchor = home ?? findLobby() ?? liveRooms[0] ?? null;
+    const startX = anchor ? roomCenterX(anchor) + (r() - 0.5) * (ROOM_SPECS[anchor.kind].width * CELL_PX - 10) : 0;
+    const startFloor = anchor ? anchor.floor : 0;
+    rt = {
+      id: p.id,
+      data: p,
+      x: startX,
+      y: floorY(startFloor),
+      floor: startFloor,
+      cabId: null,
+      state: anchor ? "spawning" : "absent",
+      currentRoomId: anchor?.id ?? null,
+      activity: "idle",
+      activityStartTick: opts.getClockTick(),
+      destRoomId: null,
+      destFloor: null,
+      destX: null,
+      shaftX: null,
+      wanderTargetX: startX,
+      wanderUntilMs: 0,
+      bobPhase: r() * Math.PI * 2,
+      spawnFadeUntil: performance.now() + SPAWN_FADE_MS,
+      arriveFadeUntil: 0,
+      lastDecisionTick: -1,
+      color: anchor ? (PROFESSION_COLOR[anchor.kind] ?? p.color) : p.color,
+      skin,
+      hair,
+      hasPet: p.hasPet,
+      petColor,
+    };
+    runtimes.set(p.id, rt);
+    return rt;
+  }
+
+  function findLobby(): PlacedRoom | null {
+    return opts.state.rooms.find((r) => r.kind === "lobby" && r.floor === 0) ??
+           opts.state.rooms.find((r) => r.kind === "lobby") ??
+           null;
+  }
+
+  function syncPersons(): void {
+    rebuildRoomIndex();
+    const persons = opts.state.persons ?? [];
+    const seen = new Set<string>();
+    for (const p of persons) {
+      seen.add(p.id);
+      ensureRuntime(p);
+    }
+    for (const id of [...runtimes.keys()]) {
+      if (!seen.has(id)) {
+        // Person retired/moved out — eject from cab if needed and drop runtime.
+        const rt = runtimes.get(id)!;
+        if (rt.cabId) {
+          const c = cabs.get(rt.cabId);
+          if (c) c.riders = c.riders.filter((r) => r !== id);
+        }
+        runtimes.delete(id);
+      }
+    }
+    // Repair stranded runtimes (their currentRoom was demolished).
+    for (const rt of runtimes.values()) {
+      if (rt.currentRoomId && !roomById.has(rt.currentRoomId)) {
+        // Reset to home (or lobby) on the next decision pass.
+        rt.currentRoomId = null;
+        rt.state = "idle";
+        rt.destRoomId = null;
+        rt.lastDecisionTick = -1;
+        const anchor = rt.data.homeRoomId ? roomById.get(rt.data.homeRoomId) : findLobby();
+        if (anchor) {
+          rt.floor = anchor.floor;
+          rt.x = roomCenterX(anchor);
+          rt.y = floorY(rt.floor);
+          rt.currentRoomId = anchor.id;
+          rt.color = PROFESSION_COLOR[anchor.kind] ?? rt.color;
+        }
+      }
+    }
+  }
+
+  function syncRooms(): void {
+    recomputeCabs();
+    syncPersons();
+  }
+
+  // --- Routine: pick destination for a person's preferred activity ---
+
+  function pickDestinationRoom(p: Person, activity: Activity): PlacedRoom | null {
+    if (activity === "sleep") {
+      if (p.homeRoomId) {
+        const home = roomById.get(p.homeRoomId);
+        if (home) return home;
+      }
+      // Off-tower employee with no home → no sleep destination in tower.
+      return null;
+    }
+    if (activity === "work") {
+      if (p.workRoomId) {
+        const work = roomById.get(p.workRoomId);
+        if (work) return work;
+      }
+      return null;
+    }
+    if (activity === "commute") {
+      // Pick the lobby (closest to home is good enough) — they pass through it.
+      return findLobby();
+    }
+    if (activity === "idle") return null;
+    // eat / shop / leisure: pick nearest room of an eligible kind.
+    const kinds = activityKinds(activity);
+    let best: PlacedRoom | null = null;
+    let bestDist = Infinity;
+    const homeRoom = p.homeRoomId ? roomById.get(p.homeRoomId) : null;
+    const anchorFloor = homeRoom?.floor ?? 0;
+    const anchorX = homeRoom ? roomCenterX(homeRoom) : 0;
+    for (const r of liveRooms) {
+      if (!kinds.includes(r.kind)) continue;
+      const dist = Math.abs(r.floor - anchorFloor) * 4 +
+                   Math.abs(roomCenterX(r) - anchorX) * 0.05;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Reconsider what this person should be doing right now. Called once per
+   * sim-hour boundary (or on big transitions). Sets `destRoomId/destFloor`
+   * and kicks the state machine into `walking_exit` / `walking_in` / `absent`.
+   */
+  function decideActivity(rt: PersonRuntime, simTick: number): void {
+    const hour = Math.floor((simTick % (24 * 60)) / 60);
+    const weekend = isWeekend(simTick);
+    const decision = activityForPerson(rt.data, hour, weekend);
+    rt.lastDecisionTick = simTick;
+
+    // Off-tower employee outside work hours → leave the tower.
+    if (decision.absent) {
+      if (rt.state === "absent") return;
+      // If they're not at the lobby, route them to lobby first; lobby triggers
+      // "leaving" → fade out → state=absent.
+      const lobby = findLobby();
+      if (!lobby) {
+        rt.state = "absent";
+        return;
+      }
+      rt.activity = "commute";
+      rt.destRoomId = lobby.id;
+      rt.destFloor = lobby.floor;
+      beginTrip(rt, lobby);
+      // Mark intent to vanish after arriving.
+      rt.activityStartTick = simTick;
+      return;
+    }
+
+    // Spawn from absent: appear at lobby for off-tower employee, at home otherwise.
+    if (rt.state === "absent") {
+      const spawnRoom = rt.data.homeRoomId
+        ? (roomById.get(rt.data.homeRoomId) ?? findLobby())
+        : findLobby();
+      if (!spawnRoom) return;
+      rt.floor = spawnRoom.floor;
+      rt.x = roomCenterX(spawnRoom);
+      rt.y = floorY(rt.floor);
+      rt.currentRoomId = spawnRoom.id;
+      rt.color = PROFESSION_COLOR[spawnRoom.kind] ?? rt.color;
+      rt.state = "spawning";
+      rt.spawnFadeUntil = performance.now() + SPAWN_FADE_MS;
+    }
+
+    rt.activity = decision.activity;
+    const dest = pickDestinationRoom(rt.data, decision.activity);
+    if (!dest || dest.id === rt.currentRoomId) {
+      rt.destRoomId = null;
+      rt.destFloor = null;
+      rt.destX = null;
+      // Stay where you are — switch to idle/wander.
+      if (rt.state === "spawning" || rt.state === "idle") return;
+      // If currently transit-bound, let it finish.
+      return;
+    }
+    beginTrip(rt, dest);
+    rt.activityStartTick = simTick;
+  }
+
+  function beginTrip(rt: PersonRuntime, dest: PlacedRoom): void {
+    rt.destRoomId = dest.id;
+    rt.destFloor = dest.floor;
+    const b = roomBounds(dest);
+    rt.destX = b.minX + 4 + ((hashStr(rt.id) * 7) % Math.max(1, b.width - 8));
+    if (rt.floor === dest.floor) {
+      // Same floor → just walk to it.
+      rt.state = "walking_in";
+      rt.shaftX = null;
+      return;
+    }
+    // Need elevator: find one whose span covers both floors.
+    const cab = findCabForTrip(rt.floor, dest.floor);
+    if (!cab) {
+      // No usable elevator → stay put (visual signal: the player needs an elevator).
+      rt.state = "idle";
+      rt.destRoomId = null;
+      rt.destFloor = null;
+      rt.destX = null;
+      return;
+    }
+    rt.shaftX = cab.shaftX;
+    rt.state = "walking_exit";
+    // Request a stop on this floor (will be honored when cab arrives + doors open).
+    cab.stops.add(rt.floor);
+  }
+
+  // --- State-machine step (per frame) ---
+
+  function stepPerson(rt: PersonRuntime, deltaMs: number, elapsedMs: number, simTick: number): void {
+    // Once per sim-hour, re-decide. Also on first ever tick.
+    const hourBucket = Math.floor(simTick / 60);
+    const lastBucket = Math.floor(rt.lastDecisionTick / 60);
+    if (rt.lastDecisionTick < 0 || hourBucket !== lastBucket) {
+      decideActivity(rt, simTick);
+    }
+
+    // Fire override: if currentRoom is burning, route to lobby.
+    const burning = opts.getBurningRoomIds?.();
+    if (burning && rt.currentRoomId && burning.has(rt.currentRoomId)) {
+      const lobby = findLobby();
+      if (lobby && rt.destRoomId !== lobby.id) {
+        rt.activity = "commute";
+        beginTrip(rt, lobby);
+      }
+    }
+
+    switch (rt.state) {
+      case "absent":
+        return; // not in tower; nothing to step.
+      case "spawning": {
+        if (elapsedMs >= rt.spawnFadeUntil) {
+          rt.state = "idle";
+          rt.wanderUntilMs = 0;
+        }
+        return;
+      }
+      case "idle": {
+        // Wander inside current room.
+        const room = rt.currentRoomId ? roomById.get(rt.currentRoomId) : null;
+        if (!room) return;
+        if (elapsedMs >= rt.wanderUntilMs) {
+          const b = roomBounds(room);
+          const seed = (hashStr(rt.id) ^ Math.floor(elapsedMs / WANDER_TARGET_MS)) >>> 0;
+          const r = rng(seed);
+          rt.wanderTargetX = b.minX + 4 + r() * (b.width - 8);
+          rt.wanderUntilMs = elapsedMs + WANDER_TARGET_MS * (0.7 + r() * 0.6);
+        }
+        stepTowardX(rt, rt.wanderTargetX, deltaMs);
+        return;
+      }
+      case "walking_exit": {
+        if (rt.shaftX === null || rt.destFloor === null) {
+          rt.state = "idle";
+          return;
+        }
+        const targetX = rt.shaftX * CELL_PX + CELL_PX / 2;
+        // Always (re-)request a stop while we're heading toward / waiting at
+        // the shaft — sets are idempotent, and the cab clears the stop on
+        // close so a waiting rider that didn't fit needs to keep asking.
+        for (const c of cabs.values()) {
+          if (c.shaftX === rt.shaftX &&
+              rt.floor >= c.lowFloor && rt.floor <= c.highFloor) {
+            c.stops.add(rt.floor);
+          }
+        }
+        if (stepTowardX(rt, targetX, deltaMs)) rt.state = "waiting";
+        return;
+      }
+      case "waiting": {
+        // Keep the stop requested while the cab is somewhere else.
+        if (rt.shaftX !== null) {
+          for (const c of cabs.values()) {
+            if (c.shaftX === rt.shaftX &&
+                rt.floor >= c.lowFloor && rt.floor <= c.highFloor) {
+              c.stops.add(rt.floor);
+            }
+          }
+        }
+        return;
+      }
+      case "boarding":
+      case "alighting": {
+        // Person walks "into" or "out of" the cab — handled by stepInsideCab.
+        return;
+      }
+      case "riding": {
+        // Position glued to cab in renderer; nothing to step here.
+        return;
+      }
+      case "walking_in": {
+        if (rt.destRoomId === null || rt.destX === null) {
+          rt.state = "idle";
+          return;
+        }
+        if (stepTowardX(rt, rt.destX, deltaMs)) {
+          // Arrived inside destination room.
+          rt.currentRoomId = rt.destRoomId;
+          const dest = roomById.get(rt.destRoomId);
+          if (dest) rt.color = PROFESSION_COLOR[dest.kind] ?? rt.color;
+          rt.destRoomId = null;
+          rt.destFloor = null;
+          rt.destX = null;
+          rt.shaftX = null;
+          rt.arriveFadeUntil = elapsedMs + ARRIVE_FADE_MS;
+          // If we were heading to lobby for an off-tower exit, become absent.
+          const decision = activityForPerson(
+            rt.data,
+            Math.floor((simTick % (24 * 60)) / 60),
+            isWeekend(simTick),
+          );
+          if (decision.absent && dest?.kind === "lobby") {
+            rt.state = "leaving";
+            rt.spawnFadeUntil = elapsedMs + SPAWN_FADE_MS;
+          } else {
+            rt.state = "idle";
+            rt.wanderUntilMs = 0;
+          }
+        }
+        return;
+      }
+      case "leaving": {
+        if (elapsedMs >= rt.spawnFadeUntil) {
+          rt.state = "absent";
+          rt.currentRoomId = null;
+        }
+        return;
+      }
+    }
+  }
+
+  /** Walk horizontally toward `targetX`. Returns true on arrival. */
+  function stepTowardX(rt: PersonRuntime, targetX: number, deltaMs: number): boolean {
+    const dx = targetX - rt.x;
+    const dist = Math.abs(dx);
+    if (dist < 0.4) return true;
+    const step = Math.min(dist, WALK_SPEED_PX_MS * deltaMs);
+    rt.x += Math.sign(dx) * step;
+    rt.bobPhase += deltaMs * 0.014;
+    return false;
+  }
+
+  // --- Cab simulation step (SCAN scheduling + door cycle) ---
+
+  function stepCabs(deltaMs: number, elapsedMs: number): void {
+    for (const c of cabs.values()) {
+      // 1. Find next pending stop in current direction (or pick a direction).
+      const hereInt = Math.round(c.floor);
+      const atIntegerFloor = Math.abs(c.floor - hereInt) < 0.02;
+
+      if (c.isStopped) {
+        // Tick door cycle: open → hold → close.
+        c.stoppedMs += deltaMs;
+        if (c.stoppedMs < DOOR_OPEN_MS) {
+          c.door = c.stoppedMs / DOOR_OPEN_MS;
+        } else if (c.stoppedMs < DOOR_OPEN_MS + DOOR_HOLD_MS) {
+          c.door = 1;
+          // While doors fully open: alight + board persons.
+          processBoardingAlighting(c);
+        } else if (c.stoppedMs < DOOR_OPEN_MS * 2 + DOOR_HOLD_MS) {
+          c.door = 1 - (c.stoppedMs - DOOR_OPEN_MS - DOOR_HOLD_MS) / DOOR_OPEN_MS;
+        } else {
+          // Close complete; resume motion if any stops remain.
+          c.door = 0;
+          c.isStopped = false;
+          c.stoppedMs = 0;
+          c.stops.delete(hereInt);
+          // After closing, ensure any in-cab riders that haven't been delivered
+          // contribute their destination to stops (idempotent).
+          for (const rid of c.riders) {
+            const rt = runtimes.get(rid);
+            if (rt?.destFloor !== null && rt?.destFloor !== undefined) c.stops.add(rt.destFloor);
+          }
+          // Pick next direction.
+          c.direction = pickNextDirection(c);
+        }
+        continue;
+      }
+
+      // Moving: pick direction if undecided.
+      if (c.direction === 0) c.direction = pickNextDirection(c);
+      if (c.direction === 0) {
+        // Truly idle.
+        continue;
+      }
+
+      const target = nextTargetFloorInDir(c);
+      if (target === null) {
+        c.direction = pickNextDirection(c);
+        continue;
+      }
+
+      const desiredFloor = target;
+      const stepFloors = (CAB_SPEED_PX_MS * deltaMs) / FLOOR_PX;
+      if (Math.abs(c.floor - desiredFloor) <= stepFloors) {
+        c.floor = desiredFloor;
+        // Arrived — open doors.
+        c.isStopped = true;
+        c.stoppedMs = 0;
+      } else {
+        c.floor += Math.sign(desiredFloor - c.floor) * stepFloors;
+      }
+    }
+  }
+
+  function pickNextDirection(c: ElevatorCab): 1 | -1 | 0 {
+    const here = Math.round(c.floor);
+    let above = false;
+    let below = false;
+    for (const f of c.stops) {
+      if (f > here) above = true;
+      if (f < here) below = true;
+    }
+    if (c.direction === 1 && above) return 1;
+    if (c.direction === -1 && below) return -1;
+    if (above && !below) return 1;
+    if (below && !above) return -1;
+    if (above && below) return c.direction === -1 ? -1 : 1;
+    return 0;
+  }
+
+  function nextTargetFloorInDir(c: ElevatorCab): number | null {
+    const here = c.floor;
+    if (c.direction === 1) {
+      let best: number | null = null;
+      for (const f of c.stops) {
+        if (f >= here - 0.001 && (best === null || f < best)) best = f;
+      }
+      return best;
+    } else if (c.direction === -1) {
+      let best: number | null = null;
+      for (const f of c.stops) {
+        if (f <= here + 0.001 && (best === null || f > best)) best = f;
+      }
+      return best;
+    }
+    return null;
+  }
+
+  function processBoardingAlighting(c: ElevatorCab): void {
+    const here = Math.round(c.floor);
+    // 1. Alight: any rider whose destFloor == here exits.
+    const remainingRiders: string[] = [];
+    for (const rid of c.riders) {
+      const rt = runtimes.get(rid);
+      if (!rt) continue;
+      if (rt.destFloor === here) {
+        rt.cabId = null;
+        rt.floor = here;
+        // Step out next to the shaft, on the destination floor.
+        rt.x = c.shaftX * CELL_PX + CELL_PX / 2;
+        rt.y = floorY(here);
+        rt.state = "walking_in";
+      } else {
+        remainingRiders.push(rid);
+      }
+    }
+    c.riders = remainingRiders;
+    // 2. Board: persons currently waiting on this floor whose destFloor is
+    //    reachable by this cab and there's room. We board regardless of cab
+    //    direction — the SCAN scheduler will reverse course if needed once
+    //    the rider's destination is added to the stop list.
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "waiting") continue;
+      if (rt.shaftX !== c.shaftX) continue;
+      if (rt.floor !== here) continue;
+      if (rt.destFloor === null) continue;
+      if (rt.destFloor < c.lowFloor || rt.destFloor > c.highFloor) continue;
+      if (c.riders.length >= CAB_CAPACITY) break;
+      c.riders.push(rt.id);
+      c.stops.add(rt.destFloor);
+      rt.cabId = c.id;
+      rt.state = "riding";
+    }
+  }
+
+  // --- Rendering ---
+
+  function render(elapsedMs: number): void {
+    const avatars = opts.avatarsGfx;
+    const cabsG = opts.cabsGfx;
+    avatars.clear();
+    cabsG.clear();
+
+    // 1. Elevator shafts (vertical lines) + cabs.
+    // Per-shaft, per-floor wait counts so we can draw a small queue badge
+    // on the floor where someone is currently queued.
+    const waitsByShaftFloor = new Map<string, number>();
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "waiting" && rt.state !== "walking_exit") continue;
+      if (rt.shaftX === null) continue;
+      const key = `${rt.shaftX}:${rt.floor}`;
+      waitsByShaftFloor.set(key, (waitsByShaftFloor.get(key) ?? 0) + 1);
+    }
+
+    for (const c of cabs.values()) {
+      const cx = c.shaftX * CELL_PX + CELL_PX / 2;
+      const shaftTop = -(c.highFloor + 1) * FLOOR_PX;
+      const shaftBottom = -c.lowFloor * FLOOR_PX;
+      // Shaft outline — slightly brighter so the player reads the elevator
+      // as a "real" piece of infrastructure rather than decoration.
+      cabsG
+        .rect(cx - 1, shaftTop, 2, shaftBottom - shaftTop)
+        .fill({ color: 0x2a3050, alpha: 0.85 });
+      cabsG
+        .rect(cx - 0.5, shaftTop, 1, shaftBottom - shaftTop)
+        .fill({ color: 0x6a7080, alpha: 0.5 });
+      // Wait-queue badges: one small dot per waiting person, stacked beside
+      // the shaft on the appropriate floor. Capped at 6 so it stays readable.
+      for (let f = c.lowFloor; f <= c.highFloor; f++) {
+        const wait = waitsByShaftFloor.get(`${c.shaftX}:${f}`) ?? 0;
+        if (wait === 0) continue;
+        const dots = Math.min(wait, 6);
+        const dotY = -f * FLOOR_PX - 3;
+        const sideX = cx - CELL_PX / 2 - 2; // left of shaft
+        for (let i = 0; i < dots; i++) {
+          cabsG
+            .circle(sideX - i * 1.6, dotY, 0.7)
+            .fill({ color: 0xf5c451, alpha: 0.85 });
+        }
+      }
+      // Cab geometry
+      const cabH = FLOOR_PX - 8;
+      const cabW = CELL_PX - 8;
+      const cabY = -(c.floor + 1) * FLOOR_PX + 4;
+      // Cab body
+      cabsG
+        .rect(cx - cabW / 2, cabY, cabW, cabH)
+        .fill({ color: 0x1a2238 })
+        .stroke({ color: 0xf5c451, width: 1, alpha: 0.55 });
+      // Warm interior glow
+      cabsG
+        .rect(cx - cabW / 2 + 2, cabY + 2, cabW - 4, cabH - 4)
+        .fill({ color: 0xffd079, alpha: 0.22 });
+      // Doors — two halves that slide outward into the cab walls as `c.door`
+      // increases from 0 (fully closed, doors meet in the middle) to 1 (fully
+      // open, doors retracted to the walls).
+      const halfDoorW = (1 - c.door) * (cabW / 2 - 0.5);
+      if (halfDoorW > 0.2) {
+        cabsG
+          .rect(cx - cabW / 2 + 0.5, cabY + 3, halfDoorW, cabH - 6)
+          .fill({ color: 0x0a0e18, alpha: 0.92 });
+        cabsG
+          .rect(cx + cabW / 2 - 0.5 - halfDoorW, cabY + 3, halfDoorW, cabH - 6)
+          .fill({ color: 0x0a0e18, alpha: 0.92 });
+        // Vertical seam highlight where the doors meet (gives a metallic look).
+        if (c.door < 0.05) {
+          cabsG
+            .rect(cx - 0.4, cabY + 3, 0.8, cabH - 6)
+            .fill({ color: 0xf5c451, alpha: 0.35 });
+        }
+      }
+      // Direction indicator — tiny arrow on cab roof
+      if (c.direction !== 0 && !c.isStopped) {
+        const arrowY = cabY - 2.5;
+        const dy = c.direction === 1 ? -2 : 2;
+        cabsG
+          .moveTo(cx - 2, arrowY - dy)
+          .lineTo(cx, arrowY + dy)
+          .lineTo(cx + 2, arrowY - dy)
+          .closePath()
+          .fill({ color: 0xf5c451, alpha: 0.85 });
+      }
+      // Capacity indicator: tiny dots inside the cab when riders present
+      const inside = c.riders.length;
+      if (inside > 0) {
+        const dotsRow = Math.min(inside, 4);
+        for (let i = 0; i < dotsRow; i++) {
+          const dx = cx - cabW / 2 + 4 + i * 2.4;
+          avatars
+            .circle(dx, cabY + cabH - 4, 0.9)
+            .fill({ color: 0xffe4a8, alpha: 0.85 });
+        }
+      }
+    }
+
+    // 2. Persons.
+    for (const rt of runtimes.values()) {
+      if (rt.state === "absent") continue;
+      // Cab-glued position when riding.
+      if (rt.state === "riding" && rt.cabId) {
+        const c = cabs.get(rt.cabId);
+        if (c) {
+          // Distribute riders across cab interior.
+          const idx = c.riders.indexOf(rt.id);
+          const cabCx = c.shaftX * CELL_PX + CELL_PX / 2;
+          const cabW = CELL_PX - 8;
+          const slotsAcross = 3;
+          const slot = idx % slotsAcross;
+          const offsetX = (slot - 1) * (cabW / 4);
+          rt.x = cabCx + offsetX;
+          rt.floor = c.floor;
+          rt.y = -(c.floor) * FLOOR_PX - 5;
+        }
+      }
+      drawAvatar(avatars, rt, elapsedMs);
+    }
+  }
+
+  function drawAvatar(g: Graphics, rt: PersonRuntime, elapsedMs: number): void {
+    const px = rt.x;
+    const moving =
+      rt.state === "walking_exit" ||
+      rt.state === "walking_in" ||
+      rt.state === "leaving" ||
+      (rt.state === "idle" && Math.abs(rt.wanderTargetX - rt.x) > 0.6);
+    const bob = moving ? Math.sin(rt.bobPhase) * 0.7 : 0;
+    const py = rt.y + bob;
+
+    let alpha = 1;
+    if (rt.state === "spawning") {
+      const left = rt.spawnFadeUntil - elapsedMs;
+      alpha = Math.max(0, Math.min(1, 1 - left / SPAWN_FADE_MS));
+    } else if (rt.state === "leaving") {
+      const left = rt.spawnFadeUntil - elapsedMs;
+      alpha = Math.max(0, Math.min(1, left / SPAWN_FADE_MS));
+    } else if (rt.arriveFadeUntil > elapsedMs) {
+      const left = rt.arriveFadeUntil - elapsedMs;
+      alpha = Math.max(0.45, Math.min(1, 1 - left / ARRIVE_FADE_MS));
+    } else if (rt.state === "waiting") {
+      alpha = 0.95;
+    }
+
+    // Ground shadow — keeps figure grounded.
+    g.ellipse(px, py + 1.6, 2.1, 0.6).fill({ color: 0x000000, alpha: 0.34 * alpha });
+    // Pet (only when home wandering, no transit / waiting).
+    if (rt.hasPet && rt.state === "idle") {
+      const side = (hashStr(rt.id) % 2 === 0) ? -1 : 1;
+      const petX = px + side * 3;
+      const petY = py + 0.7;
+      g.ellipse(petX, petY + 0.7, 1.4, 0.4).fill({ color: 0x000000, alpha: 0.22 * alpha });
+      g.rect(petX - 1.2, petY - 0.6, 2.4, 1.5).fill({ color: rt.petColor, alpha });
+      g.circle(petX + side * 1.1, petY - 0.3, 0.85).fill({ color: rt.petColor, alpha });
+      const tailWag = Math.sin(rt.bobPhase * 2) * 0.5;
+      g.rect(petX - side * 1.5, petY - 0.6 + tailWag, 0.7, 0.5).fill({ color: rt.petColor, alpha });
+    }
+    // Legs with stride
+    const stride = moving ? Math.sin(rt.bobPhase * 1.5) * 0.8 : 0;
+    g.rect(px - 1.1 + stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha });
+    g.rect(px + 0.5 - stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha });
+    // Body — use the person's persistent color (clothing identity per Person).
+    g.rect(px - 1.3, py - 2.6, 2.6, 3.1).fill({ color: rt.data.color, alpha });
+    g.rect(px - 1.3, py - 2.6, 2.6, 0.5).fill({ color: 0x000000, alpha: 0.2 * alpha });
+    // Head
+    g.circle(px, py - 3.7, 1.55).fill({ color: rt.skin, alpha });
+    // Hair
+    g.rect(px - 1.4, py - 4.9, 2.8, 0.9).fill({ color: rt.hair, alpha });
+    // Activity badge while in transit.
+    if (rt.state === "walking_exit" || rt.state === "waiting" || rt.state === "boarding") {
+      g.circle(px, py - 6.4, 1.05).fill({ color: activityBadgeColor(rt.activity), alpha: alpha * 0.9 });
+    }
+    // "Z" sleep marker when at home and activity == sleep
+    if (rt.activity === "sleep" && rt.state === "idle") {
+      const z = Math.sin(rt.bobPhase * 0.8) * 0.6;
+      g.rect(px + 1.5, py - 6.5 + z, 1.4, 0.7).fill({ color: 0xc6d4ff, alpha: 0.7 * alpha });
+    }
+  }
+
+  function activityBadgeColor(a: Activity): number {
+    switch (a) {
+      case "sleep": return 0x6a8aff;
+      case "work": return 0xcfe4ff;
+      case "eat": return 0xff9d6a;
+      case "shop": return 0xf0d480;
+      case "leisure": return 0xff9ad6;
+      case "commute": return 0xffd079;
+      case "idle": return 0xa8a8b4;
+    }
+  }
+
+  // --- Public tick ---
+  function tick(deltaMs: number, elapsedMs: number, simTick: number): void {
+    // Cab-cheap check: if state.persons grew/shrunk since last frame, reconcile.
+    // The store mutates state.persons asynchronously (hourly syncPersons), and
+    // we don't want to push a hook into every store callsite.
+    const persons = opts.state.persons ?? [];
+    if (persons.length !== runtimes.size) syncPersons();
+    // Cap deltaMs to avoid huge jumps when tab regains focus.
+    const dt = Math.min(deltaMs, 200);
+    stepCabs(dt, elapsedMs);
+    for (const rt of runtimes.values()) stepPerson(rt, dt, elapsedMs, simTick);
+    render(elapsedMs);
+  }
+
+  // Initial population.
+  syncRooms();
+
+  return { syncRooms, syncPersons, tick };
+}

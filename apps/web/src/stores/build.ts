@@ -1,0 +1,112 @@
+import {
+  ROOM_SPECS,
+  computeTechModifiers,
+  costMulFor,
+  isRoomUnlocked,
+  type PlacedRoom,
+  type RoomKind,
+} from "@vibescraper/shared";
+import { defineStore } from "pinia";
+import { computed, ref } from "vue";
+import { useGameStore } from "./game.js";
+
+/**
+ * Tracks build-mode state: which room type is selected for placement (if any)
+ * and the current hover cell. Commits placements through to the game store.
+ */
+export const useBuildStore = defineStore("build", () => {
+  const selected = ref<RoomKind | null>(null);
+  const hoverFloor = ref<number | null>(null);
+  const hoverX = ref<number | null>(null);
+
+  const game = useGameStore();
+
+  const selectedSpec = computed(() =>
+    selected.value ? ROOM_SPECS[selected.value] : null,
+  );
+
+  /** Effective build cost for the given kind, after tech-tree discounts. */
+  function effectiveCost(kind: RoomKind): number {
+    const mods = computeTechModifiers(game.state.unlockedNodes ?? []);
+    return Math.round(ROOM_SPECS[kind].cost * costMulFor(mods, kind));
+  }
+
+  function select(kind: RoomKind | null) {
+    selected.value = kind;
+  }
+
+  function setHover(floor: number | null, x: number | null) {
+    hoverFloor.value = floor;
+    hoverX.value = x;
+  }
+
+  function canAfford(): boolean {
+    if (!selected.value) return false;
+    return game.state.cash >= effectiveCost(selected.value);
+  }
+
+  function isUnlocked(): boolean {
+    if (!selected.value) return false;
+    return isRoomUnlocked(game.state.unlockedNodes ?? [], selected.value);
+  }
+
+  function collides(floor: number, x: number): boolean {
+    if (!selectedSpec.value) return false;
+    const { width, height } = selectedSpec.value;
+    for (const r of game.state.rooms) {
+      const rSpec = ROOM_SPECS[r.kind];
+      const overlapX = x < r.x + rSpec.width && x + width > r.x;
+      const overlapY =
+        floor < r.floor + rSpec.height && floor + height > r.floor;
+      if (overlapX && overlapY) return true;
+    }
+    return false;
+  }
+
+  function place(floor: number, x: number): boolean {
+    if (!selected.value || !selectedSpec.value) return false;
+    if (!canAfford()) return false;
+    if (!isUnlocked()) return false;
+    if (collides(floor, x)) return false;
+    game.placeRoom(selected.value, floor, x);
+    game.spend(effectiveCost(selected.value));
+    return true;
+  }
+
+  /** Find the placed room that covers the given grid cell, if any. */
+  function roomAt(floor: number, x: number): PlacedRoom | null {
+    for (const r of game.state.rooms) {
+      const spec = ROOM_SPECS[r.kind];
+      if (x >= r.x && x < r.x + spec.width && floor >= r.floor && floor < r.floor + spec.height) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /** Remove a room at the given cell; refund 50% of its (post-tech) cost. Protect the starter lobby. */
+  function demolishAt(floor: number, x: number): boolean {
+    const room = roomAt(floor, x);
+    if (!room) return false;
+    if (room.id === "lobby-0") return false;
+    game.removeRoom(room.id);
+    game.credit(Math.round(effectiveCost(room.kind) * 0.5));
+    return true;
+  }
+
+  return {
+    selected,
+    selectedSpec,
+    hoverFloor,
+    hoverX,
+    select,
+    setHover,
+    canAfford,
+    isUnlocked,
+    collides,
+    place,
+    demolishAt,
+    roomAt,
+    effectiveCost,
+  };
+});

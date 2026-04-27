@@ -1,0 +1,198 @@
+<script setup lang="ts">
+import { computeDemand, type DemandItem } from "@vibescraper/shared";
+import { computed, ref } from "vue";
+import { useBuildStore } from "../stores/build.js";
+import { useGameStore } from "../stores/game.js";
+
+const game = useGameStore();
+const build = useBuildStore();
+const expanded = ref(true);
+
+const demands = computed<DemandItem[]>(() => computeDemand(game.state));
+const topDemand = computed(() => demands.value[0] ?? null);
+
+function pickDemand(d: DemandItem) {
+  if (d.suggestedRoomKind) {
+    build.select(d.suggestedRoomKind);
+  }
+}
+
+function priorityBadge(p: number): string {
+  if (p >= 90) return "demand-hud__priority--urgent";
+  if (p >= 70) return "demand-hud__priority--high";
+  if (p >= 50) return "demand-hud__priority--medium";
+  return "demand-hud__priority--low";
+}
+</script>
+
+<template>
+  <div v-if="demands.length > 0" class="demand-hud">
+    <button
+      class="demand-hud__head"
+      :title="expanded ? 'Einklappen' : 'Aufklappen'"
+      @click="expanded = !expanded"
+    >
+      <span class="demand-hud__head-icon">📣</span>
+      <span class="demand-hud__head-label">Bedarf</span>
+      <span class="demand-hud__head-count">{{ demands.length }}</span>
+      <span v-if="topDemand && !expanded" class="demand-hud__head-preview">
+        · {{ topDemand.icon }} {{ topDemand.title }}
+      </span>
+      <span class="demand-hud__head-chevron">{{ expanded ? "▾" : "▸" }}</span>
+    </button>
+    <transition name="demand-fade">
+      <ul v-if="expanded" class="demand-hud__list">
+        <li
+          v-for="d in demands"
+          :key="d.id"
+          class="demand-hud__card"
+          :class="[priorityBadge(d.priority), { 'demand-hud__card--clickable': !!d.suggestedRoomKind }]"
+          :title="d.suggestedRoomKind ? `Bauen: ${d.suggestedRoomKind}` : ''"
+          @click="pickDemand(d)"
+        >
+          <div class="demand-hud__card-icon">{{ d.icon }}</div>
+          <div class="demand-hud__card-body">
+            <div class="demand-hud__card-title">{{ d.title }}</div>
+            <div class="demand-hud__card-text">{{ d.body }}</div>
+            <div v-if="d.expectedGain" class="demand-hud__card-gain">
+              ⇢ {{ d.expectedGain }}
+            </div>
+          </div>
+        </li>
+      </ul>
+    </transition>
+  </div>
+</template>
+
+<style scoped>
+.demand-hud {
+  position: absolute;
+  top: 64px;
+  right: 280px;
+  width: 280px;
+  z-index: 5;
+  pointer-events: auto;
+  font-family: var(--font-ui, "Inter", sans-serif);
+}
+.demand-hud__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  width: 100%;
+  background: rgba(10, 14, 28, 0.82);
+  border: 1px solid rgba(245, 196, 81, 0.22);
+  border-radius: 8px;
+  color: #f5f5f0;
+  font-size: 11px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: all 150ms ease;
+  text-align: left;
+}
+.demand-hud__head:hover {
+  border-color: rgba(245, 196, 81, 0.5);
+}
+.demand-hud__head-icon {
+  font-size: 14px;
+}
+.demand-hud__head-label {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.demand-hud__head-count {
+  background: rgba(245, 196, 81, 0.22);
+  color: #f5c451;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+.demand-hud__head-preview {
+  font-size: 10px;
+  color: var(--c-text-dim, #b8b8b0);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.demand-hud__head-chevron {
+  margin-left: auto;
+  color: var(--c-text-dim, #b8b8b0);
+  font-size: 10px;
+}
+.demand-hud__list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 8px;
+  background: rgba(10, 14, 28, 0.92);
+  border: 1px solid rgba(245, 196, 81, 0.18);
+  border-radius: 8px;
+  backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.demand-hud__card {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-left-width: 3px;
+  border-radius: 6px;
+  cursor: default;
+  transition: all 150ms ease;
+}
+.demand-hud__card--clickable {
+  cursor: pointer;
+}
+.demand-hud__card--clickable:hover {
+  background: rgba(245, 196, 81, 0.08);
+  border-color: rgba(245, 196, 81, 0.4);
+}
+.demand-hud__card-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+  width: 20px;
+  text-align: center;
+}
+.demand-hud__card-body {
+  flex: 1;
+  min-width: 0;
+}
+.demand-hud__card-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #f5f5f0;
+  margin-bottom: 2px;
+}
+.demand-hud__card-text {
+  font-size: 10px;
+  color: var(--c-text-dim, #b8b8b0);
+  line-height: 1.35;
+}
+.demand-hud__card-gain {
+  font-size: 9px;
+  color: #9de6a8;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  margin-top: 4px;
+  letter-spacing: 0.04em;
+}
+.demand-hud__priority--urgent { border-left-color: #e8615a; }
+.demand-hud__priority--high { border-left-color: #ff9d6a; }
+.demand-hud__priority--medium { border-left-color: #f5c451; }
+.demand-hud__priority--low { border-left-color: #6fa8d6; }
+
+.demand-fade-enter-active,
+.demand-fade-leave-active {
+  transition: opacity 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.demand-fade-enter-from,
+.demand-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+</style>

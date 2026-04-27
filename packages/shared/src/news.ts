@@ -1,0 +1,186 @@
+import type { PlacedRoom } from "./game-state.js";
+import type { NamedTenant } from "./named-tenants.js";
+import type { RoomKind } from "./rooms.js";
+
+export interface NewsItem {
+  id: string;
+  tick: number;
+  text: string;
+  kind: "info" | "good" | "warn";
+}
+
+const TEMPLATES: Record<RoomKind, string[]> = {
+  office: [
+    "{room}: Deadline-Kaffee um {time}. Drucker streikt wieder.",
+    "{room}: Neuer Pitch gewonnen — Team bleibt länger.",
+    "{room}: Projekt-Standup geht in die 47. Runde.",
+    "{room}: {tenant} pitcht ein Side-Project im Meetingraum.",
+    "{room}: {tenant} ({archetype}) verlässt als Erste das Büro.",
+  ],
+  condo: [
+    "{room}: Floor-Couple zieht ein, bringt eine Katze namens Tofu.",
+    "{room}: Laute Party verstummt um {time}.",
+    "{room}: Balkon-Tomaten werden gefeiert.",
+    "{room}: {tenant} hängt eine Lichterkette — Floor {floor} glüht.",
+    "{room}: {tenant} probt Klaviersonate um {time}.",
+  ],
+  hotel: [
+    "{room}: Gast checkt spät ein, fragt nach WLAN-Passwort.",
+    "{room}: Frühstück um {time} — Rühreier top.",
+    "{room}: Suite-Upgrade wegen überbuchtem Floor.",
+    "{room}: {tenant} bucht Longstay-Suite auf Floor {floor}.",
+    "{room}: {tenant} ({archetype}) lässt Minibar leer zurück.",
+  ],
+  restaurant: [
+    "{room}: Kritiker entdeckt das Menü — Blog-Post kommt.",
+    "{room}: Küche improvisiert bei Zutat-Lieferfail.",
+    "{room}: Date auf Floor {floor} verlief erfolgreich.",
+  ],
+  shop: [
+    "{room}: Pop-up zieht Schlange bis in die Lobby.",
+    "{room}: Kassensystem down für 12 Sim-Minuten.",
+  ],
+  cinema: [
+    "{room}: Indie-Premiere — Saal komplett.",
+    "{room}: Soundsystem brummt nach Blitzschlag nebenan.",
+  ],
+  "party-hall": [
+    "{room}: Hochzeit läuft länger als geplant.",
+    "{room}: DJ dropt um {time}. Aufzüge überlastet.",
+  ],
+  lobby: [
+    "Lobby: VIP gesichtet — möglicherweise ein Stern in Aussicht.",
+    "Lobby: Security-Team meldet: alles ruhig.",
+  ],
+  metro: [
+    "Metro: Rush-Hour, Menschen strömen in den Tower.",
+    "Metro: Linie 3 mit 4 Min. Verspätung.",
+  ],
+  cathedral: ["Cathedral: Messe um {time} gut besucht."],
+  stairs: [],
+  "elevator-shaft": [
+    "Aufzug: Kabine auf Etage {floor} in Wartung.",
+    "Aufzug: Rush-Hour — volle Kabine, alle hoch.",
+  ],
+  housekeeping: ["Housekeeping: Reinigung auf Etage {floor} fertig."],
+  security: ["Security: Alarm geprüft, Fehlalarm."],
+  "rooftop-garden": [
+    "Rooftop-Garden: Tomaten-Ernte läuft, Floor {floor} teilt großzügig.",
+    "Rooftop-Garden: Yoga-Session bei Sonnenaufgang, {time}.",
+    "Rooftop-Garden: Bienen eingezogen — kein Stich bisher.",
+  ],
+  coworking: [
+    "Coworking: Hot-Desk um {time} voll besetzt.",
+    "Coworking: Community-Lunch auf Floor {floor} läuft über.",
+  ],
+  "data-center": [
+    "Datacenter: Cooling runs hot. Maintenance called.",
+    "Datacenter: Uptime 100 % heute.",
+  ],
+  "ev-charger": [
+    "EV-Charger: Schnellladen um {time} — Queue auf Floor {floor}.",
+    "EV-Charger: Neuer Rekord bei kWh-Durchsatz.",
+  ],
+  warehouse: [
+    "Lager: Lieferung um {time} — Gabelstapler im Dauereinsatz.",
+    "Lager: Inventur abgeschlossen, Differenz vernachlässigbar.",
+    "Lager: Floor {floor} hat heute Rekordumschlag.",
+  ],
+  gym: [
+    "Fitness: Spinning-Class um {time} ausgebucht.",
+    "Fitness: PT-Slot frei auf Floor {floor}.",
+    "Fitness: {tenant} bricht Bank-Press-Rekord.",
+    "Fitness: Sauna nach Run-Session voll.",
+  ],
+  cafe: [
+    "Café: {tenant} ordert dritten Espresso vor {time}.",
+    "Café: Latte-Art-Workshop auf Floor {floor}.",
+    "Café: Frühe Schicht — Croissants schon halb leer.",
+  ],
+  library: [
+    "Bibliothek: Lesestunde um {time}, Saal still.",
+    "Bibliothek: {tenant} entdeckt vergessenen Bildband.",
+    "Bibliothek: Buch-Tausch-Regal auf Floor {floor} überquillt.",
+  ],
+  clinic: [
+    "Klinik: Sprechstunde voll, neue Slots ab {time}.",
+    "Klinik: Floor {floor} meldet Grippewelle abgeklungen.",
+    "Klinik: {tenant} bekommt Auffrischungs-Impfung.",
+  ],
+};
+
+function seeded(text: string, seed: number): string {
+  const tmp: string[] = [];
+  let s = seed | 0 || 1;
+  for (const c of text) {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    tmp.push(c);
+  }
+  return tmp.join("");
+}
+
+export function generateNews(
+  rooms: PlacedRoom[],
+  tick: number,
+  namedTenants: NamedTenant[] = [],
+): NewsItem | null {
+  if (rooms.length === 0) return null;
+  // Deterministic seed per tick so the same moment produces the same news
+  let seed = tick * 2654435761;
+  seed = (seed ^ (seed >>> 13)) >>> 0;
+  const roomIdx = seed % rooms.length;
+  const room = rooms[roomIdx];
+  if (!room) return null;
+  const templates = TEMPLATES[room.kind as RoomKind] ?? [];
+  if (templates.length === 0) return null;
+
+  // Pick a template. If the room has a named tenant, 60 % chance we bias
+  // toward a {tenant}-containing template so we surface characters often.
+  const tenant = namedTenants.find((n) => n.roomId === room.id);
+  const tenantTemplates = templates.filter((t) => t.includes("{tenant}"));
+  const plain = templates.filter((t) => !t.includes("{tenant}"));
+  let t: string;
+  if (tenant && tenantTemplates.length > 0 && (seed >>> 4) % 10 < 6) {
+    t = tenantTemplates[(seed >>> 8) % tenantTemplates.length]!;
+  } else {
+    const pool = plain.length > 0 ? plain : templates;
+    t = pool[(seed >>> 8) % pool.length]!;
+  }
+  // If the template contains {tenant} but we have none, fall back to plain.
+  if (t.includes("{tenant}") && !tenant) {
+    const pool = plain.length > 0 ? plain : templates;
+    t = pool[(seed >>> 8) % pool.length]!;
+  }
+
+  const minutes = tick % (24 * 60);
+  const hh = Math.floor(minutes / 60).toString().padStart(2, "0");
+  const mm = (minutes % 60).toString().padStart(2, "0");
+  const text = seeded(t, seed)
+    .replace(/{room}/g, roomKindLabel(room.kind as RoomKind))
+    .replace(/{time}/g, `${hh}:${mm}`)
+    .replace(/{floor}/g, String(room.floor))
+    .replace(/{tenant}/g, tenant?.name ?? "jemand")
+    .replace(/{archetype}/g, tenant?.archetype ?? "Tenant");
+  return {
+    id: `${tick}-${room.id}`,
+    tick,
+    text,
+    kind: "info",
+  };
+}
+
+function roomKindLabel(k: RoomKind): string {
+  const map: Partial<Record<RoomKind, string>> = {
+    office: "Büro",
+    condo: "Condo",
+    hotel: "Hotel",
+    restaurant: "Restaurant",
+    shop: "Shop",
+    cinema: "Kino",
+    "party-hall": "Ballroom",
+    cathedral: "Cathedral",
+  };
+  return map[k] ?? k;
+}

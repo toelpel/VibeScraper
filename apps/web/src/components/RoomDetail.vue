@@ -1,0 +1,530 @@
+<script setup lang="ts">
+import {
+  CHAIN_META,
+  ROOM_ECONOMY,
+  ROOM_SPECS,
+  computeSynergies,
+  computeVibe,
+  isActive,
+  isWeekend,
+  personsForRoom,
+  roomOccupancy,
+  VIBE_META,
+  weekdayLabel,
+  weekendMultiplier,
+  type RoomKind,
+  type SynergyChain,
+} from "@vibescraper/shared";
+import { computed, ref } from "vue";
+import { useBuildStore } from "../stores/build.js";
+import { useGameStore } from "../stores/game.js";
+import { useUiStore } from "../stores/ui.js";
+
+const ui = useUiStore();
+const game = useGameStore();
+const build = useBuildStore();
+const showMath = ref(false);
+
+const room = computed(() => {
+  const id = ui.selectedRoomId;
+  return id ? game.state.rooms.find((r) => r.id === id) ?? null : null;
+});
+
+const LABEL: Record<RoomKind, string> = {
+  lobby: "Lobby",
+  office: "Büro",
+  condo: "Condo",
+  hotel: "Hotel",
+  restaurant: "Restaurant",
+  shop: "Shop",
+  housekeeping: "Housekeeping",
+  security: "Security",
+  cinema: "Kino",
+  "party-hall": "Ballroom",
+  metro: "Metro",
+  cathedral: "Cathedral",
+  stairs: "Treppe",
+  "elevator-shaft": "Aufzug",
+  "rooftop-garden": "Rooftop-Garten",
+  coworking: "Coworking",
+  "data-center": "Datacenter",
+  "ev-charger": "EV-Charger",
+  warehouse: "Lager",
+  gym: "Fitness",
+  cafe: "Café",
+  library: "Bibliothek",
+  clinic: "Klinik",
+};
+
+const details = computed(() => {
+  const r = room.value;
+  if (!r) return null;
+  const spec = ROOM_SPECS[r.kind];
+  const econ = ROOM_ECONOMY[r.kind];
+  const occ = roomOccupancy(r, game.state.tick, game.state.stars);
+  const hour = Math.floor((game.state.tick % (24 * 60)) / 60);
+  const active = isActive(r.kind, hour);
+  const wkndMul = weekendMultiplier(r.kind, game.state.tick);
+  const baseRent = active ? econ.rent : econ.rent * 0.1;
+  const net = baseRent * wkndMul - econ.maintenance;
+  const cap = occ.fill > 0 ? Math.round(occ.people / occ.fill) : 0;
+  const weekend = isWeekend(game.state.tick);
+  return { spec, econ, occ, active, net, cap, wkndMul, baseRent, weekend };
+});
+
+const roomHappiness = computed(() => {
+  const list = peopleHere.value;
+  if (list.length === 0) return null;
+  let sum = 0;
+  let n = 0;
+  for (const p of list) {
+    if (typeof p.happiness === "number") {
+      sum += p.happiness;
+      n++;
+    }
+  }
+  if (n === 0) return null;
+  const mean = Math.round(sum / n);
+  let color = "#9de6a8";
+  let label = "begeistert";
+  if (mean < 80) { color = "#bfe6a8"; label = "zufrieden"; }
+  if (mean < 60) { color = "#f5c451"; label = "okay"; }
+  if (mean < 40) { color = "#ff9d6a"; label = "unzufrieden"; }
+  if (mean < 20) { color = "#e8615a"; label = "verärgert"; }
+  return { mean, color, label };
+});
+
+const vibeShare = computed(() => {
+  const r = room.value;
+  if (!r) return null;
+  const justThis = computeVibe([r]);
+  if (justThis.vibe === "neutral") return null;
+  return {
+    vibe: justThis.vibe,
+    label: VIBE_META[justThis.vibe].label,
+    color: VIBE_META[justThis.vibe].color,
+  };
+});
+
+const activeWindow = computed(() => {
+  const r = room.value;
+  if (!r) return "";
+  const [s, e] = ROOM_ECONOMY[r.kind].activeHours;
+  if (s === 0 && e === 24) return "24/7";
+  if (e > 24) return `${s}–${(e - 24).toString().padStart(2, "0")}h (morgens)`;
+  return `${s}–${e}h`;
+});
+
+const peopleHere = computed(() => {
+  const r = room.value;
+  if (!r) return [];
+  return personsForRoom(game.state.persons ?? [], r.id);
+});
+
+const synergyMap = computed(() => computeSynergies(game.state.rooms));
+const roomSynergy = computed(() => {
+  const r = room.value;
+  if (!r) return null;
+  return synergyMap.value.get(r.id) ?? null;
+});
+
+const CHAIN_ORDER: SynergyChain[] = [
+  "logistics",
+  "tech",
+  "hospitality",
+  "entertainment",
+  "transport",
+  "wellness",
+  "service",
+  "noise",
+];
+
+const synergyByChain = computed(() => {
+  const s = roomSynergy.value;
+  if (!s) return [];
+  const groups = new Map<SynergyChain, typeof s.sources>();
+  for (const src of s.sources) {
+    const arr = groups.get(src.chain) ?? [];
+    arr.push(src);
+    groups.set(src.chain, arr);
+  }
+  return CHAIN_ORDER
+    .filter((c) => groups.has(c))
+    .map((c) => ({
+      chain: c,
+      meta: CHAIN_META[c],
+      items: groups.get(c)!,
+    }));
+});
+
+const ROOM_LABEL_SHORT: Partial<Record<RoomKind, string>> = {
+  warehouse: "Lager", shop: "Shop", restaurant: "Restaurant",
+  office: "Büro", coworking: "Coworking", "data-center": "Datacenter",
+  hotel: "Hotel", cinema: "Kino", "party-hall": "Ballroom",
+  cafe: "Café", library: "Bibliothek", clinic: "Klinik",
+  gym: "Fitness", "rooftop-garden": "Garten", cathedral: "Cathedral",
+  condo: "Condo", lobby: "Lobby",
+};
+function shortKind(k: RoomKind): string {
+  return ROOM_LABEL_SHORT[k] ?? k;
+}
+function jumpToSource(roomId: string) {
+  ui.selectRoom(roomId);
+}
+
+function close() {
+  ui.selectRoom(null);
+}
+
+function demolish() {
+  const r = room.value;
+  if (!r || r.id === "lobby-0") return;
+  const ok = build.demolishAt(r.floor, r.x);
+  if (ok) ui.selectRoom(null);
+}
+</script>
+
+<template>
+  <aside v-if="room && details" class="room-detail" @click.stop>
+    <header class="room-detail__head">
+      <div>
+        <div class="room-detail__kind">{{ LABEL[room.kind] }}</div>
+        <div class="room-detail__addr">Etage {{ room.floor }}</div>
+      </div>
+      <button class="panel__close" @click="close">×</button>
+    </header>
+
+    <!-- Hero stat: the only number that matters day-to-day -->
+    <section class="room-detail__hero">
+      <small>Netto pro Tick</small>
+      <div
+        class="room-detail__hero-value"
+        :class="details.net >= 0 ? 'room-detail__hero-value--good' : 'room-detail__hero-value--bad'"
+      >
+        {{ details.net >= 0 ? "+" : "−" }}${{ Math.abs(Math.round(details.net)) }}
+      </div>
+      <small class="room-detail__hero-sub">
+        {{ details.active ? "läuft jetzt" : `schläft bis ${details.econ.activeHours[0]}h` }}
+        <template v-if="details.weekend && details.wkndMul !== 1">
+          ·
+          <span :class="details.wkndMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
+            Wochenende {{ details.wkndMul >= 1 ? "+" : "" }}{{ Math.round((details.wkndMul - 1) * 100) }}%
+          </span>
+        </template>
+      </small>
+    </section>
+
+    <!-- Mean happiness of residents/staff in this room -->
+    <section v-if="roomHappiness" class="room-detail__happy" :title="`Durchschnitt aus ${peopleHere.length} Person(en)`">
+      <small>Stimmung</small>
+      <div class="room-detail__happy-row">
+        <strong :style="{ color: roomHappiness.color }">{{ roomHappiness.mean }}/100</strong>
+        <span :style="{ color: roomHappiness.color }">{{ roomHappiness.label }}</span>
+      </div>
+      <div class="room-detail__bar">
+        <span :style="{ width: `${roomHappiness.mean}%`, background: roomHappiness.color }"></span>
+      </div>
+    </section>
+
+    <!-- Secondary stats -->
+    <section class="room-detail__stats">
+      <div>
+        <small>Belegung</small>
+        <strong>
+          {{ details.occ.people }}<span style="opacity: 0.4">/{{ details.cap }}</span>
+        </strong>
+      </div>
+      <div v-if="vibeShare">
+        <small>Vibe</small>
+        <strong :style="{ color: vibeShare.color }">{{ vibeShare.label }}</strong>
+      </div>
+      <div>
+        <small>Aktiv</small>
+        <strong>{{ activeWindow }}</strong>
+      </div>
+    </section>
+
+    <!-- Adjacency synergies — grouped by chain -->
+    <section v-if="roomSynergy" class="room-detail__synergies">
+      <div class="room-detail__synergies-head">
+        <small>Synergien</small>
+        <strong
+          :class="roomSynergy.rentMul >= 1 ? 'room-detail__syn-good' : 'room-detail__syn-bad'"
+        >
+          {{ roomSynergy.rentMul >= 1 ? "+" : "" }}{{ Math.round((roomSynergy.rentMul - 1) * 100) }}%
+        </strong>
+      </div>
+      <div v-for="g in synergyByChain" :key="g.chain" class="room-detail__syn-chain">
+        <div class="room-detail__syn-chain-label">
+          <span class="room-detail__syn-dot" :style="{ background: g.meta.color }"></span>
+          {{ g.meta.label }}
+        </div>
+        <ul>
+          <li
+            v-for="(s, idx) in g.items"
+            :key="idx"
+            class="room-detail__syn-row"
+            :title="`Springe zu ${shortKind(s.sourceKind)}`"
+            @click="jumpToSource(s.sourceRoomId)"
+          >
+            <span :class="s.bonus >= 0 ? 'room-detail__syn-good' : 'room-detail__syn-bad'">
+              {{ s.bonus >= 0 ? "+" : "" }}{{ Math.round(s.bonus * 100) }}%
+            </span>
+            <span class="room-detail__syn-label">{{ s.label }}</span>
+            <span v-if="s.happinessBonus !== 0" class="room-detail__syn-happy" :title="`${s.happinessBonus >= 0 ? '+' : ''}${s.happinessBonus} Zufriedenheit`">
+              {{ s.happinessBonus >= 0 ? "♥" : "✕" }}{{ s.happinessBonus >= 0 ? "+" : "" }}{{ s.happinessBonus }}
+            </span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- People associated with this room — clickable to open person details -->
+    <section v-if="peopleHere.length > 0" class="room-detail__people">
+      <small class="room-detail__people-label">
+        {{ peopleHere.length }} {{ peopleHere.length === 1 ? "Person" : "Menschen" }}
+      </small>
+      <ul>
+        <li
+          v-for="p in peopleHere.slice(0, 6)"
+          :key="p.id"
+          class="room-detail__person"
+          :title="`${p.name} öffnen`"
+          @click="ui.selectPerson(p.id)"
+        >
+          <span
+            class="room-detail__avatar"
+            :style="{ background: `#${p.color.toString(16).padStart(6, '0')}` }"
+          ></span>
+          <span class="room-detail__person-name">{{ p.name }}</span>
+          <span class="room-detail__person-arch">{{ p.archetype }}</span>
+          <span v-if="p.hasPet" title="Hat ein Haustier">🐾</span>
+          <span
+            v-if="p.role === 'employee' && p.workRoomId === room?.id"
+            class="room-detail__person-tag"
+            title="Arbeitsplatz"
+          >💼</span>
+          <span
+            v-else-if="p.homeRoomId === room?.id"
+            class="room-detail__person-tag"
+            title="Wohnt hier"
+          >🏠</span>
+        </li>
+      </ul>
+      <small v-if="peopleHere.length > 6" class="room-detail__people-more">
+        + {{ peopleHere.length - 6 }} weitere
+      </small>
+    </section>
+
+    <!-- Expandable math -->
+    <button class="room-detail__expand" @click="showMath = !showMath">
+      {{ showMath ? "Rechnung ausblenden" : "Rechnung zeigen" }}
+    </button>
+    <section v-if="showMath" class="room-detail__math">
+      <div><small>Miete aktiv</small> <strong>+${{ details.econ.rent }}</strong></div>
+      <div><small>Miete schlafend</small> <strong>+${{ Math.round(details.econ.rent * 0.1) }}</strong></div>
+      <div><small>Unterhalt</small> <strong>−${{ details.econ.maintenance }}</strong></div>
+      <div v-if="details.wkndMul !== 1">
+        <small>Wochenend-Faktor</small>
+        <strong :class="details.wkndMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
+          ×{{ details.wkndMul.toFixed(2) }}
+        </strong>
+      </div>
+    </section>
+
+    <footer v-if="room.id !== 'lobby-0'" class="room-detail__actions">
+      <button class="room-detail__demolish" @click="demolish">
+        Abreissen · {{ Math.round(details.spec.cost * 0.5).toLocaleString("en-US") }}$ zurück
+      </button>
+    </footer>
+  </aside>
+</template>
+
+<style scoped>
+.room-detail__weekend-good { color: #9de6a8; font-weight: 600; }
+.room-detail__weekend-bad { color: #ff9d6a; font-weight: 600; }
+.room-detail__happy {
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+}
+.room-detail__happy small {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--c-text-dim, #b8b8b0);
+}
+.room-detail__happy-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 6px;
+}
+.room-detail__happy-row strong {
+  font-size: 16px;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+.room-detail__happy-row span {
+  font-size: 11px;
+}
+.room-detail__bar {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.room-detail__bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.room-detail__people {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.room-detail__people-label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--c-text-dim, #888);
+  text-transform: uppercase;
+  display: block;
+  margin-bottom: 6px;
+}
+.room-detail__people ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.room-detail__person {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 120ms ease;
+}
+.room-detail__person:hover {
+  background: rgba(245, 196, 81, 0.1);
+}
+.room-detail__avatar {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.room-detail__person-name {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.room-detail__person-arch {
+  flex: 1;
+  font-size: 10px;
+  color: var(--c-text-dim, #888);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-detail__person-tag {
+  font-size: 10px;
+  opacity: 0.7;
+}
+.room-detail__people-more {
+  display: block;
+  margin-top: 6px;
+  font-size: 9px;
+  color: var(--c-text-dim, #888);
+  font-style: italic;
+}
+.room-detail__synergies {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.room-detail__synergies-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.room-detail__synergies-head small {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-dim, #888);
+}
+.room-detail__synergies-head strong {
+  font-size: 14px;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+.room-detail__synergies ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.room-detail__syn-chain {
+  margin-top: 6px;
+}
+.room-detail__syn-chain-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: var(--c-text-dim, #b8b8b0);
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+  font-weight: 500;
+}
+.room-detail__syn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.room-detail__syn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 120ms ease;
+}
+.room-detail__syn-row:hover {
+  background: rgba(245, 196, 81, 0.08);
+}
+.room-detail__syn-good {
+  color: #9de6a8;
+  font-weight: 600;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  min-width: 38px;
+}
+.room-detail__syn-bad {
+  color: #ff9d6a;
+  font-weight: 600;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  min-width: 38px;
+}
+.room-detail__syn-label {
+  flex: 1;
+  color: var(--c-text, #f5f5f0);
+}
+.room-detail__syn-happy {
+  font-size: 9px;
+  color: #ff9ad6;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+</style>

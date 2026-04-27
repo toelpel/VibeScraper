@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import { CELL_PX, FLOOR_PX, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
+import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
+import { useBuildStore } from "../stores/build.js";
+import { useEffectsStore } from "../stores/effects.js";
+import { useGameStore } from "../stores/game.js";
+import { useUiStore } from "../stores/ui.js";
+import { createGameScene, type GameScene } from "../pixi/game-scene.js";
+
+const hostRef = useTemplateRef<HTMLDivElement>("host");
+const game = useGameStore();
+const build = useBuildStore();
+const ui = useUiStore();
+const fx = useEffectsStore();
+let scene: GameScene | null = null;
+
+function roomAtCell(floor: number, x: number) {
+  for (const r of game.state.rooms) {
+    const spec = ROOM_SPECS[r.kind];
+    if (x >= r.x && x < r.x + spec.width && floor >= r.floor && floor < r.floor + spec.height) {
+      return r;
+    }
+  }
+  return null;
+}
+
+onMounted(async () => {
+  if (!hostRef.value) return;
+  scene = await createGameScene({
+    host: hostRef.value,
+    state: game.state,
+    getSelectedKind: () => build.selected,
+    getClockTick: () => game.state.tick,
+    getStars: () => game.state.stars,
+    getActiveEventFlags: () => {
+      const active = (game.state.events ?? []).filter((e) =>
+        isEventActive(e, game.state.tick),
+      );
+      const pulsingRoomIds = new Set<string>();
+      const burningRoomIds = new Set<string>();
+      let blackout = false;
+      let storm = false;
+      let heatwave = false;
+      for (const e of active) {
+        if (e.kind === "blackout") blackout = true;
+        else if (e.kind === "storm") storm = true;
+        else if (e.kind === "heatwave") heatwave = true;
+        else if (e.kind === "fire") {
+          if (e.affectedRoomId) burningRoomIds.add(e.affectedRoomId);
+        }
+        if (e.kind === "viral-moment" || e.kind === "vip-visit") {
+          if (e.affectedRoomId) pulsingRoomIds.add(e.affectedRoomId);
+        }
+      }
+      return { blackout, storm, heatwave, pulsingRoomIds, burningRoomIds };
+    },
+    getVisualOptions: () => ({
+      rivals: ui.visualOptions.rivals,
+      shadows: ui.visualOptions.shadows,
+      depth: ui.visualOptions.depth,
+      rivalLabels: ui.visualOptions.rivalLabels,
+      mood: ui.visualOptions.mood,
+    }),
+    onRivalsUpdate: (rivals) => ui.setRivals(rivals),
+    onHover: (floor, x) => build.setHover(floor, x),
+    onPlace: (floor, x) => {
+      const kind = build.selected;
+      const ok = build.place(floor, x);
+      if (ok && kind) {
+        scene?.refreshRooms();
+        const spec = ROOM_SPECS[kind];
+        const econ = ROOM_ECONOMY[kind];
+        const wx = (x + spec.width / 2) * CELL_PX;
+        const wy = -(floor + spec.height) * FLOOR_PX - 8;
+        scene?.floatTextWorld(wx, wy, `−$${spec.cost.toLocaleString("en-US")}`, 0xff9a6a);
+        if (econ.rent > 0) {
+          setTimeout(() => {
+            scene?.floatTextWorld(wx, wy, `+$${econ.rent}/min`, 0x9de6a8);
+          }, 260);
+        }
+      }
+      return ok;
+    },
+    onDemolish: (floor, x) => {
+      const room = roomAtCell(floor, x);
+      const refund = room ? Math.round(ROOM_SPECS[room.kind].cost * 0.5) : 0;
+      const ok = build.demolishAt(floor, x);
+      if (ok) {
+        ui.selectRoom(null);
+        scene?.refreshRooms();
+        if (room && refund > 0) {
+          const spec = ROOM_SPECS[room.kind];
+          const wx = (room.x + spec.width / 2) * CELL_PX;
+          const wy = -(room.floor + spec.height) * FLOOR_PX - 8;
+          scene?.floatTextWorld(wx, wy, `+$${refund.toLocaleString("en-US")}`, 0x9de6a8);
+        }
+      }
+      return ok;
+    },
+    onRoomClick: (floor, x) => {
+      const room = roomAtCell(floor, x);
+      ui.selectRoom(room ? room.id : null);
+    },
+  });
+});
+
+onUnmounted(() => {
+  scene?.destroy();
+  scene = null;
+});
+
+watch(
+  () => game.state.rooms.length,
+  () => scene?.refreshRooms(),
+);
+
+// Quest/star celebration: emit a confetti burst centered below the clock.
+watch(
+  () => fx.lastConfetti?.id,
+  () => {
+    if (!scene || !hostRef.value) return;
+    const req = fx.lastConfetti;
+    if (!req) return;
+    const host = hostRef.value;
+    const sx = req.screenX !== null ? req.screenX : host.clientWidth / 2;
+    const sy = req.screenY !== null ? req.screenY : 160;
+    scene.burstConfetti(sx, sy);
+  },
+);
+
+// When user selects a room via a panel (tenants, quests), pan the camera to it.
+watch(
+  () => ui.selectedRoomId,
+  (id) => {
+    if (!id || !scene) return;
+    const room = game.state.rooms.find((r) => r.id === id);
+    if (!room) return;
+    const spec = ROOM_SPECS[room.kind];
+    const centerX = room.x * CELL_PX + (spec.width * CELL_PX) / 2;
+    const centerY = -(room.floor + spec.height / 2) * FLOOR_PX;
+    scene.focusWorld(centerX, centerY);
+  },
+);
+</script>
+
+<template>
+  <div ref="host" class="tower-canvas"></div>
+</template>
