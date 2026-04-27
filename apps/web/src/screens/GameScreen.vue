@@ -4,6 +4,7 @@ import ActionRail from "../components/ActionRail.vue";
 import AudioToggle from "../components/AudioToggle.vue";
 import BuildMenu from "../components/BuildMenu.vue";
 import ClockHud from "../components/ClockHud.vue";
+import EndgameModal from "../components/EndgameModal.vue";
 import EventsHud from "../components/EventsHud.vue";
 import HelpModal from "../components/HelpModal.vue";
 import Mode3DCanvas from "../components/Mode3DCanvas.vue";
@@ -49,6 +50,21 @@ watch(
   audioContextHints,
   (c) => audio.setContext(c),
   { immediate: true, deep: true },
+);
+
+// Win-state: open the endgame modal exactly once when the player's first
+// wedding completes (state.completedAt flips from null to a tick value).
+// Loading a save that's already completed shouldn't re-open the modal —
+// `resetEndgameAck` is called on save load, and we only show when it's still
+// null and `completedAt` is set.
+watch(
+  () => game.state.completedAt,
+  (now, prev) => {
+    if (now != null && prev == null) {
+      ui.showEndgame();
+    }
+  },
+  { immediate: false },
 );
 
 let autosaveTimer: ReturnType<typeof setInterval> | null = null;
@@ -146,6 +162,7 @@ onUnmounted(() => {
     <HelpModal />
     <TechTreePanel />
     <TutorialOverlay />
+    <EndgameModal v-if="ui.endgameVisible" />
   </div>
 </template>
 

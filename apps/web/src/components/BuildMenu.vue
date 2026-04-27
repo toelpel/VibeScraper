@@ -229,6 +229,26 @@ function cancel() {
   build.select(null);
 }
 
+/**
+ * Native browser tooltip on each tile. We keep it short — the rich syn-tip
+ * carries the full info — but it must clearly state how to unlock locked
+ * rooms (which tech node) and the star tier when applicable.
+ */
+function tileTitle(kind: RoomKind, label: string): string {
+  const spec = ROOM_SPECS[kind];
+  const cost = fmt(effectiveCost(kind));
+  if (!isUnlocked(kind)) {
+    const tech = nodeUnlockingRoom(kind);
+    if (tech) return `🔒 ${label} · gesperrt\nFreischalten via Tech-Tree → ${tech.title}\n(Klick öffnet den Tech-Tree)`;
+    if (spec.minStars > game.state.stars) {
+      return `🔒 ${label} · gesperrt\nBenötigt ★${spec.minStars} (du hast ★${game.state.stars})`;
+    }
+    return `🔒 ${label} · gesperrt`;
+  }
+  if (!isAffordable(kind)) return `${label} · ${cost}\n💰 Kasse zu niedrig (du hast $${game.state.cash.toLocaleString("en-US")})`;
+  return `${label} · ${cost}`;
+}
+
 // ─────────────────── Synergy preview ───────────────────
 // Non-zero count badge per build-item, plus a hover tooltip with full info.
 
@@ -363,6 +383,7 @@ const tooltipInfo = computed(() => {
               { 'build-tile--poor': isUnlocked(room.kind) && !isAffordable(room.kind) },
             ]"
             :aria-label="`${room.label} — ${fmt(effectiveCost(room.kind))}`"
+            :title="tileTitle(room.kind, room.label)"
             @click="pick(room.kind)"
             @mouseenter="onItemEnter(room.kind, $event)"
             @mouseleave="onItemLeave"
@@ -398,7 +419,10 @@ const tooltipInfo = computed(() => {
       role="tooltip"
     >
       <header class="syn-tip__head">
-        <div class="syn-tip__title">{{ tooltipInfo.label }}</div>
+        <div class="syn-tip__title-row">
+          <span class="syn-tip__title">{{ tooltipInfo.label }}</span>
+          <span v-if="!tooltipInfo.unlocked" class="syn-tip__lock-badge">🔒 GESPERRT</span>
+        </div>
         <div class="syn-tip__meta">
           <span>{{ tooltipInfo.width }}×{{ tooltipInfo.height }}</span>
           <span>·</span>
@@ -406,12 +430,31 @@ const tooltipInfo = computed(() => {
             <s v-if="tooltipInfo.discounted" class="syn-tip__cost-strike">${{ tooltipInfo.cost.toLocaleString("en-US") }}</s>
             <span :class="{ 'syn-tip__cost--good': tooltipInfo.discounted }">${{ tooltipInfo.effectiveCost.toLocaleString("en-US") }}</span>
           </span>
-          <span v-if="tooltipInfo.techLock">
-            ·
-            <span class="syn-tip__lock">⚛ {{ tooltipInfo.techLock.title }}</span>
-          </span>
         </div>
         <div class="syn-tip__desc">{{ tooltipInfo.desc }}</div>
+
+        <!-- Unlock requirement banner (locked rooms only) — explicit + actionable -->
+        <div v-if="!tooltipInfo.unlocked" class="syn-tip__unlock">
+          <template v-if="tooltipInfo.techLock">
+            <div class="syn-tip__unlock-row">
+              <span class="syn-tip__unlock-icon">⚛</span>
+              <div class="syn-tip__unlock-text">
+                <small>Freischalten</small>
+                <strong>{{ tooltipInfo.techLock.title }}</strong>
+              </div>
+            </div>
+            <div class="syn-tip__unlock-hint">Klick öffnet den Tech-Tree</div>
+          </template>
+          <template v-else-if="tooltipInfo.minStars > 1">
+            <div class="syn-tip__unlock-row">
+              <span class="syn-tip__unlock-icon">★</span>
+              <div class="syn-tip__unlock-text">
+                <small>Erfordert</small>
+                <strong>★{{ tooltipInfo.minStars }} Tower-Rang</strong>
+              </div>
+            </div>
+          </template>
+        </div>
       </header>
 
       <div v-if="!tooltipInfo.hasAny" class="syn-tip__empty">
@@ -569,11 +612,28 @@ const tooltipInfo = computed(() => {
   padding-bottom: 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
+.syn-tip__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .syn-tip__title {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: #f5c451;
+}
+.syn-tip__lock-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #ffb38a;
+  background: rgba(255, 138, 88, 0.16);
+  border: 1px solid rgba(255, 138, 88, 0.45);
+  padding: 2px 6px;
+  border-radius: var(--r-pill);
+  white-space: nowrap;
 }
 .syn-tip__meta {
   margin-top: 2px;
@@ -587,14 +647,61 @@ const tooltipInfo = computed(() => {
 .syn-tip__cost {
   color: var(--c-text, #f5f5f0);
 }
-.syn-tip__lock {
-  color: #ff9a6a;
-}
 .syn-tip__desc {
   margin-top: 6px;
   font-size: 11px;
   color: var(--c-text-dim, #b8b8b0);
   line-height: 1.4;
+}
+
+/* Unlock callout — replaces the old inline lock pill with a proper banner */
+.syn-tip__unlock {
+  margin-top: 9px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, rgba(255, 138, 88, 0.12), rgba(255, 138, 88, 0.04));
+  border: 1px solid rgba(255, 138, 88, 0.32);
+  border-radius: var(--r-sm);
+}
+.syn-tip__unlock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.syn-tip__unlock-icon {
+  font-size: 18px;
+  color: #ffb38a;
+  filter: drop-shadow(0 0 6px rgba(255, 138, 88, 0.6));
+  flex-shrink: 0;
+  width: 22px;
+  text-align: center;
+}
+.syn-tip__unlock-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.syn-tip__unlock-text small {
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 245, 235, 0.55);
+  font-family: var(--font-body);
+}
+.syn-tip__unlock-text strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffe1cf;
+  letter-spacing: 0.02em;
+}
+.syn-tip__unlock-hint {
+  margin-top: 5px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 138, 88, 0.22);
+  font-size: 10px;
+  color: rgba(255, 245, 235, 0.55);
+  font-style: italic;
+  letter-spacing: 0.04em;
 }
 .syn-tip__empty {
   font-size: 10px;

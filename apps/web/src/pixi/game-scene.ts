@@ -107,17 +107,33 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   opts.host.appendChild(app.canvas);
 
   // --- Non-world layers (fixed to screen) ---
+  // Layer order from back to front:
+  //   sky (gradient + sun/moon/stars)
+  //     ↳ atmosphericHaze (blue-grey horizon fog — softens distance)
+  //   skylineFar  (8% parallax · most washed-out · cool blue tint)
+  //     ↳ atmosphericHaze2 (second haze pass, between far and mid)
+  //   skylineMid  (18% parallax · medium contrast)
+  //   skylineNear (32% parallax · closest backdrop — gives the player tower
+  //                a visible "neighbour" rather than empty sky behind it)
+  //   rivalsLayer (deterministic rival towers)
+  //   world (the player's tower — pans/zooms 1:1)
   const sky = new Graphics();
+  const atmosphericHaze = new Graphics();
   const skylineFar = new Container();
   const skylineMid = new Container();
+  const skylineNear = new Container();
   const farBuildings = new Graphics();
   const farWindowsGfx = new Graphics();
   const midBuildings = new Graphics();
   const midWindowsGfx = new Graphics();
+  const nearBuildings = new Graphics();
+  const nearWindowsGfx = new Graphics();
+  const atmosphericHaze2 = new Graphics();
   skylineFar.addChild(farBuildings, farWindowsGfx);
   skylineMid.addChild(midBuildings, midWindowsGfx);
+  skylineNear.addChild(nearBuildings, nearWindowsGfx);
   const groundOverlay = new Graphics();
-  app.stage.addChild(sky, skylineFar, skylineMid);
+  app.stage.addChild(sky, atmosphericHaze, skylineFar, atmosphericHaze2, skylineMid, skylineNear);
 
   // --- Rivals layer sits between mid skyline and the player tower world ---
   const rivalsLayer: RivalsLayer = createRivalsLayer();
@@ -233,6 +249,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   }
   let farBgWindows: BgWindow[] = [];
   let midBgWindows: BgWindow[] = [];
+  let nearBgWindows: BgWindow[] = [];
   let horizonScreenY = 0;
   // Cached viewport size used by day/night re-tint
   let vw = 0;
@@ -274,10 +291,20 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         .rect(0, (horizonScreenY * i) / bands, w, horizonScreenY / bands + 1)
         .fill({ color: (r << 16) | (g << 8) | b });
     }
-    // Below horizon: darker ambience (actual street will be in world coords)
-    sky
-      .rect(0, horizonScreenY, w, h - horizonScreenY)
-      .fill({ color: 0x030510 });
+    // Below horizon: subtle vertical gradient that fades to deep earth tone.
+    // This sits BEHIND the world's groundWorld (which pans), but extends to
+    // the bottom of the viewport so panning the camera down never reveals a
+    // hard black band.
+    const belowBands = 18;
+    for (let i = 0; i < belowBands; i++) {
+      const t = i / (belowBands - 1);
+      const r = Math.round(lerp(0x06, 0x02, t));
+      const g = Math.round(lerp(0x09, 0x04, t));
+      const b = Math.round(lerp(0x18, 0x07, t));
+      const bandY = horizonScreenY + ((h - horizonScreenY) * i) / belowBands;
+      const bandH = (h - horizonScreenY) / belowBands + 1;
+      sky.rect(0, bandY, w, bandH).fill({ color: (r << 16) | (g << 8) | b });
+    }
     // Stars
     const starSeed = rng(777);
     const stars = Math.floor((w * horizonScreenY) / 9000);
@@ -308,6 +335,23 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         .fill({ color: 0xf5c451, alpha: 0.04 * (1 - t) });
     }
 
+    // --- Atmospheric haze: a wide, soft horizontal band that sits at the
+    // horizon and fakes the bluish "fog of distance" you see in real
+    // skylines. Drawn between sky and far skyline so the silhouettes feel
+    // like they're embedded in air, not pasted on. ---
+    atmosphericHaze.clear();
+    const hazeBands = 28;
+    for (let i = 0; i < hazeBands; i++) {
+      const t = i / (hazeBands - 1);
+      // Top of haze well above horizon, bottom right at horizon. Alpha peaks
+      // mid-band and falls off at the edges so it reads as fog, not a stripe.
+      const yTop = horizonScreenY - 80 + i * (140 / hazeBands);
+      const fade = Math.sin(t * Math.PI); // 0..1..0
+      atmosphericHaze
+        .rect(0, yTop, w, 140 / hazeBands + 1)
+        .fill({ color: 0x4a6080, alpha: 0.12 * fade });
+    }
+
     // --- Far city silhouette (stage-space, parallaxed) ---
     farBuildings.clear();
     farBgWindows = [];
@@ -317,11 +361,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     while (fx < w * 3 + 200) {
       const bW = 24 + farSeed() * 60;
       const bH = 40 + farSeed() * 140;
-      farBuildings.rect(fx, farBase - bH, bW, bH).fill({ color: 0x0b1230 });
+      // Far buildings: cool, washed-out — atmospheric perspective.
+      farBuildings.rect(fx, farBase - bH, bW, bH).fill({ color: 0x1a2444 });
       if (farSeed() > 0.6) {
         farBuildings
           .rect(fx + bW * 0.3, farBase - bH - 6, bW * 0.4, 6)
-          .fill({ color: 0x0b1230 });
+          .fill({ color: 0x1a2444 });
       }
       const rows = Math.floor(bH / 10);
       const cols = Math.floor(bW / 6);
@@ -341,6 +386,18 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         }
       }
       fx += bW + farSeed() * 10;
+    }
+
+    // --- Second haze pass between far and mid layers — adds tonal depth.
+    atmosphericHaze2.clear();
+    const haze2Bands = 16;
+    for (let i = 0; i < haze2Bands; i++) {
+      const t = i / (haze2Bands - 1);
+      const yTop = horizonScreenY - 30 + i * (90 / haze2Bands);
+      const fade = Math.sin(t * Math.PI);
+      atmosphericHaze2
+        .rect(0, yTop, w, 90 / haze2Bands + 1)
+        .fill({ color: 0x2a3a58, alpha: 0.11 * fade });
     }
 
     // --- Mid city silhouette ---
@@ -384,11 +441,60 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       mx += bW + midSeed() * 20;
     }
 
-    // --- Ground (world space) — dark earth, subtle texture ---
+    // --- Near city silhouette: chunkier, darker, slightly warmer.
+    // Sits closest to the camera so it parallaxes the most. This adds the
+    // "lived-in neighbourhood" feel behind the player tower instead of an
+    // empty sky beyond the mid layer. ---
+    nearBuildings.clear();
+    nearBgWindows = [];
+    const nearSeed = rng(818);
+    const nearBase = horizonScreenY + 80;
+    let nx = -400;
+    while (nx < w * 3 + 400) {
+      const bW = 80 + nearSeed() * 160;
+      const bH = 130 + nearSeed() * 260;
+      nearBuildings.rect(nx, nearBase - bH, bW, bH).fill({ color: 0x07102a });
+      // Roof crown — most near buildings have a slim mechanical penthouse.
+      if (nearSeed() > 0.4) {
+        const cH = 8 + nearSeed() * 14;
+        nearBuildings
+          .rect(nx + bW * 0.2, nearBase - bH - cH, bW * 0.6, cH)
+          .fill({ color: 0x07102a });
+      }
+      if (nearSeed() > 0.55) {
+        nearBuildings
+          .rect(nx + bW / 2 - 1.5, nearBase - bH - 22, 3, 22)
+          .fill({ color: 0x07102a });
+      }
+      const rows = Math.floor(bH / 18);
+      const cols = Math.floor(bW / 12);
+      for (let r2 = 0; r2 < rows; r2++) {
+        for (let c = 0; c < cols; c++) {
+          if (nearSeed() > 0.7) {
+            nearBgWindows.push({
+              x: nx + c * 12 + 4,
+              y: nearBase - bH + r2 * 18 + 5,
+              w: 4,
+              h: 6,
+              phase: nearSeed() * Math.PI * 2,
+              speed: 0.0009 + nearSeed() * 0.0016,
+              color: nearSeed() > 0.3 ? 0xffb878 : 0xffd4a0,
+            });
+          }
+        }
+      }
+      nx += bW + nearSeed() * 14;
+    }
+
+    // --- Ground (world space) — dark earth, subtle texture.
+    // Extended very deep so panning the camera downward never reveals the
+    // sky's screen-fixed bottom band as a hard edge. The fill is a single
+    // rect so the cost is constant regardless of depth. ---
     groundWorld.clear();
     const GROUND_EXTENT = 4000;
+    const GROUND_DEPTH = 200000;
     groundWorld
-      .rect(-GROUND_EXTENT, 0, GROUND_EXTENT * 2, 2000)
+      .rect(-GROUND_EXTENT, 0, GROUND_EXTENT * 2, GROUND_DEPTH)
       .fill({ color: 0x050709 });
     // Street-level warm line
     groundWorld
@@ -858,6 +964,19 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   /** Briefly ring the selected room if the pan was skipped because it was in view. */
   let pulseMarker: { x: number; y: number; expires: number } | null = null;
 
+  // --- Per-frame redraw caches ---
+  // Mood overlay only depends on persons + rooms + toggle. Cache and only
+  // redraw when one of those changed — saves N×2 fills/strokes per frame
+  // when the heatmap toggle is on.
+  let moodCacheKey = "";
+  // Event overlay's blackout pass is room-count × flags. The pulse pass needs
+  // per-frame animation, so we keep them separate (blackout cached, pulse
+  // redrawn).
+  let eventBlackoutCacheKey = "";
+  // Skyline windows: only animate at night. During the day they're zero alpha,
+  // so skip the per-frame redraw entirely to save a couple thousand ops.
+  let skylineWindowsClearedAtDay = false;
+
   // Elevator visuals are now driven by `person-sim.ts` — cabs move because
   // sims requested floors, not because of cosmetic bobbing. Drawing happens
   // inside `personSim.tick()` into the `elevators` Graphics.
@@ -888,13 +1007,25 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         .rect(0, (horizonScreenY * i) / bands, vw, horizonScreenY / bands + 1)
         .fill({ color: (Math.round(rr) << 16) | (Math.round(gg) << 8) | Math.round(bb) });
     }
-    // Ground-area below horizon
-    const groundR = Math.round(lerp(0x03, 0x1a, phase));
-    const groundG = Math.round(lerp(0x05, 0x15, phase));
-    const groundB = Math.round(lerp(0x10, 0x18, phase));
-    sky
-      .rect(0, horizonScreenY, vw, vh - horizonScreenY)
-      .fill({ color: (groundR << 16) | (groundG << 8) | groundB });
+    // Below-horizon screen background — gradient from horizon down so panning
+    // never reveals a hard edge between sky and ground (the world's groundWorld
+    // sits on top once the camera pans up from below the horizon).
+    const belowBands = 18;
+    const r0 = lerp(0x06, 0x18, phase);
+    const g0 = lerp(0x09, 0x14, phase);
+    const b0 = lerp(0x18, 0x18, phase);
+    const r1 = lerp(0x02, 0x0a, phase);
+    const g1 = lerp(0x04, 0x08, phase);
+    const b1 = lerp(0x07, 0x08, phase);
+    for (let i = 0; i < belowBands; i++) {
+      const t = i / (belowBands - 1);
+      const rr = Math.round(lerp(r0, r1, t));
+      const gg = Math.round(lerp(g0, g1, t));
+      const bb = Math.round(lerp(b0, b1, t));
+      const yTop = horizonScreenY + ((vh - horizonScreenY) * i) / belowBands;
+      const bandH = (vh - horizonScreenY) / belowBands + 1;
+      sky.rect(0, yTop, vw, bandH).fill({ color: (rr << 16) | (gg << 8) | bb });
+    }
 
     // Stars only visible at night
     if (phase < 0.7) {
@@ -947,11 +1078,17 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     }
   }
 
-  // Dim distant skylines by day-phase too (via container alpha)
+  // Dim distant skylines by day-phase too (via container alpha). Each tier
+  // has its own falloff so the depth ordering stays readable: far is the most
+  // washed-out (atmospheric perspective), near is the most opaque.
   function setSkylineMood(phase: number) {
-    // Silhouettes stay; background-window glow fades at daytime
-    skylineFar.alpha = 0.4 + 0.5 * (1 - phase); // more prominent at night
+    skylineFar.alpha = 0.4 + 0.5 * (1 - phase); // most ethereal at night
     skylineMid.alpha = 0.55 + 0.4 * (1 - phase);
+    skylineNear.alpha = 0.7 + 0.3 * (1 - phase);
+    // Atmospheric haze deepens at dusk/dawn; thinner at high noon.
+    const duskBoost = 4 * phase * (1 - phase); // 0..1 peaks at phase=0.5
+    atmosphericHaze.alpha = 0.7 + 0.3 * duskBoost;
+    atmosphericHaze2.alpha = 0.7 + 0.3 * duskBoost;
   }
 
   // Persistent raindrops for the storm overlay. We reuse the same set each
@@ -1148,14 +1285,27 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
    * (transport, service, empty) get a subtle neutral wash so the eye still
    * registers them as "no signal" instead of misreading them as healthy.
    *
-   * The pass is cheap (≤ ~5 fills per room) so we re-run every tick when the
-   * toggle is on. When off, we just clear and bail.
+   * Cached: only redraw when toggle/persons/rooms changed. With 300 rooms
+   * this saved ~600 graphics ops per frame.
    */
   function redrawMoodOverlay() {
-    moodOverlay.clear();
     const visuals = opts.getVisualOptions();
-    if (!visuals.mood) return;
+    if (!visuals.mood) {
+      if (moodCacheKey !== "off") {
+        moodOverlay.clear();
+        moodCacheKey = "off";
+      }
+      return;
+    }
     const persons = opts.state.persons ?? [];
+    // Cheap key: persons + rooms count + summed happiness (changes when
+    // syncPersons runs, which is the only time mood actually moves).
+    let happinessSum = 0;
+    for (const p of persons) happinessSum += (p.happiness ?? 50) | 0;
+    const key = `on|${persons.length}|${opts.state.rooms.length}|${happinessSum}`;
+    if (key === moodCacheKey) return;
+    moodCacheKey = key;
+    moodOverlay.clear();
     for (const r of opts.state.rooms) {
       if (r.kind === "stairs" || r.kind === "elevator-shaft") continue;
       const spec = ROOM_SPECS[r.kind];
@@ -1194,35 +1344,47 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     }
   }
 
+  /**
+   * Event overlay split into two passes:
+   * - Blackout: static-while-active. Cached by `eventBlackoutCacheKey` so we
+   *   don't redraw 300+ rects every frame during a blackout.
+   * - Pulse: animated halo around viral/VIP rooms. Cheap (typically 0–3 rooms)
+   *   so we redraw it each frame.
+   */
   function redrawEventOverlay() {
-    roomsOverlay.clear();
     const flags = opts.getActiveEventFlags();
-    if (flags.blackout) {
-      // Dim all rooms aggressively during blackout
-      for (const r of opts.state.rooms) {
-        const spec = ROOM_SPECS[r.kind];
-        roomsOverlay
-          .rect(r.x * CELL_PX, -(r.floor + spec.height) * FLOOR_PX, spec.width * CELL_PX, spec.height * FLOOR_PX)
-          .fill({ color: 0x000000, alpha: 0.62 });
+    const blackoutKey = `${flags.blackout ? "1" : "0"}|${opts.state.rooms.length}`;
+    const blackoutDirty = blackoutKey !== eventBlackoutCacheKey;
+    if (blackoutDirty || flags.pulsingRoomIds.size > 0) {
+      roomsOverlay.clear();
+      eventBlackoutCacheKey = blackoutKey;
+      if (flags.blackout) {
+        for (const r of opts.state.rooms) {
+          const spec = ROOM_SPECS[r.kind];
+          roomsOverlay
+            .rect(r.x * CELL_PX, -(r.floor + spec.height) * FLOOR_PX, spec.width * CELL_PX, spec.height * FLOOR_PX)
+            .fill({ color: 0x000000, alpha: 0.62 });
+        }
       }
-    }
-    if (flags.pulsingRoomIds.size > 0) {
-      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 0.006);
-      for (const r of opts.state.rooms) {
-        if (!flags.pulsingRoomIds.has(r.id)) continue;
-        const spec = ROOM_SPECS[r.kind];
-        const x = r.x * CELL_PX;
-        const y = -(r.floor + spec.height) * FLOOR_PX;
-        const w = spec.width * CELL_PX;
-        const h = spec.height * FLOOR_PX;
-        // Outer pulse ring
-        roomsOverlay
-          .rect(x - 4, y - 4, w + 8, h + 8)
-          .stroke({ color: 0xff9ad6, width: 2, alpha: 0.35 + 0.5 * pulse });
-        // Inner warm wash
-        roomsOverlay
-          .rect(x, y, w, h)
-          .fill({ color: 0xffd79a, alpha: 0.06 + 0.08 * pulse });
+      if (flags.pulsingRoomIds.size > 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 0.006);
+        for (const r of opts.state.rooms) {
+          if (!flags.pulsingRoomIds.has(r.id)) continue;
+          const spec = ROOM_SPECS[r.kind];
+          const x = r.x * CELL_PX;
+          const y = -(r.floor + spec.height) * FLOOR_PX;
+          const w = spec.width * CELL_PX;
+          const h = spec.height * FLOOR_PX;
+          roomsOverlay
+            .rect(x - 4, y - 4, w + 8, h + 8)
+            .stroke({ color: 0xff9ad6, width: 2, alpha: 0.35 + 0.5 * pulse });
+          roomsOverlay
+            .rect(x, y, w, h)
+            .fill({ color: 0xffd79a, alpha: 0.06 + 0.08 * pulse });
+        }
+        // Pulse animates → invalidate so blackout-only frames after the
+        // event ends will re-render once to clear the halo.
+        eventBlackoutCacheKey = "";
       }
     }
   }
@@ -1289,13 +1451,21 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       applyCamera();
     }
 
-    // Parallax skyline
-    skylineFar.x = (-camera.x * 0.08) % 800 - 200;
-    skylineMid.x = (-camera.x * 0.18) % 800 - 300;
+    // Parallax skyline — sign was previously inverted; the far layer should
+    // drift in the SAME direction as the player tower, just slower, so the
+    // depth reads correctly when panning. Three tiers: far ↦ slowest (most
+    // distant), near ↦ fastest (closest). Vertical pan is intentionally NOT
+    // parallaxed — the skylines are anchored to the horizon line.
+    skylineFar.x = (camera.x * 0.08) % 800 - 200;
+    skylineMid.x = (camera.x * 0.18) % 800 - 300;
+    skylineNear.x = (camera.x * 0.32) % 800 - 400;
 
-    // Day/night retint — recompute when phase changes meaningfully
+    // Day/night retint — recompute only on meaningful phase shifts. The
+    // threshold was 0.015 (≈ 67 redraws per sim-day, 300 rooms each → ~20k
+    // graphics ops per day). 0.06 cuts that ~4× while still feeling smooth
+    // because the sky/sun motion is also gradient-interpolated.
     const phase = dayPhase(opts.getClockTick());
-    if (Math.abs(phase - lastDayPhase) > 0.015) {
+    if (Math.abs(phase - lastDayPhase) > 0.06) {
       lastDayPhase = phase;
       retintForDay(phase);
       setSkylineMood(phase);
@@ -1304,23 +1474,42 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       redrawRooms();
     }
 
-    // Animate background windows (flicker) — only lit at night
+    // Animate background windows (flicker) — only lit at night. During the
+    // day they're invisible (alpha → 0), so skip the per-frame redraw of
+    // potentially thousands of fills entirely.
     const nightFactor = Math.max(0, 1 - phase * 1.3);
-    farWindowsGfx.clear();
-    for (const wnd of farBgWindows) {
-      const flick = 0.5 + 0.5 * Math.sin(elapsed * wnd.speed + wnd.phase);
-      farWindowsGfx.rect(wnd.x, wnd.y, wnd.w, wnd.h).fill({
-        color: wnd.color,
-        alpha: Math.min(1, 0.5 * flick * nightFactor),
-      });
-    }
-    midWindowsGfx.clear();
-    for (const wnd of midBgWindows) {
-      const flick = 0.55 + 0.45 * Math.sin(elapsed * wnd.speed + wnd.phase);
-      midWindowsGfx.rect(wnd.x, wnd.y, wnd.w, wnd.h).fill({
-        color: wnd.color,
-        alpha: Math.min(1, 0.75 * flick * nightFactor),
-      });
+    if (nightFactor > 0.02) {
+      skylineWindowsClearedAtDay = false;
+      farWindowsGfx.clear();
+      for (const wnd of farBgWindows) {
+        const flick = 0.5 + 0.5 * Math.sin(elapsed * wnd.speed + wnd.phase);
+        farWindowsGfx.rect(wnd.x, wnd.y, wnd.w, wnd.h).fill({
+          color: wnd.color,
+          alpha: Math.min(1, 0.5 * flick * nightFactor),
+        });
+      }
+      midWindowsGfx.clear();
+      for (const wnd of midBgWindows) {
+        const flick = 0.55 + 0.45 * Math.sin(elapsed * wnd.speed + wnd.phase);
+        midWindowsGfx.rect(wnd.x, wnd.y, wnd.w, wnd.h).fill({
+          color: wnd.color,
+          alpha: Math.min(1, 0.75 * flick * nightFactor),
+        });
+      }
+      nearWindowsGfx.clear();
+      for (const wnd of nearBgWindows) {
+        const flick = 0.6 + 0.4 * Math.sin(elapsed * wnd.speed + wnd.phase);
+        nearWindowsGfx.rect(wnd.x, wnd.y, wnd.w, wnd.h).fill({
+          color: wnd.color,
+          alpha: Math.min(1, 0.92 * flick * nightFactor),
+        });
+      }
+    } else if (!skylineWindowsClearedAtDay) {
+      // Wipe once when day breaks; then leave the buffers empty until dusk.
+      farWindowsGfx.clear();
+      midWindowsGfx.clear();
+      nearWindowsGfx.clear();
+      skylineWindowsClearedAtDay = true;
     }
   };
   app.ticker.add(tickerFn);
@@ -1333,6 +1522,15 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     cabsGfx: elevators,
     getClockTick: opts.getClockTick,
     getBurningRoomIds: () => opts.getActiveEventFlags().burningRoomIds,
+    getViewportWorldBounds: () => {
+      const w = app.renderer.width;
+      const h = app.renderer.height;
+      const minX = (0 - camera.x) / camera.zoom;
+      const maxX = (w - camera.x) / camera.zoom;
+      const minY = (0 - camera.y) / camera.zoom;
+      const maxY = (h - camera.y) / camera.zoom;
+      return { minX, maxX, minY, maxY };
+    },
   });
   redrawRooms();
   applyCamera();

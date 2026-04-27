@@ -41,6 +41,16 @@ const personSchema = z
   })
   .passthrough();
 
+const weddingSchema = z
+  .object({
+    cathedralId: z.string(),
+    startTick: z.number().int(),
+    endTick: z.number().int(),
+    phase: z.union([z.literal("scheduled"), z.literal("active"), z.literal("completed")]),
+    guestPersonIds: z.array(z.string()),
+  })
+  .passthrough();
+
 export const gameStateSchema = z.object({
   schemaVersion: z.number().int().positive(),
   seed: z.number(),
@@ -54,6 +64,8 @@ export const gameStateSchema = z.object({
   techPoints: z.number().int().nonnegative().optional(),
   unlockedNodes: z.array(z.string()).optional(),
   starTechRewardsClaimed: z.array(z.number().int()).optional(),
+  wedding: weddingSchema.nullable().optional(),
+  completedAt: z.number().int().nullable().optional(),
 });
 
 export class SaveMigrationError extends Error {
@@ -94,6 +106,21 @@ function migrateV2ToV3(data: GameState): GameState {
 }
 
 /**
+ * Migration v3 → v4: introduces the wedding state and the win-stamp
+ * `completedAt`. Old saves had neither; we initialize both to null so the
+ * Cathedral's "Hochzeit ansetzen" button shows up the moment the player
+ * builds one — no bookkeeping carried over from the old run.
+ */
+function migrateV3ToV4(data: GameState): GameState {
+  return {
+    ...data,
+    schemaVersion: 4,
+    wedding: data.wedding ?? null,
+    completedAt: data.completedAt ?? null,
+  };
+}
+
+/**
  * Parse a raw unknown value into a validated GameState, running migrations
  * forward as schemas evolve.
  */
@@ -113,6 +140,9 @@ export function loadGameState(raw: unknown): GameState {
   }
   if (data.schemaVersion < 3) {
     data = migrateV2ToV3(data);
+  }
+  if (data.schemaVersion < 4) {
+    data = migrateV3ToV4(data);
   }
   return data;
 }

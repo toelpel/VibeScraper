@@ -1,4 +1,5 @@
 import type { PlacedRoom } from "./game-state.js";
+import type { Person } from "./persons.js";
 import type { RoomKind } from "./rooms.js";
 import { totalOccupancy } from "./tenants.js";
 import type { TowerStars } from "./game-state.js";
@@ -70,8 +71,9 @@ export function evaluateProgression(
   previousStars: TowerStars,
   rooms: PlacedRoom[],
   tick: number,
+  persons?: Person[],
 ): ProgressionCheck {
-  const people = totalOccupancy(rooms, tick, previousStars).people;
+  const people = totalOccupancy(rooms, tick, previousStars, persons).people;
   let target: TowerStars = 1;
   let newlyUnlocked: StarGate | null = null;
   for (const gate of STAR_GATES) {

@@ -18,6 +18,7 @@ import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
 import { useUiStore } from "../stores/ui.js";
+import Tooltip from "./Tooltip.vue";
 
 const game = useGameStore();
 const session = useSessionStore();
@@ -89,21 +90,29 @@ async function onBack() {
 
     <div class="status-bar__divider"></div>
 
-    <button
-      class="status-bar__tech"
-      :class="{ 'status-bar__tech--has-points': techPoints > 0 }"
-      :title="techPoints > 0 ? `${techPoints} Tech-Punkte verfügbar — öffne den Tech-Tree (T)` : 'Tech-Tree öffnen (T)'"
-      @click="ui.toggleTechTree()"
-    >
-      <span class="status-bar__tech-icon">⚛</span>
-      <span class="status-bar__tech-label">Tech</span>
-      <span class="status-bar__tech-points">{{ techPoints }}</span>
-    </button>
+    <Tooltip placement="bottom" key-hint="T">
+      <template #content>
+        <strong>Tech-Tree</strong>
+        <p v-if="techPoints > 0"><b style="color: var(--c-accent)">{{ techPoints }} TP verfügbar</b> — neue Räume und Boni freischalten.</p>
+        <p v-else>Forschungsbaum mit 60 Knoten in 6 Disziplinen. Punkte verdienst du durch Quests und Stern-Aufstiege.</p>
+      </template>
+      <button
+        class="status-bar__tech"
+        :class="{ 'status-bar__tech--has-points': techPoints > 0 }"
+        @click="ui.toggleTechTree()"
+      >
+        <span class="status-bar__tech-icon">⚛</span>
+        <span class="status-bar__tech-label">Tech</span>
+        <span class="status-bar__tech-points">{{ techPoints }}</span>
+      </button>
+    </Tooltip>
 
-    <button class="status-bar__menu" title="Zurück zum Hauptmenü" @click="onBack">
-      <span>⟵</span>
-      <span class="status-bar__menu-label">Menü</span>
-    </button>
+    <Tooltip placement="bottom" text="Speichert und kehrt zum Hauptmenü zurück">
+      <button class="status-bar__menu" @click="onBack">
+        <span>⟵</span>
+        <span class="status-bar__menu-label">Menü</span>
+      </button>
+    </Tooltip>
   </header>
 </template>
 

@@ -1,5 +1,6 @@
 import { ROOM_ECONOMY, isActive } from "./economy.js";
-import type { PlacedRoom } from "./game-state.js";
+import type { GameState, PlacedRoom } from "./game-state.js";
+import type { Person } from "./persons.js";
 import type { RoomKind } from "./rooms.js";
 
 /**
@@ -72,20 +73,62 @@ export function roomOccupancy(room: PlacedRoom, tick: number, stars: number): Ro
   return { roomId: room.id, fill, people: Math.round(fill * cap) };
 }
 
-export function totalOccupancy(rooms: PlacedRoom[], tick: number, stars: number): {
+/**
+ * Customer-facing room kinds — these have anonymous visitors that aren't
+ * tracked as `Person` records. Lobby/transit/residential/workplace rooms
+ * either funnel through real persons or have zero standing population.
+ */
+const VISITOR_KINDS: ReadonlySet<RoomKind> = new Set([
+  "restaurant",
+  "shop",
+  "cafe",
+  "library",
+  "gym",
+  "clinic",
+  "cinema",
+  "party-hall",
+  "cathedral",
+  "metro",
+  "rooftop-garden",
+]);
+
+export function totalOccupancy(
+  rooms: PlacedRoom[],
+  tick: number,
+  stars: number,
+  persons?: Person[],
+): {
   people: number;
   capacity: number;
   ratio: number;
 } {
-  let people = 0;
+  // Real headcount: every long-term resident, guest or employee currently in
+  // the tower. Off-tower employees are filtered by the person-sim's "absent"
+  // state, but for HUD purposes they count when their work hour is active —
+  // we just include all employees (close enough, and avoids needing real-time
+  // routine state in the shared layer).
+  const realPeople = persons?.length ?? 0;
+  let visitorPeople = 0;
   let capacity = 0;
   for (const r of rooms) {
-    const occ = roomOccupancy(r, tick, stars);
-    people += occ.people;
     capacity += CAPACITY[r.kind] ?? 0;
+    if (VISITOR_KINDS.has(r.kind)) {
+      const occ = roomOccupancy(r, tick, stars);
+      visitorPeople += occ.people;
+    }
   }
+  const people = realPeople + visitorPeople;
   const ratio = capacity === 0 ? 0 : people / capacity;
   return { people, capacity, ratio };
+}
+
+/** Convenience overload bundling both lookups. */
+export function totalOccupancyFromState(state: GameState): {
+  people: number;
+  capacity: number;
+  ratio: number;
+} {
+  return totalOccupancy(state.rooms, state.tick, state.stars, state.persons);
 }
 
 /** ROOM_ECONOMY import kept here so consumers can tree-shake via a single dep graph. */

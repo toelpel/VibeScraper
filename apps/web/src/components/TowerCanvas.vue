@@ -52,6 +52,14 @@ onMounted(async () => {
           if (e.affectedRoomId) pulsingRoomIds.add(e.affectedRoomId);
         }
       }
+      // A scheduled or active wedding pulses the cathedral so the player
+      // can spot the ceremony at a glance — even with the camera on a
+      // different floor. Reuses the existing viral/VIP halo so we don't
+      // pay for a new render pass.
+      const w = game.state.wedding;
+      if (w && (w.phase === "scheduled" || w.phase === "active")) {
+        pulsingRoomIds.add(w.cathedralId);
+      }
       return { blackout, storm, heatwave, pulsingRoomIds, burningRoomIds };
     },
     getVisualOptions: () => ({

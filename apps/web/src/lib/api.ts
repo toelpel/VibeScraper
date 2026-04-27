@@ -11,6 +11,8 @@ export interface SaveSummary {
   tick: number;
   createdAt: string;
   updatedAt: string;
+  /** Sim-tick when the player won (first wedding completed); null if unfinished. */
+  completedAt: number | null;
 }
 
 export interface FullSave {

@@ -16,6 +16,7 @@ import { computed, onMounted, onUnmounted } from "vue";
 import { useAudioStore } from "../stores/audio.js";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
+import Tooltip from "./Tooltip.vue";
 
 const ui = useUiStore();
 const audio = useAudioStore();
@@ -61,65 +62,88 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 <template>
   <div class="action-rail" :style="{ right: rightOffset }">
     <!-- Personen -->
-    <button
-      class="action-rail__btn"
-      :class="{ 'action-rail__btn--active': ui.activeTopPanel === 'tenants' }"
-      title="Bewohner & Gäste"
-      @click="toggle('tenants')"
-    >
-      <span class="action-rail__icon">⚹</span>
-      <span class="action-rail__label">Personen</span>
-      <span v-if="personCount > 0" class="action-rail__badge">{{ personCount }}</span>
-    </button>
+    <Tooltip placement="bottom">
+      <template #content>
+        <strong>Personen</strong>
+        <p>Liste aller Bewohner, Gäste und Angestellten — gefiltert nach Rolle, mit Glück und Etagen-Verweis.</p>
+      </template>
+      <button
+        class="action-rail__btn"
+        :class="{ 'action-rail__btn--active': ui.activeTopPanel === 'tenants' }"
+        @click="toggle('tenants')"
+      >
+        <span class="action-rail__icon">⚹</span>
+        <span class="action-rail__label">Personen</span>
+        <span v-if="personCount > 0" class="action-rail__badge">{{ personCount }}</span>
+      </button>
+    </Tooltip>
 
     <!-- Ziele -->
-    <button
-      class="action-rail__btn"
-      :class="{
-        'action-rail__btn--active': ui.activeTopPanel === 'quests',
-        'action-rail__btn--ready': readyQuestCount > 0,
-      }"
-      title="Aktive Ziele und Quests"
-      @click="toggle('quests')"
-    >
-      <span class="action-rail__icon">◇</span>
-      <span class="action-rail__label">Ziele</span>
-      <span
-        v-if="activeQuestCount > 0"
-        class="action-rail__badge"
-        :class="{ 'action-rail__badge--ready': readyQuestCount > 0 }"
-      >{{ readyQuestCount > 0 ? readyQuestCount : activeQuestCount }}</span>
-    </button>
+    <Tooltip placement="bottom">
+      <template #content>
+        <strong>Ziele</strong>
+        <p v-if="readyQuestCount > 0">{{ readyQuestCount }} {{ readyQuestCount === 1 ? "Ziel ist" : "Ziele sind" }} bereit zum Abschliessen.</p>
+        <p v-else>Aktive Quests mit Fortschrittsbalken — bringen Cash und Tech-Punkte.</p>
+      </template>
+      <button
+        class="action-rail__btn"
+        :class="{
+          'action-rail__btn--active': ui.activeTopPanel === 'quests',
+          'action-rail__btn--ready': readyQuestCount > 0,
+        }"
+        @click="toggle('quests')"
+      >
+        <span class="action-rail__icon">◇</span>
+        <span class="action-rail__label">Ziele</span>
+        <span
+          v-if="activeQuestCount > 0"
+          class="action-rail__badge"
+          :class="{ 'action-rail__badge--ready': readyQuestCount > 0 }"
+        >{{ readyQuestCount > 0 ? readyQuestCount : activeQuestCount }}</span>
+      </button>
+    </Tooltip>
 
     <!-- Audio -->
-    <button
-      class="action-rail__btn"
-      :class="{
-        'action-rail__btn--active': ui.activeTopPanel === 'audio',
-        'action-rail__btn--off': audio.mode === 'off',
-      }"
-      :title="audio.mode === 'music' ? `Audio · ${audio.currentTrackTitle ?? 'Musik'}` : 'Audio aus'"
-      @click="toggle('audio')"
-    >
-      <span class="action-rail__icon">{{ audio.mode === 'music' ? '♬' : '🔇' }}</span>
-      <span class="action-rail__label">Audio</span>
-      <span
-        v-if="audio.mode === 'music'"
-        class="action-rail__pulse"
-        :class="{ 'action-rail__pulse--loading': audio.loading }"
-      ></span>
-    </button>
+    <Tooltip placement="bottom">
+      <template #content>
+        <strong>Audio · Jukebox</strong>
+        <p v-if="audio.mode === 'music' && audio.currentTrackTitle">Es spielt: <em>{{ audio.currentTrackTitle }}</em></p>
+        <p v-else-if="audio.mode === 'music'">Bibliothek mit ~16 Stücken — auto-pickt anhand Tageszeit & Vibe.</p>
+        <p v-else>Musik ist aus.</p>
+      </template>
+      <button
+        class="action-rail__btn"
+        :class="{
+          'action-rail__btn--active': ui.activeTopPanel === 'audio',
+          'action-rail__btn--off': audio.mode === 'off',
+        }"
+        @click="toggle('audio')"
+      >
+        <span class="action-rail__icon">{{ audio.mode === 'music' ? '♬' : '🔇' }}</span>
+        <span class="action-rail__label">Audio</span>
+        <span
+          v-if="audio.mode === 'music'"
+          class="action-rail__pulse"
+          :class="{ 'action-rail__pulse--loading': audio.loading }"
+        ></span>
+      </button>
+    </Tooltip>
 
     <!-- Hilfe -->
-    <button
-      class="action-rail__btn"
-      :class="{ 'action-rail__btn--active': ui.activeTopPanel === 'help' }"
-      title="Tastenkürzel und Tutorial"
-      @click="toggle('help')"
-    >
-      <span class="action-rail__icon">?</span>
-      <span class="action-rail__label">Hilfe</span>
-    </button>
+    <Tooltip placement="bottom" key-hint="?">
+      <template #content>
+        <strong>Hilfe</strong>
+        <p>Alle Tastenkürzel und das Tutorial neu starten.</p>
+      </template>
+      <button
+        class="action-rail__btn"
+        :class="{ 'action-rail__btn--active': ui.activeTopPanel === 'help' }"
+        @click="toggle('help')"
+      >
+        <span class="action-rail__icon">?</span>
+        <span class="action-rail__label">Hilfe</span>
+      </button>
+    </Tooltip>
   </div>
 </template>
 

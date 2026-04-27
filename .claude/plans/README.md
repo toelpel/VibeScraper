@@ -40,6 +40,7 @@ Jeder Plan enthält:
 |------|--------|--------|
 | [Campaign & Daily Challenges](campaign-and-challenges.md) | Not started | L — 8 Scenarios + Daily mit Date-Seed |
 | [Photo Mode & Memories](photo-mode-and-memories.md) | Not started | M — `K`-Toggle + Auto-Memory-Album im Save |
+| [Express-Aufzüge + Sky-Lobbies](express-elevators.md) | Not started | M-L — drei Aufzugs-Klassen, Multi-Hop-Routing, Sky-Lobby-Transfer-Animation |
 
 ## Wie man einen Plan anfasst
 

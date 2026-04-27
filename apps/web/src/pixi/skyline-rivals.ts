@@ -77,7 +77,10 @@ export function createRivalsLayer(): RivalsLayer {
       const towerH = rival.floors * FLOOR_PX;
       // Anchor across the full screen, then apply parallax against camera pan.
       const anchorPx = rival.anchorX * viewportW;
-      const x = anchorPx + (-cameraX * parallaxFactor) % viewportW - viewportW * 0.5;
+      // Parallax: rivals drift in the same direction as the player tower at
+      // `parallaxFactor` of its speed. Wrap mod viewportW so distant rivals
+      // tile infinitely as you pan.
+      const x = anchorPx + (cameraX * parallaxFactor) % viewportW - viewportW * 0.5;
       const y = baseY - towerH;
       // Body — flat silhouette darkened toward the bottom for visual weight.
       gfx.body.clear();

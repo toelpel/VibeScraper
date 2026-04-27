@@ -5,7 +5,12 @@ export * from "./save-io.js";
 export * from "./grid.js";
 export * from "./economy.js";
 export * from "./vibe.js";
-export { roomOccupancy, totalOccupancy, type RoomOccupancy } from "./tenants.js";
+export {
+  roomOccupancy,
+  totalOccupancy,
+  totalOccupancyFromState,
+  type RoomOccupancy,
+} from "./tenants.js";
 export * from "./news.js";
 export * from "./progression.js";
 export * from "./named-tenants.js";
@@ -21,3 +26,4 @@ export * from "./demand.js";
 export * from "./time.js";
 export * from "./elevator.js";
 export * from "./tech-tree.js";
+export * from "./wedding.js";

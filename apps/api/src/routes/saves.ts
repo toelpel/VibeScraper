@@ -1,5 +1,5 @@
 import { createInitialState, gameStateSchema, loadGameState } from "@vibescraper/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -19,7 +19,10 @@ export async function registerSaveRoutes(app: FastifyInstance) {
   // Quick helper for "start new game" — does not persist.
   app.get("/saves/new", async () => createInitialState());
 
-  // List current player's saves, newest first.
+  // List current player's saves, newest first. We also extract `completedAt`
+  // from the JSONB state so the saves list can show a crown badge for
+  // wedding-completed towers without paying the cost of returning the full
+  // state blob.
   app.get("/saves", async (req) => {
     const rows = await db
       .select({
@@ -30,6 +33,7 @@ export async function registerSaveRoutes(app: FastifyInstance) {
         tick: saves.tick,
         createdAt: saves.createdAt,
         updatedAt: saves.updatedAt,
+        completedAt: sql<number | null>`(state->>'completedAt')::bigint`.as("completedAt"),
       })
       .from(saves)
       .where(eq(saves.owner, req.playerId))

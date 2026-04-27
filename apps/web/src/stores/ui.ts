@@ -59,6 +59,24 @@ export const useUiStore = defineStore("ui", () => {
   // Onboarding tutorial — 0..N for active step, -1 = finished/dismissed.
   const tutorialStep = ref<number>(loadTutorialStep());
 
+  // Endgame modal — null = not pending, number = the completedAt tick we
+  // already showed the modal for. The GameScreen watches game.state.completedAt
+  // and opens the modal once per save when those values diverge.
+  const endgameAcknowledgedAt = ref<number | null>(null);
+  const endgameVisible = ref<boolean>(false);
+
+  function showEndgame() {
+    endgameVisible.value = true;
+  }
+  function dismissEndgame() {
+    endgameVisible.value = false;
+    endgameAcknowledgedAt.value = -1;
+  }
+  function resetEndgameAck() {
+    endgameAcknowledgedAt.value = null;
+    endgameVisible.value = false;
+  }
+
   function loadTutorialStep(): number {
     try {
       return localStorage.getItem(TUTORIAL_KEY) === "1" ? -1 : 0;
@@ -154,5 +172,9 @@ export const useUiStore = defineStore("ui", () => {
     tutorialNext,
     tutorialFinish,
     tutorialReset,
+    endgameVisible,
+    showEndgame,
+    dismissEndgame,
+    resetEndgameAck,
   };
 });

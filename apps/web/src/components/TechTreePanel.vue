@@ -425,7 +425,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 </g>
               </g>
 
-              <!-- Nodes -->
+              <!-- Nodes
+                   We wrap each node in two <g>s: the OUTER one owns the
+                   positional `translate(cx, cy)` (do NOT touch with CSS), the
+                   INNER one is the hover/animation surface (lift, scale).
+                   Mixing the two on a single <g> made nodes fly to (0,0)
+                   the moment :hover replaced the SVG transform attribute. -->
               <g
                 v-for="p in positioned"
                 :key="p.node.id"
@@ -438,6 +443,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 @keydown.enter="pick(p.node.id)"
                 @keydown.space.prevent="pick(p.node.id)"
               >
+               <g class="tech-node-inner">
                 <rect
                   class="tech-node"
                   :class="nodeStateClass(p.node)"
@@ -468,6 +474,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                   <tspan v-if="isUnlocked(p.node.id)" class="tech-node__check" dx="6">erforscht</tspan>
                   <tspan v-else dx="6">{{ p.node.cost }} TP</tspan>
                 </text>
+               </g>
               </g>
             </svg>
           </div>
@@ -904,13 +911,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   50% { opacity: 1; }
 }
 
-/* Nodes */
+/* Nodes
+   The OUTER .tech-node-group is positioned via the SVG `transform`
+   attribute (translate cx/cy). We must NEVER apply CSS transforms to it,
+   or the CSS rule replaces the SVG attribute and the node jumps to (0,0).
+   All hover/scale animation lives on .tech-node-inner instead. */
 .tech-node-group {
   cursor: pointer;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tech-node-group:focus { outline: none; }
-.tech-node-group:hover { transform: translateY(-1px); }
+.tech-node-inner {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+              filter 200ms ease;
+}
+.tech-node-group:hover .tech-node-inner { transform: scale(1.04); }
 .tech-node-group:hover .tech-node { filter: brightness(1.18); }
 .tech-node-group--selected .tech-node {
   stroke: #f5c451 !important;

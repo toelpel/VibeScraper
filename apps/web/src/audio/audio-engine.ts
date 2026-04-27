@@ -264,15 +264,43 @@ function startTrack(track: Track, fadeIn: boolean): void {
 }
 
 /**
- * Queue an adaptive swap after the current track has run for a while.
- * In manual mode we don't schedule — the chosen track keeps looping.
+ * Queue an adaptive swap timed to the current track's actual duration.
+ *
+ * SpessaSynth parses the MIDI off the main thread, so `seq.duration` may
+ * not be populated for a few hundred ms after `loadNewSongList`. We poll
+ * for it (every 80ms, up to 1.6s) and then schedule the swap to fire
+ * before the natural loop point — that way the crossfade replaces the
+ * would-be repeat seamlessly with no audible silence.
  */
 function scheduleNextSwap(): void {
   if (state.swapTimer) clearTimeout(state.swapTimer);
   if (state.manualTrackId) return;
-  state.swapTimer = setTimeout(() => {
-    transitionToNextTrack();
-  }, TRACK_SWAP_AFTER_SEC * 1000);
+
+  const trackAtSchedule = state.currentTrack;
+
+  let attempts = 0;
+  const tryRead = () => {
+    if (state.manualTrackId) return;
+    if (state.currentTrack !== trackAtSchedule) return; // raced; another schedule will fire
+    const seq = state.sequencer;
+    const dur = seq ? seq.duration : NaN;
+    const ready = Number.isFinite(dur) && dur > 5 && dur < 900;
+    if (ready) {
+      // Swap a bit before the natural end so the crossfade overlaps the
+      // would-be loop point — no audible silence, no double-trigger of intro.
+      const swapInSec = Math.max(40, dur - CROSSFADE_SEC * 1.2);
+      state.swapTimer = setTimeout(() => transitionToNextTrack(), swapInSec * 1000);
+      return;
+    }
+    if (++attempts >= 20) {
+      // Give up polling — fall back to a sane fixed value.
+      state.swapTimer = setTimeout(() => transitionToNextTrack(), TRACK_SWAP_AFTER_SEC * 1000);
+      return;
+    }
+    setTimeout(tryRead, 80);
+  };
+  // Kick off polling on the next macrotask (gives the worklet time to parse).
+  setTimeout(tryRead, 60);
 }
 
 async function transitionToNextTrack(): Promise<void> {

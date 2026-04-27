@@ -12,7 +12,7 @@ import {
   computeVibe,
   formatCommute,
   gradeLabel,
-  totalOccupancy,
+  totalOccupancyFromState,
   VIBE_META,
 } from "@vibescraper/shared";
 import { computed } from "vue";
@@ -20,9 +20,7 @@ import { useGameStore } from "../stores/game.js";
 
 const game = useGameStore();
 
-const occ = computed(() =>
-  totalOccupancy(game.state.rooms, game.state.tick, game.state.stars),
-);
+const occ = computed(() => totalOccupancyFromState(game.state));
 const commute = computed(() =>
   computeCommute(game.state.rooms, game.state.persons),
 );

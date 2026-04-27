@@ -8,11 +8,13 @@ import { api } from "../lib/api.js";
 import { useAudioStore } from "../stores/audio.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
+import { useUiStore } from "../stores/ui.js";
 import { createInitialState } from "@vibescraper/shared";
 
 const session = useSessionStore();
 const game = useGameStore();
 const audio = useAudioStore();
+const ui = useUiStore();
 
 // Switch the audio engine into the menu pool while we're on this screen,
 // so the StartScreen draws from the cinematic title themes — and bootstrap
@@ -54,6 +56,11 @@ async function createTower(name: string, seed: number) {
     const state = createInitialState(seed);
     const res = await api.createSave(name, state);
     game.loadState(state);
+    // Each freshly-built tower restarts the onboarding tutorial — even for
+    // returning players who dismissed it on a previous tower. Loading an
+    // existing save (loadSave) intentionally does NOT trigger this so a
+    // veteran isn't bothered when continuing their main tower.
+    ui.tutorialReset();
     session.enterGame(res.id, name);
     showNewTower.value = false;
   } catch (e) {
@@ -65,6 +72,10 @@ async function loadSave(id: number, name: string) {
   try {
     const full = await api.getSave(id);
     game.loadState(full.state);
+    // If the save is already completed, suppress the endgame modal so it
+    // doesn't pop the moment the player returns to a finished tower. They
+    // can still throw a fresh wedding from the cathedral to see it again.
+    ui.resetEndgameAck();
     session.enterGame(id, name);
     showSaves.value = false;
   } catch (e) {

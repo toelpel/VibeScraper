@@ -90,9 +90,12 @@ async function onExport(id: number, name: string) {
       Noch keine Saves.<br />Starte einen neuen Tower, um hier etwas zu sehen.
     </div>
     <div v-else class="saves-list">
-      <article v-for="s in saves.list" :key="s.id" class="save-card">
+      <article v-for="s in saves.list" :key="s.id" :class="['save-card', { 'save-card--completed': s.completedAt != null }]">
         <div class="save-card__top">
-          <span class="save-card__name">{{ s.name }}</span>
+          <span class="save-card__name">
+            <span v-if="s.completedAt != null" class="save-card__crown" title="Hochzeit gefeiert — Turm vollendet">👑</span>
+            {{ s.name }}
+          </span>
           <span class="save-card__stars">
             <span
               v-for="n in 5"

@@ -1,4 +1,5 @@
 import {
+  canScheduleWedding,
   computeEventModifiers,
   computeIncomeForTick,
   computeSynergies,
@@ -6,6 +7,7 @@ import {
   createInitialState,
   evaluateProgression,
   eventRollCadence,
+  findHostCathedral,
   getTechNode,
   isEventActive,
   isQuestComplete,
@@ -14,14 +16,19 @@ import {
   QUESTS,
   questTechReward,
   researchNode,
+  scheduleWedding as buildWeddingState,
+  spawnWeddingGuests,
   starTechReward,
   syncPersons,
+  WEDDING_GUEST_COUNT,
+  WEDDING_PAYOUT,
   type GameState,
   type RoomKind,
   type TowerStars,
 } from "@vibescraper/shared";
 import { defineStore } from "pinia";
 import { reactive } from "vue";
+import { useAudioStore } from "./audio.js";
 import { useEffectsStore } from "./effects.js";
 import { useToastStore } from "./toasts.js";
 
@@ -50,6 +57,8 @@ export const useGameStore = defineStore("game", () => {
     state.techPoints = next.techPoints ?? 0;
     state.unlockedNodes = next.unlockedNodes ?? [];
     state.starTechRewardsClaimed = next.starTechRewardsClaimed ?? [1];
+    state.wedding = next.wedding ?? null;
+    state.completedAt = next.completedAt ?? null;
     runPersonSync();
   }
 
@@ -68,7 +77,7 @@ export const useGameStore = defineStore("game", () => {
     }
     // Progression check every 30 sim-minutes.
     if (state.tick % 30 === 0) {
-      const result = evaluateProgression(state.stars, state.rooms, state.tick);
+      const result = evaluateProgression(state.stars, state.rooms, state.tick, state.persons);
       if (result.newUpgrade) {
         state.stars = result.stars as TowerStars;
         const toasts = useToastStore();
@@ -125,6 +134,136 @@ export const useGameStore = defineStore("game", () => {
     if (state.tick % 60 === 0) {
       runPersonSync();
     }
+
+    // Wedding lifecycle — scheduled → active → completed → null.
+    advanceWedding();
+  }
+
+  /**
+   * Drive the wedding state machine. Called every tick (cheap when no
+   * wedding is active). Three transitions:
+   *  - scheduled → active: spawn guests, lock the score to "cathedral-glow",
+   *    show the bells toast.
+   *  - active → completed: pay the bonus, trigger the celebration burst,
+   *    stamp `completedAt` (first time only), restore adaptive audio.
+   *  - completed → null: clean slate so a follow-up wedding can be booked.
+   *  The cathedral may be demolished mid-ceremony — we abort cleanly.
+   */
+  function advanceWedding() {
+    const w = state.wedding;
+    if (!w) return;
+
+    const tick = state.tick;
+    const cathedralStillThere = state.rooms.some((r) => r.id === w.cathedralId);
+    if (!cathedralStillThere) {
+      // Cathedral was demolished mid-vow — release guests immediately and
+      // tear the wedding state down. No payout, no win.
+      state.persons = (state.persons ?? []).filter((p) => !w.guestPersonIds.includes(p.id));
+      state.wedding = null;
+      useToastStore().push(
+        { kind: "warn", title: "Hochzeit abgesagt", message: "Die Cathedral wurde abgerissen.", icon: "💔" },
+        4500,
+      );
+      return;
+    }
+
+    if (w.phase === "scheduled" && tick >= w.startTick) {
+      const seed = (state.seed ^ w.startTick ^ 0x4ed1f00d) >>> 0;
+      const guests = spawnWeddingGuests({
+        existing: state.persons ?? [],
+        cathedralId: w.cathedralId,
+        count: WEDDING_GUEST_COUNT,
+        seed,
+        startTick: tick,
+        leavesTick: w.endTick + 30, // give them 30 sim-min to wander out after vows
+      });
+      state.persons = [...(state.persons ?? []), ...guests];
+      w.guestPersonIds = guests.map((g) => g.id);
+      w.phase = "active";
+
+      // Score: lock the Cathedral-Glow track so the ceremony gets a clear sonic
+      // identity. We restore adaptive selection when the wedding completes.
+      try {
+        useAudioStore().playTrack("cathedral-glow");
+      } catch {
+        /* audio may not be started yet — no-op */
+      }
+
+      useToastStore().push(
+        {
+          kind: "celebrate",
+          title: "Die Glocken läuten",
+          message: `${guests[0]?.name ?? "Das Brautpaar"} schreitet zum Altar.`,
+          icon: "💍",
+        },
+        6000,
+      );
+      useEffectsStore().celebrate();
+    } else if (w.phase === "active" && tick >= w.endTick) {
+      // Vows said. Pay out, fire the celebration, and — if this is the
+      // player's first wedding — flip the win-stamp.
+      state.cash += WEDDING_PAYOUT;
+      const isFirstWin = (state.completedAt ?? null) === null;
+      if (isFirstWin) {
+        state.completedAt = tick;
+      }
+      useEffectsStore().celebrate();
+      useToastStore().push(
+        {
+          kind: "celebrate",
+          title: isFirstWin ? "Der Turm ist vollendet" : "Eine weitere Hochzeit",
+          message: isFirstWin
+            ? `Konfetti regnet. +$${WEDDING_PAYOUT.toLocaleString("en-US")}.`
+            : `Die Stadt feiert wieder. +$${WEDDING_PAYOUT.toLocaleString("en-US")}.`,
+          icon: "🎉",
+        },
+        7000,
+      );
+      try {
+        useAudioStore().returnToAuto();
+      } catch {
+        /* noop */
+      }
+      w.phase = "completed";
+      // Re-run the quest check so "host-wedding" credits immediately.
+      evaluateQuests();
+    } else if (w.phase === "completed") {
+      // Guests' leavesTick handles their cleanup via syncPersons; the slot
+      // stays in `completed` for one tick so listeners (modal trigger) can
+      // observe the state, then we clear it on the next tick.
+      state.wedding = null;
+    }
+  }
+
+  function tryScheduleWedding(): { ok: boolean; reason?: string } {
+    const check = canScheduleWedding(state);
+    if (!check.ok) return check;
+    const w = buildWeddingState(state, state.tick);
+    if (!w) return { ok: false, reason: "Keine Cathedral gefunden" };
+    state.wedding = w;
+    const cathedral = findHostCathedral(state.rooms);
+    useToastStore().push(
+      {
+        kind: "info",
+        title: "Hochzeit angesetzt",
+        message: cathedral
+          ? `Die Cathedral auf Etage ${cathedral.floor + 1} öffnet ihre Tore in 90 min.`
+          : "Die Cathedral öffnet ihre Tore in 90 min.",
+        icon: "💒",
+      },
+      5500,
+    );
+    return { ok: true };
+  }
+
+  function cancelWedding() {
+    const w = state.wedding;
+    if (!w || w.phase !== "scheduled") return;
+    state.wedding = null;
+    useToastStore().push(
+      { kind: "info", title: "Hochzeit abgesagt", message: "Die Glocken bleiben stumm.", icon: "💔" },
+      4000,
+    );
   }
 
   function runPersonSync() {
@@ -261,5 +400,7 @@ export const useGameStore = defineStore("game", () => {
     spend,
     credit,
     research,
+    tryScheduleWedding,
+    cancelWedding,
   };
 });

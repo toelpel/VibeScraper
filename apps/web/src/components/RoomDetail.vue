@@ -3,6 +3,7 @@ import {
   CHAIN_META,
   ROOM_ECONOMY,
   ROOM_SPECS,
+  canScheduleWedding,
   computeSynergies,
   computeVibe,
   isActive,
@@ -10,6 +11,8 @@ import {
   personsForRoom,
   roomOccupancy,
   VIBE_META,
+  WEDDING_DURATION_MIN,
+  WEDDING_PAYOUT,
   weekdayLabel,
   weekendMultiplier,
   type RoomKind,
@@ -182,6 +185,37 @@ function demolish() {
   const ok = build.demolishAt(r.floor, r.x);
   if (ok) ui.selectRoom(null);
 }
+
+const weddingForRoom = computed(() => {
+  const r = room.value;
+  if (!r || r.kind !== "cathedral") return null;
+  const w = game.state.wedding;
+  if (!w || w.cathedralId !== r.id) return null;
+  return w;
+});
+
+const weddingEligibility = computed(() => {
+  if (!room.value || room.value.kind !== "cathedral") return { ok: false };
+  return canScheduleWedding(game.state);
+});
+
+const weddingCountdown = computed(() => {
+  const w = weddingForRoom.value;
+  if (!w) return null;
+  const remaining = w.phase === "scheduled" ? w.startTick - game.state.tick : w.endTick - game.state.tick;
+  const mins = Math.max(0, remaining);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}min` : `${m}min`;
+});
+
+function bookWedding() {
+  game.tryScheduleWedding();
+}
+
+function callOffWedding() {
+  game.cancelWedding();
+}
 </script>
 
 <template>
@@ -314,6 +348,44 @@ function demolish() {
       <small v-if="peopleHere.length > 6" class="room-detail__people-more">
         + {{ peopleHere.length - 6 }} weitere
       </small>
+    </section>
+
+    <!-- Wedding controls — only on the cathedral. -->
+    <section v-if="room.kind === 'cathedral'" class="room-detail__wedding">
+      <div class="room-detail__wedding-head">
+        <span class="room-detail__wedding-icon">💒</span>
+        <strong>Hochzeitssaal</strong>
+      </div>
+      <template v-if="weddingForRoom">
+        <p v-if="weddingForRoom.phase === 'scheduled'" class="room-detail__wedding-status">
+          Hochzeit angesetzt — Glocken läuten in <strong>{{ weddingCountdown }}</strong>.
+        </p>
+        <p v-else-if="weddingForRoom.phase === 'active'" class="room-detail__wedding-status room-detail__wedding-status--active">
+          Zeremonie läuft. Noch <strong>{{ weddingCountdown }}</strong>.
+        </p>
+        <button
+          v-if="weddingForRoom.phase === 'scheduled'"
+          class="room-detail__wedding-cancel"
+          @click="callOffWedding"
+        >Hochzeit absagen</button>
+      </template>
+      <template v-else>
+        <p class="room-detail__wedding-status">
+          Setze eine Hochzeit an — {{ Math.round(WEDDING_DURATION_MIN / 60) }}h Zeremonie,
+          ${{ WEDDING_PAYOUT.toLocaleString("en-US") }} Bonus.
+        </p>
+        <button
+          class="room-detail__wedding-book"
+          :disabled="!weddingEligibility.ok"
+          :title="weddingEligibility.reason ?? ''"
+          @click="bookWedding"
+        >
+          Hochzeit ansetzen
+        </button>
+        <small v-if="!weddingEligibility.ok && weddingEligibility.reason" class="room-detail__wedding-reason">
+          {{ weddingEligibility.reason }}
+        </small>
+      </template>
     </section>
 
     <!-- Expandable math -->
@@ -526,5 +598,67 @@ function demolish() {
   font-size: 9px;
   color: #ff9ad6;
   font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+
+.room-detail__wedding {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, rgba(245, 196, 81, 0.12), rgba(255, 154, 214, 0.08));
+  border: 1px solid rgba(245, 196, 81, 0.35);
+  border-radius: 10px;
+}
+.room-detail__wedding-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: #f5c451;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.room-detail__wedding-icon { font-size: 14px; }
+.room-detail__wedding-status {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--c-text, #f5f5f0);
+  line-height: 1.4;
+}
+.room-detail__wedding-status--active { color: #f5c451; font-weight: 600; }
+.room-detail__wedding-book {
+  width: 100%;
+  padding: 8px 10px;
+  background: linear-gradient(135deg, #f5c451, #e08a2a);
+  color: #1a0f00;
+  border: none;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: filter 200ms;
+}
+.room-detail__wedding-book:hover:not(:disabled) { filter: brightness(1.1); }
+.room-detail__wedding-book:disabled {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.35);
+  cursor: not-allowed;
+}
+.room-detail__wedding-cancel {
+  width: 100%;
+  padding: 6px 10px;
+  background: transparent;
+  color: #ff9d6a;
+  border: 1px solid rgba(255, 157, 106, 0.35);
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.room-detail__wedding-cancel:hover { background: rgba(255, 157, 106, 0.08); }
+.room-detail__wedding-reason {
+  display: block;
+  margin-top: 6px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.5);
 }
 </style>

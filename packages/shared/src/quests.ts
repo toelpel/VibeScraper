@@ -13,7 +13,8 @@ export type QuestCondition =
   | { kind: "stars-reached"; stars: TowerStars }
   | { kind: "cash-above"; amount: number }
   | { kind: "any-of-rooms"; rooms: RoomKind[]; count: number }
-  | { kind: "commute-under"; minutes: number };
+  | { kind: "commute-under"; minutes: number }
+  | { kind: "wedding-completed" };
 
 export interface Quest {
   id: string;
@@ -98,6 +99,14 @@ export const QUESTS: Quest[] = [
     minStars: 2,
     condition: { kind: "commute-under", minutes: 30 },
   },
+  {
+    id: "host-wedding",
+    title: "Hochzeit ausrichten",
+    blurb: "Setze in deiner Cathedral eine Hochzeit an und feiere mit der Stadt.",
+    reward: 1_000_000,
+    minStars: 5,
+    condition: { kind: "wedding-completed" },
+  },
 ];
 
 export function isQuestComplete(quest: Quest, state: GameState): boolean {
@@ -116,6 +125,8 @@ export function isQuestComplete(quest: Quest, state: GameState): boolean {
       if (commute.sampleSize === 0) return false;
       return commute.averageMinutes <= c.minutes;
     }
+    case "wedding-completed":
+      return (state.completedAt ?? null) !== null;
   }
 }
 
@@ -136,6 +147,14 @@ export function questProgress(quest: Quest, state: GameState): number {
       if (commute.sampleSize === 0) return 0;
       // Progress grows as commute approaches (and stays under) target.
       return Math.max(0, Math.min(1, c.minutes / Math.max(0.1, commute.averageMinutes)));
+    }
+    case "wedding-completed": {
+      // Three coarse steps: cathedral built (0.33) → wedding scheduled (0.66) → completed (1).
+      if ((state.completedAt ?? null) !== null) return 1;
+      if (state.wedding && state.wedding.phase === "active") return 0.85;
+      if (state.wedding) return 0.66;
+      const hasCathedral = state.rooms.some((r) => r.kind === "cathedral");
+      return hasCathedral ? 0.33 : 0;
     }
   }
 }

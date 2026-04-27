@@ -103,6 +103,21 @@ const GUEST_ARCHETYPES = [
   { label: "Konferenzgast", colors: [0xa0c0ff, 0x6088c0] },
 ];
 
+/**
+ * Special archetype pool used only for wedding ceremonies. Exposed via
+ * `spawnWeddingGuests` so the game store can deterministically create
+ * exactly N ceremonial guests when a wedding starts. They use the `guest`
+ * role (so syncPersons auto-checks them out at `leavesTick`) but live in
+ * the cathedral, not in a hotel.
+ */
+const WEDDING_GUEST_ARCHETYPES = [
+  { label: "Brautpaar", colors: [0xfff0d4, 0xf5c451] },
+  { label: "Trauzeuge", colors: [0xe8d4ff, 0x9d7ad6] },
+  { label: "Trauzeugin", colors: [0xf5b6d4, 0xc878a8] },
+  { label: "Hochzeitsgast", colors: [0xa0d8e8, 0xffd097] },
+  { label: "Hochzeitsgast", colors: [0xffd097, 0xa0e8c8] },
+];
+
 /** RoomKinds where employees work. */
 const WORKPLACE_KINDS: RoomKind[] = [
   "office",
@@ -447,4 +462,49 @@ export function totalGuests(persons: Person[]): number {
 }
 export function totalEmployees(persons: Person[]): number {
   return persons.filter((p) => p.role === "employee").length;
+}
+
+/**
+ * Create a deterministic batch of ceremonial wedding guests, anchored to the
+ * cathedral. They carry the `guest` role so existing `syncPersons` logic can
+ * check them out at `leavesTick`, but their homeRoomId points to the cathedral
+ * itself rather than a hotel. The first guest is always the Brautpaar so the
+ * UI can highlight them. Returns the list and a fresh next-id seed for the
+ * caller to splice into state.
+ */
+export function spawnWeddingGuests(args: {
+  existing: Person[];
+  cathedralId: string;
+  count: number;
+  seed: number;
+  startTick: number;
+  leavesTick: number;
+}): Person[] {
+  const out: Person[] = [];
+  let nextIdSeq = pickNextIdSeq(args.existing);
+  for (let i = 0; i < args.count; i++) {
+    const personSeed = (args.seed ^ (i * 0x9e3779b1) ^ 0xb1e55ed) >>> 0;
+    const rng = mulberry32(personSeed);
+    // Slot 0 = Brautpaar; slot 1 = Trauzeuge; slot 2 = Trauzeugin; rest = Gäste.
+    const archetypeIdx = Math.min(i, 3 + Math.floor(rng() * 2));
+    const a = WEDDING_GUEST_ARCHETYPES[archetypeIdx]
+      ?? WEDDING_GUEST_ARCHETYPES[WEDDING_GUEST_ARCHETYPES.length - 1]!;
+    const c = a.colors[Math.floor(rng() * a.colors.length)]!;
+    out.push({
+      id: `p${nextIdSeq++}`,
+      name: pickName(rng),
+      archetype: a.label,
+      homeRoomId: args.cathedralId,
+      workRoomId: null,
+      role: "guest",
+      lifeStage: "adult",
+      arrivedTick: args.startTick,
+      leavesTick: args.leavesTick,
+      hasPet: false,
+      color: c,
+      bestFriendId: null,
+      happiness: 95,
+    });
+  }
+  return out;
 }
