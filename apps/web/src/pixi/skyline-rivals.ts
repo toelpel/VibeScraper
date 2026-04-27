@@ -8,6 +8,8 @@ export interface RivalsLayer {
   update(opts: {
     rivals: RivalTower[];
     cameraX: number;
+    /** Vertical delta from the screen-fixed horizon (camera.y - horizonScreenY). */
+    cameraYDelta: number;
     elapsed: number;
     dayPhase: number;
     horizonScreenY: number;
@@ -60,6 +62,14 @@ export function createRivalsLayer(): RivalsLayer {
   function update(opts: {
     rivals: RivalTower[];
     cameraX: number;
+    /**
+     * Vertical camera-y delta from the screen-fixed horizon. Positive when
+     * the player has panned the world ground line below the original
+     * horizon (e.g. zoomed in or scrolled up). Used to anchor the rival
+     * tower bases to the same ground line as the player tower so they never
+     * appear to "float" when the camera is moved.
+     */
+    cameraYDelta: number;
     elapsed: number;
     dayPhase: number;
     horizonScreenY: number;
@@ -67,13 +77,16 @@ export function createRivalsLayer(): RivalsLayer {
     parallaxFactor: number;
     showLabels: boolean;
   }): void {
-    const { rivals, cameraX, elapsed, dayPhase, horizonScreenY, viewportW, parallaxFactor, showLabels } = opts;
+    const { rivals, cameraX, cameraYDelta, elapsed, dayPhase, horizonScreenY, viewportW, parallaxFactor, showLabels } = opts;
     // Track which rivals are still present this frame and clear any orphans.
     const seen = new Set<string>();
     for (const rival of rivals) {
       seen.add(rival.id);
       const gfx = ensureGfx(rival);
-      const baseY = horizonScreenY + 36;
+      // Anchor rival ground line to player's world ground line. We follow
+      // cameraYDelta at 0.97 (slightly less than 1.0 to retain a faint sense
+      // of depth difference vs. the player tower).
+      const baseY = horizonScreenY + 36 + cameraYDelta * 0.97;
       const towerH = rival.floors * FLOOR_PX;
       // Anchor across the full screen, then apply parallax against camera pan.
       const anchorPx = rival.anchorX * viewportW;

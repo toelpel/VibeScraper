@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CELL_PX, FLOOR_PX, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
+import { CELL_PX, FLOOR_PX, computeVibe, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
 import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useBuildStore } from "../stores/build.js";
 import { useEffectsStore } from "../stores/effects.js";
@@ -68,6 +68,7 @@ onMounted(async () => {
       depth: ui.visualOptions.depth,
       rivalLabels: ui.visualOptions.rivalLabels,
       mood: ui.visualOptions.mood,
+      facadeFx: ui.visualOptions.facadeFx,
     }),
     onRivalsUpdate: (rivals) => ui.setRivals(rivals),
     onHover: (floor, x) => build.setHover(floor, x),
@@ -133,6 +134,20 @@ watch(
     const sx = req.screenX !== null ? req.screenX : host.clientWidth / 2;
     const sy = req.screenY !== null ? req.screenY : 160;
     scene.burstConfetti(sx, sy);
+  },
+);
+
+// Star-up / wedding celebration: kick off a multi-second background-city
+// fireworks show. Vibe-tinted so the player's tower identity ripples out
+// into the sky during the moment.
+watch(
+  () => fx.lastFireworks?.id,
+  () => {
+    if (!scene) return;
+    const req = fx.lastFireworks;
+    if (!req) return;
+    const vibe = computeVibe(game.state.rooms).vibe;
+    scene.startFireworks(req.durationMs, vibe);
   },
 );
 

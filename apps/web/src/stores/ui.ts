@@ -11,6 +11,8 @@ export interface VisualOptions {
   mode3d: boolean;
   /** Tint each room by mean inhabitant happiness (red < 40, gold 40-69, green ≥ 70). */
   mood: boolean;
+  /** Star-tier facade FX: marquee, banners, vibe-specific crown. */
+  facadeFx: boolean;
 }
 
 const STORAGE_KEY = "vibescraper:visual-options";
@@ -27,9 +29,10 @@ function loadOptions(): VisualOptions {
       rivalLabels: parsed.rivalLabels ?? false,
       mode3d: parsed.mode3d ?? false,
       mood: parsed.mood ?? false,
+      facadeFx: parsed.facadeFx ?? true,
     };
   } catch {
-    return { rivals: true, shadows: true, depth: true, rivalLabels: false, mode3d: false, mood: false };
+    return { rivals: true, shadows: true, depth: true, rivalLabels: false, mode3d: false, mood: false, facadeFx: true };
   }
 }
 

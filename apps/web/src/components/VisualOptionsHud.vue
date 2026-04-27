@@ -14,11 +14,11 @@ import { useUiStore } from "../stores/ui.js";
 const ui = useUiStore();
 
 interface Toggle {
-  key: "rivals" | "shadows" | "depth" | "rivalLabels" | "mode3d" | "mood";
+  key: "rivals" | "shadows" | "depth" | "rivalLabels" | "mode3d" | "mood" | "facadeFx";
   label: string;
   icon: string;
   hint: string;
-  variant?: "purple" | "red";
+  variant?: "purple" | "red" | "gold";
 }
 
 interface ToggleGroup {
@@ -46,6 +46,7 @@ const groups: ToggleGroup[] = [
       { key: "depth", label: "Tiefe", icon: "▦", hint: "Iso-Tiefe + Innenraum-Details + Sonnenkante (nur 2D)" },
       { key: "shadows", label: "Schatten", icon: "◐", hint: "Geworfene Raum-Schatten je nach Sonnenstand (nur 2D)" },
       { key: "mood", label: "Stimmung", icon: "♥", hint: "Stimmungs-Heatmap nach Bewohner-Zufriedenheit (M)", variant: "red" },
+      { key: "facadeFx", label: "Fassade", icon: "✧", hint: "Marquee, Banner und Vibe-spezifische Krone je nach Stern-Tier", variant: "gold" },
     ],
   },
 ];
@@ -145,6 +146,12 @@ function btnClass(t: Toggle) {
   border-color: rgba(255, 138, 138, 0.55);
   color: #ffb0a8;
   box-shadow: 0 0 14px -4px rgba(255, 122, 122, 0.42);
+}
+.visual-opts__btn--gold {
+  background: rgba(245, 196, 81, 0.16);
+  border-color: rgba(255, 220, 130, 0.6);
+  color: #ffe6a0;
+  box-shadow: 0 0 14px -4px rgba(245, 196, 81, 0.55);
 }
 .visual-opts__icon {
   font-size: 12px;

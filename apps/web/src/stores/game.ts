@@ -90,7 +90,12 @@ export const useGameStore = defineStore("game", () => {
           },
           6000,
         );
-        useEffectsStore().celebrate();
+        const fx = useEffectsStore();
+        fx.celebrate();
+        // Background-city fireworks. Duration scales with tier so reaching
+        // 5★ is a longer, fuller show than a 1→2 bump.
+        const showDuration = 5500 + state.stars * 1500;   // 7s @ 2★ … 13s @ 5★
+        fx.celebrateBig(showDuration);
         awardStarTechPoints(state.stars);
       }
     }
@@ -207,7 +212,10 @@ export const useGameStore = defineStore("game", () => {
       if (isFirstWin) {
         state.completedAt = tick;
       }
-      useEffectsStore().celebrate();
+      const fx = useEffectsStore();
+      fx.celebrate();
+      // Wedding gets the longest, most lavish show. First-time win is even bigger.
+      fx.celebrateBig(isFirstWin ? 14_000 : 10_000);
       useToastStore().push(
         {
           kind: "celebrate",

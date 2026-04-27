@@ -1,6 +1,7 @@
 import {
   CELL_PX,
   FLOOR_PX,
+  computeVibe,
   getRivals,
   previewSynergies,
   roomMeanHappiness,
@@ -10,9 +11,12 @@ import {
   type RivalTower,
   type RoomKind,
   type TowerStars,
+  type Vibe,
 } from "@vibescraper/shared";
 import { Application, Container, Graphics, Text, type FederatedPointerEvent } from "pixi.js";
 import { createEffects, type Effects } from "./effects.js";
+import { createFacadeFX, type FacadeFXLayer } from "./facade-fx.js";
+import { createFireworks, type FireworksLayer } from "./fireworks.js";
 import { createPersonSim, type PersonSimLayer } from "./person-sim.js";
 import { drawRoom, drawRoomShadow } from "./room-renderer.js";
 import { createRivalsLayer, type RivalsLayer } from "./skyline-rivals.js";
@@ -48,6 +52,8 @@ export interface VisualOptions {
   rivalLabels: boolean;
   /** Tint each room by mean inhabitant happiness (red < 40, gold 40-69, green ≥ 70). */
   mood: boolean;
+  /** Star-tier facade FX (marquee, banners, vibe-specific crown). */
+  facadeFx: boolean;
 }
 
 export interface GameSceneOptions {
@@ -77,6 +83,12 @@ export interface GameScene {
     text: string,
     color?: number,
   ) => void;
+  /**
+   * Kick off a background-city fireworks show. The show is vibe-tinted and
+   * spawns shells across the visible mid-skyline width. Safe to call while
+   * a show is already running — the new one replaces the old.
+   */
+  startFireworks: (durationMs: number, vibe: Vibe) => void;
   destroy: () => void;
 }
 
@@ -135,6 +147,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const groundOverlay = new Graphics();
   app.stage.addChild(sky, atmosphericHaze, skylineFar, atmosphericHaze2, skylineMid, skylineNear);
 
+  // --- Fireworks layer sits *between* the parallax city and the rivals ---
+  // so bursts read as "back-of-the-city" celebration, not foreground confetti.
+  // Rivals + the player's tower silhouette against the bursts.
+  const fireworks: FireworksLayer = createFireworks();
+  app.stage.addChild(fireworks.container);
+
   // --- Rivals layer sits between mid skyline and the player tower world ---
   const rivalsLayer: RivalsLayer = createRivalsLayer();
   app.stage.addChild(rivalsLayer.container);
@@ -144,13 +162,19 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   app.stage.addChild(world);
 
   const groundWorld = new Graphics();
+  // Street-level "city furniture" — trees, parked cars, streetlamps, hydrants,
+  // benches. Lives in a dedicated Graphics so we can clear + repaint cheaply
+  // whenever the player places or removes a ground-floor room (decorations
+  // disappear from cells that get built over).
+  const streetDecor = new Graphics();
   const grid = new Graphics();
   const frame = new Graphics();
   const roomShadows = new Graphics(); // cast shadows under each room (drawn before rooms)
   const rooms = new Graphics();
   const rimLight = new Graphics(); // additive directional sun/moon highlight
   rimLight.blendMode = "add";
-  const roomsOverlay = new Graphics(); // pulse / blackout tint on top of rooms
+  const roomsOverlay = new Graphics(); // blackout / VIP-pulse — cached, redrawn on flag change
+  const pulseRingGfx = new Graphics(); // ephemeral focus-pulse ring — cleared every frame
   const moodOverlay = new Graphics(); // per-room happiness heatmap (toggleable)
   // Person simulation layer — every named tenant becomes a runtime entity
   // with a real position and a state machine (walk → wait → ride elevator →
@@ -168,7 +192,16 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const fireLayer = new Graphics();
   const smokeLayer = new Graphics();
   const floorLabels = new Container();
-  world.addChild(groundWorld, grid, frame, roomShadows, rooms, rimLight, tenantDots, roomsOverlay, moodOverlay, elevators, smokeLayer, fireLayer, synergyHints, ghost, synergyLabels, floorLabels);
+  // Facade FX — sits ABOVE rooms but BELOW pulseRing/ghost so the marquee
+  // bulbs read on top of the lobby's interior detail. The night-glow halo
+  // that lives inside this layer renders behind the bulbs via additive blend.
+  const facadeFx: FacadeFXLayer = createFacadeFX();
+  // Street decor sits ABOVE the deep ground but BELOW grid/rooms — so when a
+  // room is placed at floor 0, the room's rectangle visually occludes the
+  // decoration in those cells (and `redrawStreetDecor()` also explicitly
+  // skips occupied cells so they stay clean and avatars walking past don't
+  // see floating tree-tops poking out).
+  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, rimLight, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
 
   // Weather overlay is stage-fixed (falls across the screen regardless of pan)
   const weather = new Graphics();
@@ -486,28 +519,110 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       nx += bW + nearSeed() * 14;
     }
 
-    // --- Ground (world space) — dark earth, subtle texture.
-    // Extended very deep so panning the camera downward never reveals the
-    // sky's screen-fixed bottom band as a hard edge. The fill is a single
-    // rect so the cost is constant regardless of depth. ---
+    // --- Ground (world space) — geological cross-section underneath the
+    // tower. Now that the player can pan down past the street, the area below
+    // Y=0 needs to feel intentional. Rendered as layered strata + utility
+    // lines + a cosy street level. ---
     groundWorld.clear();
     const GROUND_EXTENT = 4000;
     const GROUND_DEPTH = 200000;
-    groundWorld
-      .rect(-GROUND_EXTENT, 0, GROUND_EXTENT * 2, GROUND_DEPTH)
-      .fill({ color: 0x050709 });
-    // Street-level warm line
-    groundWorld
-      .rect(-GROUND_EXTENT, -1, GROUND_EXTENT * 2, 2)
-      .fill({ color: 0xf5c451, alpha: 0.45 });
-    // Sparse soil texture
     const groundSeed = rng(999);
-    for (let i = 0; i < 120; i++) {
-      const gx = -GROUND_EXTENT + groundSeed() * GROUND_EXTENT * 2;
-      const gy = groundSeed() * 500;
+    // Geological strata — top is dark warm asphalt/topsoil, middle is sub-
+    // basement concrete, bottom fades to deep cool bedrock. Each band gets a
+    // slightly different tint so the eye never reads it as flat black.
+    interface Stratum {
+      yTop: number;
+      yBot: number;
+      color: number;
+    }
+    const strata: Stratum[] = [
+      { yTop: 0,    yBot: 90,            color: 0x1a1410 }, // sub-street fill
+      { yTop: 90,   yBot: 360,           color: 0x14110d }, // upper sub-basement
+      { yTop: 360,  yBot: 900,           color: 0x0e0d0a }, // packed earth
+      { yTop: 900,  yBot: 2400,          color: 0x0a0a0d }, // deep soil
+      { yTop: 2400, yBot: 6000,          color: 0x07080d }, // bedrock approach
+      { yTop: 6000, yBot: GROUND_DEPTH,  color: 0x040508 }, // abyssal bedrock
+    ];
+    for (const s of strata) {
       groundWorld
-        .rect(gx, gy, 1 + groundSeed() * 3, 1)
-        .fill({ color: 0x1a1a24, alpha: 0.5 });
+        .rect(-GROUND_EXTENT, s.yTop, GROUND_EXTENT * 2, s.yBot - s.yTop)
+        .fill({ color: s.color });
+    }
+    // Soft horizontal banding between strata — fakes geological compression.
+    for (let i = 1; i < strata.length; i++) {
+      const y = strata[i]!.yTop;
+      groundWorld
+        .rect(-GROUND_EXTENT, y - 1, GROUND_EXTENT * 2, 2)
+        .fill({ color: 0x000000, alpha: 0.5 });
+      groundWorld
+        .rect(-GROUND_EXTENT, y + 1, GROUND_EXTENT * 2, 1)
+        .fill({ color: 0x2a2218, alpha: 0.18 });
+    }
+    // Soil grain — denser near street level, sparser in deep rock.
+    for (let i = 0; i < 600; i++) {
+      const gx = -GROUND_EXTENT + groundSeed() * GROUND_EXTENT * 2;
+      // Bias y toward the upper layers (visible most often) using sqrt curve.
+      const gy = Math.pow(groundSeed(), 1.6) * 4000;
+      const sz = 1 + groundSeed() * 2.4;
+      const tone = groundSeed() < 0.6 ? 0x1f1a14 : 0x0c0c12;
+      groundWorld.rect(gx, gy, sz, 1).fill({ color: tone, alpha: 0.55 });
+    }
+    // Embedded gold-flecks deeper down — gives the underworld a magical hint
+    // when zoomed in, instead of a flat slab of darkness.
+    for (let i = 0; i < 80; i++) {
+      const gx = -GROUND_EXTENT + groundSeed() * GROUND_EXTENT * 2;
+      const gy = 800 + groundSeed() * 4000;
+      groundWorld
+        .circle(gx, gy, 0.4 + groundSeed() * 0.7)
+        .fill({ color: 0xf5c451, alpha: 0.18 + groundSeed() * 0.18 });
+    }
+    // Glowing utility/subway lines — long horizontal "veins" that run far
+    // beneath street level. Two faint lines at different depths so panning
+    // down feels like uncovering city infrastructure.
+    const utilityY = [340, 1100];
+    const utilityColors = [0x6aa0d0, 0xff9d6a];
+    for (let i = 0; i < utilityY.length; i++) {
+      const y = utilityY[i]!;
+      groundWorld
+        .rect(-GROUND_EXTENT, y - 0.5, GROUND_EXTENT * 2, 1)
+        .fill({ color: utilityColors[i]!, alpha: 0.12 });
+      // Pilot lights along the line at irregular intervals.
+      let lx = -GROUND_EXTENT + 40;
+      while (lx < GROUND_EXTENT) {
+        const step = 60 + groundSeed() * 180;
+        groundWorld
+          .circle(lx, y, 1.4)
+          .fill({ color: utilityColors[i]!, alpha: 0.65 });
+        groundWorld
+          .circle(lx, y, 3.6)
+          .fill({ color: utilityColors[i]!, alpha: 0.12 });
+        lx += step;
+      }
+    }
+    // Sub-basement vertical pillars / foundation columns under the player
+    // tower, repeated every 180 world-px. Stops at strata-boundary 360.
+    for (let cx = -GROUND_EXTENT + 90; cx < GROUND_EXTENT; cx += 180) {
+      groundWorld
+        .rect(cx - 1, 0, 2, 360)
+        .fill({ color: 0x2a2218, alpha: 0.45 });
+    }
+
+    // --- Street level: a warm, lived-in surface at world Y=0 that connects
+    // the player tower to the surrounding city. The base layer (sidewalk
+    // band + kerb gold line + asphalt tile divisions) is static and lives
+    // here. The "city furniture" (lamps, trees, cars, hydrants, benches)
+    // is drawn into the dedicated `streetDecor` Graphics by
+    // `redrawStreetDecor()` so it can react to room placement.
+    groundWorld
+      .rect(-GROUND_EXTENT, -4, GROUND_EXTENT * 2, 4)
+      .fill({ color: 0x16100b });
+    groundWorld
+      .rect(-GROUND_EXTENT, -1, GROUND_EXTENT * 2, 1)
+      .fill({ color: 0xf5c451, alpha: 0.55 });
+    for (let sx = -GROUND_EXTENT; sx < GROUND_EXTENT; sx += 8) {
+      groundWorld
+        .rect(sx, -4, 0.4, 4)
+        .fill({ color: 0x000000, alpha: 0.35 });
     }
 
     // --- Grid: subtle floor lines, accented ground line ---
@@ -529,6 +644,188 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     }
 
     groundOverlay.clear();
+    redrawStreetDecor();
+  }
+
+  /**
+   * Pseudo-random in [0,1) seeded by an integer cell index. Stable across
+   * renders, so the same cell always gets the same decoration.
+   */
+  function decorRng(cellIdx: number, salt: number = 0): number {
+    let h = (cellIdx * 0x9e3779b1 + salt * 0x85ebca6b + 0x12345) | 0;
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  /**
+   * Redraw all street-level "city furniture" (trees, parked cars, lamps,
+   * hydrants, benches) into the `streetDecor` Graphics. Skips any cell that
+   * is occupied by a ground-floor (floor=0) room so decorations vanish
+   * cleanly under the player's build instead of poking through the floor.
+   *
+   * Called on initial setup, on resize (`rebuildStatic`), and from
+   * `redrawRooms` so placement/demolition immediately reflects.
+   */
+  function redrawStreetDecor() {
+    streetDecor.clear();
+    const GROUND_EXTENT = 4000;
+    const cellsHalfRange = Math.ceil(GROUND_EXTENT / CELL_PX);
+
+    // Build occupancy: every cell that a ground-floor room covers.
+    const occupied = new Set<number>();
+    for (const r of opts.state.rooms) {
+      if (r.floor !== 0) continue;
+      const spec = ROOM_SPECS[r.kind];
+      for (let dx = 0; dx < spec.width; dx++) occupied.add(r.x + dx);
+    }
+
+    for (let c = -cellsHalfRange; c < cellsHalfRange; c++) {
+      if (occupied.has(c)) continue;
+      const cx = c * CELL_PX + CELL_PX / 2;
+      // Lamps anchor a regular rhythm every 5 cells so the eye sees a beat
+      // along the street; everything else is per-cell roulette.
+      if (Math.abs(c % 5) === 0) {
+        drawStreetLamp(cx);
+        continue;
+      }
+      const r = decorRng(c, 1);
+      if (r < 0.28) drawTree(cx, decorRng(c, 7));
+      else if (r < 0.52) drawCar(cx, decorRng(c, 13));
+      else if (r < 0.58) drawHydrant(cx);
+      else if (r < 0.66) drawBench(cx);
+      else if (r < 0.72) drawTrashBin(cx);
+      // remainder: empty sidewalk
+    }
+  }
+
+  function drawStreetLamp(cx: number) {
+    // Pole — slim, with a slight taper-feel via two strokes.
+    streetDecor.rect(cx - 0.5, -32, 1, 32).fill({ color: 0x2a2418, alpha: 0.92 });
+    // Decorative base
+    streetDecor.rect(cx - 1.6, -3, 3.2, 3).fill({ color: 0x1a1410, alpha: 0.95 });
+    // Head — a tiny bracket holding the bulb
+    streetDecor.rect(cx - 5, -34, 10, 3).fill({ color: 0x2a2418, alpha: 0.95 });
+    streetDecor.rect(cx - 5, -31, 10, 1).fill({ color: 0x1a1410, alpha: 0.85 });
+    // Bulb housing
+    streetDecor.circle(cx, -30, 1.8).fill({ color: 0xffe4a8, alpha: 0.98 });
+    // Warm halo (3 falloff rings)
+    streetDecor.circle(cx, -30, 4).fill({ color: 0xffd079, alpha: 0.22 });
+    streetDecor.circle(cx, -30, 8).fill({ color: 0xffd079, alpha: 0.10 });
+    streetDecor.circle(cx, -30, 14).fill({ color: 0xffd079, alpha: 0.04 });
+    // Tiny pool of light on the sidewalk below
+    streetDecor.ellipse(cx, -1, 12, 2.5).fill({ color: 0xffd079, alpha: 0.08 });
+  }
+
+  function drawTree(cx: number, r: number) {
+    // Trunk — 4 px tall, 1.4 px wide, slight bow at the base
+    streetDecor.rect(cx - 0.7, -8, 1.4, 8).fill({ color: 0x2a1d12 });
+    streetDecor.rect(cx - 1, -8, 0.5, 8).fill({ color: 0x1a1108, alpha: 0.6 });
+    // Foliage canopy — stack of 4 ellipses, slightly varied per tree
+    const lush = r < 0.5;
+    const canopyBase = lush ? 0x2c4828 : 0x344a2a;
+    const canopyMid = lush ? 0x3e5e36 : 0x466234;
+    const canopyTop = lush ? 0x547a44 : 0x5a8246;
+    streetDecor.ellipse(cx, -10, 8, 5).fill({ color: canopyBase });
+    streetDecor.ellipse(cx - 3, -13, 6, 5).fill({ color: canopyMid });
+    streetDecor.ellipse(cx + 3, -13, 6, 5).fill({ color: canopyMid });
+    streetDecor.ellipse(cx, -16, 7, 5).fill({ color: canopyTop });
+    streetDecor.ellipse(cx + 1, -19, 4, 3).fill({ color: canopyTop });
+    // Subtle warm rim where moonlight catches the upper canopy
+    streetDecor.circle(cx + 2, -18, 1.2).fill({ color: 0xfff0c0, alpha: 0.18 });
+    streetDecor.circle(cx - 2, -14, 0.9).fill({ color: 0xfff0c0, alpha: 0.10 });
+    // Tiny shadow disc at base
+    streetDecor.ellipse(cx, -0.5, 6, 1.2).fill({ color: 0x000000, alpha: 0.3 });
+  }
+
+  function drawCar(cx: number, r: number) {
+    // Picked palette per car — body color + a darker variant for cabin/shadow
+    const palettes: Array<[number, number]> = [
+      [0xc94632, 0x8a2c1e], // red
+      [0x2c5d9a, 0x183b6c], // blue
+      [0x3a7a4a, 0x1f4a2c], // green
+      [0xeac24a, 0xa4862a], // taxi yellow
+      [0x2a2a2e, 0x14141a], // black
+      [0xc8cad0, 0x7a7c84], // silver
+    ];
+    const [body, dark] = palettes[Math.floor(r * palettes.length)] ?? palettes[0]!;
+    // Wheel wells (drawn first so body covers them at the top)
+    streetDecor.circle(cx - 7, -1.6, 2.4).fill({ color: 0x0a0a0c });
+    streetDecor.circle(cx + 7, -1.6, 2.4).fill({ color: 0x0a0a0c });
+    // Lower body
+    streetDecor.rect(cx - 11, -7, 22, 5).fill({ color: body });
+    // Side trim
+    streetDecor.rect(cx - 11, -3.5, 22, 0.6).fill({ color: dark });
+    // Cabin (raised roof)
+    streetDecor
+      .moveTo(cx - 7, -7)
+      .lineTo(cx - 5, -11)
+      .lineTo(cx + 5, -11)
+      .lineTo(cx + 7, -7)
+      .closePath()
+      .fill({ color: dark });
+    // Side windows — split front/back
+    streetDecor.rect(cx - 6, -10.3, 4.5, 3).fill({ color: 0x6aa8d0, alpha: 0.85 });
+    streetDecor.rect(cx + 1.5, -10.3, 4.5, 3).fill({ color: 0x6aa8d0, alpha: 0.85 });
+    // Window frame divider
+    streetDecor.rect(cx - 0.4, -11, 0.8, 4).fill({ color: dark });
+    // Wheels (rim over hub)
+    streetDecor.circle(cx - 7, -1.6, 1.5).fill({ color: 0x2a2a2e });
+    streetDecor.circle(cx + 7, -1.6, 1.5).fill({ color: 0x2a2a2e });
+    streetDecor.circle(cx - 7, -1.6, 0.6).fill({ color: 0x6a6a72 });
+    streetDecor.circle(cx + 7, -1.6, 0.6).fill({ color: 0x6a6a72 });
+    // Headlight (right-facing) + taillight (left)
+    streetDecor.rect(cx + 10.4, -5.5, 1.4, 1.4).fill({ color: 0xfff5d0 });
+    streetDecor.circle(cx + 11.2, -4.8, 2.4).fill({ color: 0xffe4a8, alpha: 0.18 });
+    streetDecor.rect(cx - 11.6, -5.5, 1.2, 1.4).fill({ color: 0xc83a2a, alpha: 0.85 });
+    // Shadow under the car
+    streetDecor.ellipse(cx, -0.4, 12, 1.4).fill({ color: 0x000000, alpha: 0.35 });
+  }
+
+  function drawHydrant(cx: number) {
+    // Body
+    streetDecor.rect(cx - 1.8, -8, 3.6, 8).fill({ color: 0xc83828 });
+    // Top cap (wider)
+    streetDecor.rect(cx - 2.6, -10, 5.2, 2).fill({ color: 0xc83828 });
+    // Mid band (darker)
+    streetDecor.rect(cx - 2.4, -5.5, 4.8, 0.9).fill({ color: 0x8a2418 });
+    // Side nozzles
+    streetDecor.rect(cx - 3.2, -6.5, 0.8, 1.4).fill({ color: 0x8a2418 });
+    streetDecor.rect(cx + 2.4, -6.5, 0.8, 1.4).fill({ color: 0x8a2418 });
+    // Top bolt
+    streetDecor.circle(cx, -10, 0.7).fill({ color: 0xffd079 });
+    // Highlight stripe
+    streetDecor.rect(cx - 1.4, -8, 0.5, 8).fill({ color: 0xff8a78, alpha: 0.45 });
+  }
+
+  function drawBench(cx: number) {
+    // Legs
+    streetDecor.rect(cx - 6, -3, 1, 3).fill({ color: 0x3a2a1c });
+    streetDecor.rect(cx + 5, -3, 1, 3).fill({ color: 0x3a2a1c });
+    // Seat
+    streetDecor.rect(cx - 7, -4, 14, 1.2).fill({ color: 0x6a4a30 });
+    // Backrest
+    streetDecor.rect(cx - 7, -8, 14, 1).fill({ color: 0x6a4a30 });
+    // Backrest spokes
+    for (let i = -6; i <= 5; i += 3) {
+      streetDecor.rect(cx + i, -8, 0.5, 4).fill({ color: 0x4a3422 });
+    }
+    // Plank shading
+    streetDecor.rect(cx - 7, -3.4, 14, 0.4).fill({ color: 0x2a1d12, alpha: 0.7 });
+  }
+
+  function drawTrashBin(cx: number) {
+    // Body
+    streetDecor.rect(cx - 2.4, -8, 4.8, 8).fill({ color: 0x2a3a3e });
+    // Lid
+    streetDecor.rect(cx - 3, -9.4, 6, 1.6).fill({ color: 0x1a2528 });
+    // Top rim
+    streetDecor.rect(cx - 3, -9.6, 6, 0.5).fill({ color: 0x4a5a5e });
+    // Recycling stripes
+    streetDecor.rect(cx - 1.4, -6, 2.8, 0.6).fill({ color: 0x6a8a4a });
+    streetDecor.rect(cx - 1.4, -4, 2.8, 0.6).fill({ color: 0x6a8a4a });
+    // Highlight
+    streetDecor.rect(cx - 2, -8, 0.6, 8).fill({ color: 0x4a5a5e, alpha: 0.5 });
   }
 
   function redrawRooms() {
@@ -546,6 +843,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     }
     redrawFrame();
     redrawShadowsAndRim();
+    // Street furniture: occupied ground-floor cells get hidden; freshly
+    // demolished cells repopulate with deterministic decor.
+    redrawStreetDecor();
     // Person sim depends on placed rooms — re-sync when layout changes.
     personSim?.syncRooms();
   }
@@ -1390,7 +1690,8 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   }
 
   const tickerFn = () => {
-    elapsed += app.ticker.deltaMS;
+    const deltaMs = app.ticker.deltaMS;
+    elapsed += deltaMs;
     redrawGhost();
     // PersonSim writes both the cab visuals and the avatars in one step.
     redrawTenantDots();
@@ -1398,6 +1699,24 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     redrawMoodOverlay();
     redrawFire();
     redrawWeather();
+    // Fireworks: cheap when no show is running.
+    fireworks.update(deltaMs);
+
+    // Star-tier facade FX — marquee, banners, vibe-specific crown.
+    // Cheap when disabled or below 2★; full pass scales linearly with
+    // star tier (a 5★ Eco crown is ~80 graphics ops per frame).
+    {
+      const visuals = opts.getVisualOptions();
+      const vibe = computeVibe(opts.state.rooms).vibe;
+      facadeFx.update({
+        rooms: opts.state.rooms,
+        vibe,
+        stars: opts.getStars(),
+        dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
+        elapsed,
+        enabled: visuals.facadeFx,
+      });
+    }
 
     // Skyline rivals: derive deterministically from seed + tick + stars and
     // render into the parallax mid-layer. Cheap recompute; full re-render of
@@ -1409,6 +1728,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       rivalsLayer.update({
         rivals,
         cameraX: camera.x,
+        cameraYDelta: camera.y - horizonScreenY,
         elapsed,
         dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
         horizonScreenY,
@@ -1421,7 +1741,11 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       rivalsLayer.container.visible = false;
     }
 
-    // Ephemeral pulse ring if focusWorld decided the target was visible.
+    // Ephemeral pulse ring on its own layer — cleared every frame so the
+    // animated stroke doesn't accumulate. (The previous shared `roomsOverlay`
+    // is now cached/dirty-tracked and only repainted on flag changes, so
+    // drawing the pulse there left a permanent halo.)
+    pulseRingGfx.clear();
     if (pulseMarker) {
       if (elapsed > pulseMarker.expires) {
         pulseMarker = null;
@@ -1430,7 +1754,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         const t = 1 - lifeLeft / 900;
         const r = 30 + t * 60;
         const alpha = (1 - t) * 0.7;
-        roomsOverlay
+        pulseRingGfx
           .circle(pulseMarker.x, pulseMarker.y, r)
           .stroke({ color: 0xf5c451, width: 2, alpha });
       }
@@ -1454,11 +1778,26 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // Parallax skyline — sign was previously inverted; the far layer should
     // drift in the SAME direction as the player tower, just slower, so the
     // depth reads correctly when panning. Three tiers: far ↦ slowest (most
-    // distant), near ↦ fastest (closest). Vertical pan is intentionally NOT
-    // parallaxed — the skylines are anchored to the horizon line.
+    // distant), near ↦ fastest (closest).
+    //
+    // Vertical anchoring: the skylines are drawn relative to `horizonScreenY`
+    // (= initial camera.y), so by default they sit at "screen-fixed" horizon.
+    // To make their ground line track the player tower's ground (so the
+    // background never appears to "hang in the air" when panning), we offset
+    // their y by the camera-y delta multiplied by a per-layer factor.
+    // factor=1.0 ↦ moves perfectly with the world; smaller ↦ feels more
+    // distant. We bias each layer slightly LESS than 1.0 so distant skylines
+    // still feel further away than the player tower while never exposing
+    // empty void below them.
     skylineFar.x = (camera.x * 0.08) % 800 - 200;
     skylineMid.x = (camera.x * 0.18) % 800 - 300;
     skylineNear.x = (camera.x * 0.32) % 800 - 400;
+    const cameraYDelta = camera.y - horizonScreenY;
+    skylineFar.y = cameraYDelta * 0.92;
+    skylineMid.y = cameraYDelta * 0.96;
+    skylineNear.y = cameraYDelta * 0.99;
+    atmosphericHaze.y = cameraYDelta * 0.92;
+    atmosphericHaze2.y = cameraYDelta * 0.96;
 
     // Day/night retint — recompute only on meaningful phase shifts. The
     // threshold was 0.015 (≈ 67 redraws per sim-day, 300 rooms each → ~20k
@@ -1562,6 +1901,14 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       const opts = color !== undefined ? { color, size: 16 } : { size: 16 };
       effects.floatText(s.x, s.y, text, opts);
     },
+    startFireworks: (durationMs, vibe) => {
+      fireworks.startShow({
+        durationMs,
+        vibe,
+        viewportW: app.renderer.width,
+        horizonY: horizonScreenY,
+      });
+    },
     focusWorld: (worldX: number, worldY: number) => {
       // Only pan if the target is actually off-screen. Avoid a theatrical
       // lurch when the thing is already visible.
@@ -1585,6 +1932,8 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       window.removeEventListener("keydown", onKeyDown);
       app.canvas.removeEventListener("wheel", onWheel);
       rivalsLayer.destroy();
+      facadeFx.destroy();
+      fireworks.destroy();
       app.canvas.remove();
       app.destroy(false, { children: true });
     },

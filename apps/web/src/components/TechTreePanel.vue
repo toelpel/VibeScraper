@@ -207,6 +207,10 @@ const connectors = computed<Connector[]>(() => {
   const out: Connector[] = [];
   const half = NODE_H / 2;
   const focusId = hoveredId.value ?? selectedId.value;
+  // How far to swing connectors out to the side of their column so they
+  // visibly route AROUND the intermediate nodes that share the column.
+  // Anything ≤ NODE_W/2 + COL_GAP/2 stays inside the gutter between columns.
+  const SIDE_OFFSET = NODE_W / 2 + COL_GAP / 2 - 4;
   for (const p of positioned.value) {
     for (const prereqId of p.node.prereqs) {
       const from = positionsById.value.get(prereqId);
@@ -215,8 +219,36 @@ const connectors = computed<Connector[]>(() => {
       const fromY = from.cy + half;
       const toX = p.cx;
       const toY = p.cy - half;
-      const midY = (fromY + toY) / 2;
-      const d = `M ${fromX} ${fromY} C ${fromX} ${midY}, ${toX} ${midY}, ${toX} ${toY}`;
+
+      let d: string;
+      const sameCol = from.col === p.col;
+      const rowGap = p.row - from.row;
+      if (sameCol && rowGap > 1) {
+        // Same-column long-range edge: visually it would otherwise punch
+        // straight down through every intermediate node. Route it OUT to the
+        // right gutter, down, then back IN to the destination so the path
+        // never overlaps any non-related node.
+        // Pick the side that has more room (default right, mirror for the
+        // last column so we don't run off the canvas).
+        const goRight = p.col < BRANCH_ORDER.length - 1;
+        const sideX = fromX + (goRight ? SIDE_OFFSET : -SIDE_OFFSET);
+        const exitY = fromY + 16;
+        const enterY = toY - 16;
+        d = [
+          `M ${fromX} ${fromY}`,
+          // Out of the bottom, bend horizontally to the side
+          `C ${fromX} ${exitY}, ${sideX} ${exitY}, ${sideX} ${exitY + 12}`,
+          // Straight down the gutter past the intermediate nodes
+          `L ${sideX} ${enterY - 12}`,
+          // Back into the top of the destination
+          `C ${sideX} ${enterY}, ${toX} ${enterY}, ${toX} ${toY}`,
+        ].join(" ");
+      } else {
+        // Adjacent edge (cross-column or only 1 row apart) — keep the simple
+        // S-curve that already reads cleanly.
+        const midY = (fromY + toY) / 2;
+        d = `M ${fromX} ${fromY} C ${fromX} ${midY}, ${toX} ${midY}, ${toX} ${toY}`;
+      }
       const highlighted =
         focusId !== null && (p.node.id === focusId || prereqId === focusId);
       out.push({
@@ -396,8 +428,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 </div>
               </foreignObject>
 
-              <!-- Connectors -->
-              <g class="tech-connectors">
+              <!-- Connectors
+                   When a node is hovered we add `tech-connectors--hovering`
+                   to the parent <g>; CSS then drops every non-focus line to
+                   ~3% opacity so the player only sees the connections that
+                   actually involve the hovered node. -->
+              <g :class="['tech-connectors', { 'tech-connectors--hovering': hoveredId !== null }]">
                 <path
                   v-for="(c, i) in connectors"
                   :key="i"
@@ -459,16 +495,18 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                   <circle r="9" fill="#f5c451" />
                   <text y="3" text-anchor="middle" font-size="11" fill="#0a0e1c" font-weight="700">✓</text>
                 </g>
-                <!-- Icon -->
-                <text class="tech-node__icon" :x="-(NODE_W / 2) + 18" y="6">
+                <!-- Icon — anchored center inside its own 32px column so emojis
+                     (which are wider than the same fontSize text glyphs) never
+                     bleed into the title text. -->
+                <text class="tech-node__icon" :x="-(NODE_W / 2) + 22" y="6" text-anchor="middle">
                   {{ p.node.icon ?? "◆" }}
                 </text>
                 <!-- Title -->
-                <text class="tech-node__title" :x="-(NODE_W / 2) + 36" y="-4">
+                <text class="tech-node__title" :x="-(NODE_W / 2) + 46" y="-4">
                   {{ p.node.title }}
                 </text>
                 <!-- Tier · cost line -->
-                <text class="tech-node__meta" :x="-(NODE_W / 2) + 36" y="14">
+                <text class="tech-node__meta" :x="-(NODE_W / 2) + 46" y="14">
                   <tspan class="tech-node__tier">T{{ p.node.tier }}</tspan>
                   <tspan dx="6">·</tspan>
                   <tspan v-if="isUnlocked(p.node.id)" class="tech-node__check" dx="6">erforscht</tspan>
@@ -878,7 +916,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   fill: none;
   stroke: rgba(245, 196, 81, 0.16);
   stroke-width: 1.6;
-  transition: stroke 220ms ease, stroke-width 220ms ease;
+  opacity: 1;
+  transition: stroke 220ms ease, stroke-width 220ms ease, opacity 220ms ease;
 }
 .tech-connector--owned {
   stroke: rgba(245, 196, 81, 0.85);
@@ -892,11 +931,26 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 .tech-connector--dim { stroke: rgba(255, 255, 255, 0.06); }
 .tech-connector--focus {
-  stroke: #f5c451 !important;
-  stroke-width: 3 !important;
-  filter: drop-shadow(0 0 6px rgba(245, 196, 81, 0.7));
+  stroke: #ffd97a !important;
+  stroke-width: 3.4 !important;
+  opacity: 1 !important;
+  filter: drop-shadow(0 0 8px rgba(245, 196, 81, 0.85));
+  animation: tech-focus-pulse 1.6s ease-in-out infinite;
 }
 @keyframes tech-dash { to { stroke-dashoffset: -20; } }
+@keyframes tech-focus-pulse {
+  0%, 100% { filter: drop-shadow(0 0 6px rgba(245, 196, 81, 0.6)); }
+  50%      { filter: drop-shadow(0 0 12px rgba(245, 196, 81, 0.95)); }
+}
+
+/* When any node is hovered, drop every non-focused connector to a whisper
+   so the highlighted in/out connections clearly belong to the hovered node.
+   Without this, the network of dim default lines competes with the focus
+   stroke and the player can't tell which lines actually relate to the
+   hovered node. */
+.tech-connectors--hovering .tech-connector:not(.tech-connector--focus) {
+  opacity: 0.08;
+}
 
 /* Sparkles */
 .tech-sparkle { animation: tech-spk 2.4s ease-in-out infinite; }
@@ -970,7 +1024,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 .tech-node__icon {
-  font-size: 22px;
+  font-size: 19px;
   fill: #f5f5f0;
   pointer-events: none;
 }
