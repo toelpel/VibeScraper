@@ -117,6 +117,9 @@ function onGlobalKey(e: KeyboardEvent) {
 onMounted(() => {
   clock.setSpeed(1);
   window.addEventListener("keydown", onGlobalKey);
+  // Switch the audio engine into the in-game pool (adaptive) — if it's
+  // already playing a menu theme, it'll crossfade.
+  audio.setCategory("game");
   // Bootstrap WebAudio on the first user gesture so the ambient layer kicks in
   // organically without needing the player to click the audio toggle.
   const startAudioOnce = () => {

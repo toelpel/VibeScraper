@@ -1,2350 +1,2625 @@
 /**
- * Track library for the procedural music engine.
+ * Track library — composed pieces rendered as MIDI files for SpessaSynth.
  *
- * Each track is a *composed piece* in sections (intro → A → B → A' → outro)
- * rather than a single bar that loops. The engine plays sections in order,
- * advancing one bar at a time, then crossfades to a different track.
+ * Each track is a function that builds a Standard MIDI File via the
+ * `Composer`. The MIDI bytes are then handed to SpessaSynth's `Sequencer`
+ * which plays them back through the GeneralUser GS SoundFont — so we get
+ * real sampled instruments (piano, strings, sax, drum kit, etc.) instead
+ * of the saw-wave synthesis we had before.
  *
- * Why sections matter: a 4-bar `arrangeBar` that loops for 2 minutes feels
- * mechanical no matter how many bell sparkles you sprinkle on top. Real
- * pieces breathe — drums drop out for a B-section, a melody enters in the
- * second pass through the chord progression, the lead motif from the intro
- * comes back transformed at the end. That's what these tracks do.
- *
- * Inspirations: OpenTTD's pastoral/lounge palette, TVTower's ambient sim
- * cues, the original SimTower's New-Age piano arpeggios. We aim for
- * *short pieces* (~2 min), each with a distinct identity.
+ * Each track has a real song structure (intro / A / B / A' / outro), and
+ * MIDI loops infinitely until the engine swaps it out. Lengths target
+ * ~50-70 bars (~1.5-2.5 min depending on BPM) so a single playthrough has
+ * room to breathe before the engine considers a context change.
  */
 
-import {
-  mtof,
-  playPad,
-  playOrgan,
-  playLead,
-  playBell,
-  playRhodes,
-  playPluck,
-  playMarimba,
-  playFlute,
-  playBass,
-  playUpright,
-  playKick,
-  playSnare,
-  playHat,
-  playRimshot,
-  playClap,
-  playMallet,
-} from "./voices.js";
+import { Composer, GM, DRUM, brushedJazzKit, bossaKit, fourOnFloor, walkingBass, padChord, rng } from "./composer.js";
 
 export type TrackMood =
-  | "morning"
-  | "day"
-  | "evening"
-  | "night"
-  | "rush"
-  | "celebrate"
-  | "tense"
-  | "cathedral"
-  | "minimal"
-  | "jazz"
-  | "synthwave"
-  | "pastoral"
-  | "ambient"
-  | "lounge"
-  | "weekend";
+  | "morning" | "day" | "evening" | "night" | "rush"
+  | "celebrate" | "tense" | "cathedral" | "minimal"
+  | "jazz" | "synthwave" | "pastoral" | "ambient"
+  | "lounge" | "weekend" | "epic" | "title";
 
-export interface TrackBusses {
-  /** Pads, leads, bass — the "music" layer the user hears as music. */
-  music: AudioNode;
-  /** Drums + percussive accents. Routed through music gain too. */
-  drum: AudioNode;
-}
-
-export interface SectionContext {
-  ctx: AudioContext;
-  busses: TrackBusses;
-  /** Wall-clock seconds at the start of this bar. */
-  startAt: number;
-  secPerBar: number;
-  secPerBeat: number;
-  /** Bar index within the current section (0..section.bars-1). */
-  bar: number;
-  /** Total bars in this section. */
-  totalBars: number;
-  /** Section name (intro / A / B / A' / outro). */
-  section: string;
-  /** Current chord — MIDI notes (root + voicing). */
-  chord: number[];
-  /** Index in the section's progression. */
-  chordIndex: number;
-  /** Deterministic per-bar RNG, seeded from track id + section + bar. */
-  rand: () => number;
-}
-
-export type SectionRender = (sec: SectionContext) => void;
-
-export interface SongSection {
-  name: string;
-  bars: number;
-  /** Chord progression (MIDI). Repeats if shorter than `bars`. */
-  progression: number[][];
-  render: SectionRender;
-}
+/**
+ * Where a track can be auto-selected:
+ *   - "menu": pool the StartScreen draws from (cinematic title themes)
+ *   - "game": pool the GameScreen draws from (everything else)
+ * The Jukebox lets the player pick across both pools manually.
+ */
+export type TrackCategory = "menu" | "game";
 
 export interface Track {
   id: string;
   title: string;
   mood: TrackMood;
   bpm: number;
+  category: TrackCategory;
   tags?: string[];
   blurb?: string;
-  sections: SongSection[];
+  /** Generates the MIDI bytes for this track. */
+  compose: () => Uint8Array;
 }
 
-// ---------------------------------------------------------------------------
-// Bar / phrase helpers
-// ---------------------------------------------------------------------------
+// ===========================================================================
+// Channel layout (we keep a consistent assignment across tracks where it makes
+// sense, but each track can override; channel 9 is always drums per GM spec).
+// ===========================================================================
+const CH = {
+  PIANO: 0,
+  RHODES: 1,
+  BASS: 2,
+  STRINGS: 3,
+  PAD: 4,
+  LEAD: 5,        // flute / sax / synth lead
+  GUITAR: 6,
+  BELL: 7,        // glockenspiel / tubular / vibes
+  ORGAN: 8,
+  DRUMS: 9,
+  EXTRA: 10,      // second melodic voice (counter-melody, harmony)
+  EXTRA2: 11,
+} as const;
 
-/** Total bars across all sections. Used by the engine for end-of-track timing. */
-export function trackTotalBars(track: Track): number {
-  let n = 0;
-  for (const s of track.sections) n += s.bars;
-  return n;
-}
+// ===========================================================================
+// Building-block helpers — each returns the next start-tick after the section.
+// ===========================================================================
 
-/** Map a global bar index to a section + bar-within-section. */
-export function resolveBar(
-  track: Track,
-  bar: number,
-): { section: SongSection; barInSection: number } | null {
-  let cursor = 0;
-  for (const s of track.sections) {
-    if (bar < cursor + s.bars) return { section: s, barInSection: bar - cursor };
-    cursor += s.bars;
+/** Sustain a chord across `bars` bars on a given channel. */
+function sustainChords(c: Composer, ch: number, startTick: number, progression: number[][], bars: number, velocity = 55): number {
+  const barTicks = c.bars(1);
+  for (let bar = 0; bar < bars; bar++) {
+    const chord = progression[bar % progression.length]!;
+    padChord(c, ch, chord, startTick + bar * barTicks, barTicks, velocity);
   }
-  return null;
+  return startTick + bars * barTicks;
 }
 
-/** Deterministic xorshift-ish RNG seeded from a 32-bit integer. */
-function rng(seed: number): () => number {
-  let a = seed | 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Hash a string to a 32-bit int (FNV-1a-ish). For deterministic seeding. */
-function hashStr(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
+/** Block-chord comp on beats 1+3 each bar (e.g. piano/rhodes comping). */
+function compBeats13(c: Composer, ch: number, startTick: number, progression: number[][], bars: number, velocity = 60): number {
+  const beat = c.beats(1);
+  const barTicks = c.bars(1);
+  for (let bar = 0; bar < bars; bar++) {
+    const chord = progression[bar % progression.length]!;
+    const t = startTick + bar * barTicks;
+    c.chord(ch, chord, t, beat * 2, velocity);
+    c.chord(ch, chord, t + beat * 2, beat * 2, velocity - 8);
   }
-  return h | 0;
+  return startTick + bars * barTicks;
 }
 
-type VoiceFn = (
-  ctx: AudioContext,
-  out: AudioNode,
-  startAt: number,
-  freq: number,
-  durSec: number,
-  opts?: { level?: number; pan?: number; brightness?: number; vibrato?: number; punchy?: boolean },
-) => void;
-
-/**
- * Schedule a melodic phrase. Each note is `[midi | null, beats]` — `null`
- * is a rest. Notes overlap their slot by ~95% so legato voices breathe a
- * touch between pitches.
- */
-function playPhrase(
-  ctx: AudioContext,
-  out: AudioNode,
-  voice: VoiceFn,
-  startAt: number,
-  phrase: ReadonlyArray<readonly [number | null, number]>,
-  secPerBeat: number,
-  voiceOpts: { level?: number; pan?: number; vibrato?: number } = {},
-): void {
-  let cursor = startAt;
-  for (const [m, beats] of phrase) {
-    const dur = beats * secPerBeat;
-    if (m !== null) {
-      voice(ctx, out, cursor, mtof(m), Math.max(0.08, dur * 0.95), voiceOpts);
-    }
-    cursor += dur;
+/** Bass note on beat 1 each bar (sustained or punchy). */
+function bassRoot(c: Composer, ch: number, startTick: number, progression: number[][], bars: number, octaveShift = -12, velocity = 90): number {
+  const barTicks = c.bars(1);
+  for (let bar = 0; bar < bars; bar++) {
+    const chord = progression[bar % progression.length]!;
+    c.note(ch, chord[0]! + octaveShift, startTick + bar * barTicks, Math.round(barTicks * 0.95), velocity);
   }
+  return startTick + bars * barTicks;
 }
 
-/** Sustain a chord as a pad voicing for one bar. */
-function padChord(
-  ctx: AudioContext,
-  out: AudioNode,
-  startAt: number,
-  chord: number[],
-  secPerBar: number,
-  opts: { level?: number; brightness?: number } = {},
-): void {
-  for (const m of chord) {
-    playPad(ctx, out, startAt, mtof(m), secPerBar, {
-      level: opts.level ?? 0.034,
-      brightness: opts.brightness ?? 1.0,
-    });
-  }
-}
-
-/** Rhodes block-chord comp on the given beats. */
-function rhodesComp(
-  ctx: AudioContext,
-  out: AudioNode,
-  startAt: number,
-  chord: number[],
-  beats: number[],
-  secPerBeat: number,
-  opts: { level?: number; durBeats?: number } = {},
-): void {
-  const lvl = opts.level ?? 0.045;
-  const durBeats = opts.durBeats ?? 1.4;
-  for (const b of beats) {
-    for (const m of chord) {
-      playRhodes(ctx, out, startAt + b * secPerBeat, mtof(m), durBeats * secPerBeat, { level: lvl });
+/** Pulsing eighth-note bass on root (for driving sections). */
+function pulsingBass(c: Composer, ch: number, startTick: number, progression: number[][], bars: number, octaveShift = -12, velocity = 85): number {
+  const beat = c.beats(1);
+  const barTicks = c.bars(1);
+  for (let bar = 0; bar < bars; bar++) {
+    const chord = progression[bar % progression.length]!;
+    const root = chord[0]! + octaveShift;
+    for (let i = 0; i < 8; i++) {
+      const v = i % 2 === 0 ? velocity : velocity - 18;
+      c.note(ch, root, startTick + bar * barTicks + Math.round(i * beat * 0.5), Math.round(beat * 0.45), v);
     }
   }
+  return startTick + bars * barTicks;
 }
 
-/** Walking upright bass — root, then 3 chord-tone steps per bar. */
-function walkingBass(
-  ctx: AudioContext,
-  out: AudioNode,
-  startAt: number,
-  chord: number[],
-  secPerBeat: number,
-  rand: () => number,
-  opts: { level?: number; oct?: number } = {},
-): void {
-  const lvl = opts.level ?? 0.13;
-  const oct = opts.oct ?? -12;
-  const root = chord[0]! + oct;
-  // Pool: root, third, fifth, seventh, plus passing tones
-  const pool = [root, root + 7, root + 12, root + 4, root + 5, root + 9];
-  const notes = [
-    root,
-    pool[1 + Math.floor(rand() * 4)]!,
-    pool[1 + Math.floor(rand() * 4)]!,
-    pool[1 + Math.floor(rand() * 4)]!,
-  ];
-  for (let i = 0; i < 4; i++) {
-    playUpright(ctx, out, startAt + i * secPerBeat, mtof(notes[i]!), secPerBeat * 0.95, {
-      level: lvl,
-    });
-  }
-}
-
-/** 4-on-the-floor kick + accented snare. */
-function fourOnFloor(
-  ctx: AudioContext,
-  out: AudioNode,
-  startAt: number,
-  secPerBeat: number,
-  opts: { kick?: number; snare?: number; hat?: number; openHatBeat?: number } = {},
-): void {
-  const kick = opts.kick ?? 0.3;
-  const snare = opts.snare ?? 0.16;
-  const hat = opts.hat ?? 0.04;
-  for (let i = 0; i < 4; i++) {
-    playKick(ctx, out, startAt + i * secPerBeat, { level: kick });
-  }
-  playSnare(ctx, out, startAt + secPerBeat, { level: snare });
-  playSnare(ctx, out, startAt + secPerBeat * 3, { level: snare });
-  for (let i = 0; i < 8; i++) {
-    const open = opts.openHatBeat !== undefined && Math.abs(i * 0.5 - opts.openHatBeat) < 0.001;
-    playHat(ctx, out, startAt + i * secPerBeat * 0.5 + secPerBeat * 0.25, {
-      level: open ? hat * 1.6 : hat,
-      open,
-    });
-  }
-}
-
-/** Brushed jazz kit — soft kick on 1, brushed snare on 2/4, ride hats. */
-function brushedKit(
-  ctx: AudioContext,
-  out: AudioNode,
-  startAt: number,
-  secPerBeat: number,
-  opts: { kick?: number; snare?: number; hat?: number } = {},
-): void {
-  const kickL = opts.kick ?? 0.15;
-  const snareL = opts.snare ?? 0.05;
-  const hatL = opts.hat ?? 0.035;
-  playKick(ctx, out, startAt, { soft: true, level: kickL });
-  playSnare(ctx, out, startAt + secPerBeat, { brushed: true, level: snareL });
-  playSnare(ctx, out, startAt + secPerBeat * 3, { brushed: true, level: snareL });
-  // Ride pattern — light "ding ding-da ding" (1 1.66 2 3 3.66)
-  for (const t of [0.66, 1.66, 2.66, 3.66]) {
-    playHat(ctx, out, startAt + t * secPerBeat, { level: hatL });
-  }
-}
-
-// ---------------------------------------------------------------------------
+// ===========================================================================
 // 1. Lobby Sunrise — bright, optimistic morning piece
-// ---------------------------------------------------------------------------
-const LOBBY_SUNRISE: Track = (() => {
-  const id = "lobby-sunrise";
-  // Cmaj7 — Fmaj7 — Am7 — G7sus4
-  const A_PROG = [
-    [60, 64, 67, 71], [65, 69, 72, 76], [57, 60, 64, 67], [55, 60, 62, 65],
-  ];
-  // Em7 — Am7 — Dm7 — G7  (relative-minor turnaround)
-  const B_PROG = [
-    [52, 55, 59, 62], [57, 60, 64, 67], [50, 53, 57, 60], [55, 59, 62, 65],
-  ];
-  // Composed melody for A — phrases relative to absolute MIDI, fitting each chord.
-  const A_MELODY: ReadonlyArray<ReadonlyArray<readonly [number | null, number]>> = [
-    [[76, 1], [79, 1], [76, 1], [72, 1]],          // E G E C over Cmaj7
-    [[77, 1], [81, 1], [77, 1.5], [72, 0.5]],      // F A F C over Fmaj7
-    [[76, 1], [72, 0.5], [69, 0.5], [76, 1], [72, 1]], // E C A E C over Am7
-    [[74, 1], [72, 1], [74, 2]],                   // D C D — turnaround
-  ];
-  return {
-    id,
-    title: "Lobby Sunrise",
-    mood: "morning",
-    bpm: 84,
-    tags: ["morning", "weekday", "bright"],
-    blurb: "Erstes Licht, warme Foyerlampen, der Tag beginnt sanft.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.2 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 24), secPerBar * 0.95, { level: 0.1 });
-          // Gentle bell on bar 0 + 2
-          if (bar % 2 === 0) {
-            playBell(ctx, b.music, t + secPerBeat * 0.5, mtof(c[2]! + 12), 2.4, { level: 0.05 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.2 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 24), secPerBar * 0.95, { level: 0.13 });
-          // Brushed pulse
-          playSnare(ctx, b.drum, t + secPerBeat, { brushed: true, level: 0.05 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { brushed: true, level: 0.05 });
-          playHat(ctx, b.drum, t + secPerBeat * 0.5, { level: 0.025 });
-          playHat(ctx, b.drum, t + secPerBeat * 2.5, { level: 0.025 });
-          // Composed bell melody every bar
-          const phrase = A_MELODY[chordIndex]!;
-          playPhrase(ctx, b.music, playBell, t, phrase, secPerBeat, {
-            level: 0.05, pan: bar % 2 === 0 ? -0.3 : 0.3,
-          });
-        },
-      },
-      {
-        name: "B",
-        bars: 4,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 1.0 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 0.95, { level: 0.12 });
-          // Flute melody — descending phrases on each chord
-          const root = c[0]!;
-          const phrase: Array<[number | null, number]> = [
-            [root + 19, 1.5], [root + 17, 0.5], [root + 14, 1], [root + 12, 1],
-          ];
-          playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.25, phrase, secPerBeat, { level: 0.06 });
-          // Quiet brushed kit
-          playSnare(ctx, b.drum, t + secPerBeat * 2, { brushed: true, level: 0.04 });
-          if (bar === 3) playRimshot(ctx, b.drum, t + secPerBeat * 3.5, { level: 0.06 });
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.044, brightness: 1.25 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 24), secPerBar * 0.95, { level: 0.14 });
-          playSnare(ctx, b.drum, t + secPerBeat, { brushed: true, level: 0.06 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { brushed: true, level: 0.06 });
-          for (let i = 0; i < 4; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat + secPerBeat * 0.5, { level: 0.03 });
-          }
-          // Bell melody an octave higher in the reprise
-          const phrase = A_MELODY[chordIndex]!;
-          const lifted = phrase.map(([m, b2]) => [m === null ? null : m + 12, b2] as const);
-          playPhrase(ctx, b.music, playBell, t, lifted, secPerBeat, { level: 0.04, pan: bar % 2 === 0 ? 0.3 : -0.3 });
-          // Counter-melody on flute, sparse
-          if (bar % 2 === 1) {
-            const r = rand();
-            const m = c[1 + Math.floor(r * 3)]! + 12;
-            playFlute(ctx, b.music, t + secPerBeat * 1.5, mtof(m), secPerBeat * 1.6, { level: 0.05 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[0]!, A_PROG[1]!, [55, 60, 64, 67], [60, 64, 67, 72]],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.042, brightness: 1.1 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 24), secPerBar * 0.95, { level: 0.11 });
-          if (bar === 3) {
-            // Final bell tag: high C
-            playBell(ctx, b.music, t, mtof(84), 4.0, { level: 0.06 });
-            playBell(ctx, b.music, t + secPerBeat * 1.5, mtof(79), 3.0, { level: 0.05, pan: 0.4 });
-          }
-        },
-      },
-    ],
-  };
-})();
+// ===========================================================================
+function composeLobbySunrise(): Uint8Array {
+  const c = new Composer(86);
+  c.setProgram(CH.PIANO, GM.PIANO).setChannel(CH.PIANO, { vol: 100, pan: 60, reverb: 60 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 75, pan: 70, reverb: 65 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 70, pan: 64, reverb: 95 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 95, pan: 64, reverb: 30 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 75, pan: 80, reverb: 90 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 80, pan: 50, reverb: 80 });
+  c.setChannel(CH.DRUMS, { vol: 65, reverb: 50 });
 
-// ---------------------------------------------------------------------------
+  // Cmaj7 — Fmaj7 — Am7 — G/B
+  const A = [
+    [60, 64, 67, 71],
+    [65, 69, 72, 76],
+    [57, 60, 64, 67],
+    [59, 62, 67, 71],
+  ];
+  // Em7 — Am7 — Dm7 — G7  (relative-minor B section)
+  const B = [
+    [52, 55, 59, 62],
+    [57, 60, 64, 67],
+    [50, 53, 57, 60],
+    [55, 59, 62, 65],
+  ];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): solo piano arpeggios + strings swell -----------
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b % A.length]!;
+    c.arp(CH.PIANO, [chord[0]!, chord[1]!, chord[2]!, chord[3]!, chord[2]! + 12, chord[1]! + 12], t + b * bar, bar, 60);
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 35 + b * 5);
+  }
+  t += 4 * bar;
+
+  // ---- A (8 bars): full band, melody on flute --------------------------
+  // Background: piano comp + bass + soft brushes + strings pad
+  compBeats13(c, CH.RHODES, t, A, 8, 55);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 85);
+  sustainChords(c, CH.STRINGS, t, A, 8, 40);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.SIDE_STICK, tt + beat, 50);
+    c.drum(DRUM.SIDE_STICK, tt + beat * 3, 50);
+    c.drum(DRUM.HAT_CLOSED, tt + Math.round(beat * 0.5), 35);
+    c.drum(DRUM.HAT_CLOSED, tt + Math.round(beat * 2.5), 35);
+  }
+  // Flute melody (4-bar motif, repeat with variation)
+  const flute1: Array<[number | null, number]> = [
+    [76, 1.5], [79, 0.5], [76, 1], [72, 1],          // E G E C over Cmaj7
+    [77, 1.5], [81, 0.5], [77, 1], [72, 1],          // F A F C over Fmaj7
+    [76, 1], [72, 0.5], [69, 0.5], [76, 1], [72, 1], // E C A E C over Am7
+    [74, 1], [71, 1], [74, 2],                       // D B D - turnaround
+  ];
+  c.phrase(CH.LEAD, t, flute1, 75);
+  // Repeat with octave variation in second half
+  const flute2: Array<[number | null, number]> = [
+    [88, 1], [86, 1], [83, 1], [79, 1],
+    [89, 1], [88, 1], [84, 1], [81, 1],
+    [88, 1], [84, 1], [81, 1], [76, 1],
+    [83, 1], [79, 0.5], [76, 0.5], [74, 2],
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar, flute2, 65);
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge on relative-minor with bell descant ---------
+  sustainChords(c, CH.STRINGS, t, B, 8, 50);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 80);
+  // Light marimba arp on rhodes channel (we re-use it as marimba via program change isn't easy mid-track; use piano)
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    c.arp(CH.PIANO, [chord[0]!, chord[2]!, chord[3]!, chord[2]!, chord[1]! + 12, chord[2]! + 12], t + b * bar, bar, 50);
+  }
+  // Glockenspiel motif (sparser, sweeter)
+  const bell: Array<[number | null, number]> = [
+    [88, 1], [83, 1], [79, 2],
+    [88, 1], [84, 1], [81, 2],
+    [86, 1], [83, 1], [79, 2],
+    [83, 1], [79, 1], [76, 2],
+    [88, 1], [86, 1], [83, 2],
+    [89, 1], [88, 1], [86, 2],
+    [86, 1], [83, 1], [79, 2],
+    [88, 2], [83, 2],
+  ];
+  c.phrase(CH.BELL, t, bell, 70);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full arrangement, both flute + bell ---------------
+  compBeats13(c, CH.RHODES, t, A, 8, 60);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 90);
+  sustainChords(c, CH.STRINGS, t, A, 8, 50);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.drum(DRUM.HAT_CLOSED, tt + i * beat + Math.round(beat * 0.5), 38);
+    c.drum(DRUM.SIDE_STICK, tt + beat, 55);
+    c.drum(DRUM.SIDE_STICK, tt + beat * 3, 55);
+    c.drum(DRUM.KICK_SOFT, tt, 55);
+  }
+  // Bell carries the melody now
+  c.phrase(CH.BELL, t, flute1, 70);
+  // Flute weaves a counter-melody underneath
+  const counter: Array<[number | null, number]> = [
+    [null, 2], [72, 1], [71, 1],
+    [null, 2], [74, 1], [72, 1],
+    [null, 2], [76, 1], [74, 1],
+    [null, 2], [72, 1], [71, 1],
+    [null, 2], [72, 1], [71, 1],
+    [null, 2], [74, 1], [72, 1],
+    [null, 2], [76, 1], [74, 1],
+    [null, 2], [72, 2],
+  ];
+  c.phrase(CH.LEAD, t, counter, 60);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): resolve on tonic with tag ----------------------
+  for (let b = 0; b < 4; b++) {
+    const chord = (b === 3 ? A[0] : A[b])!;
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 50);
+    c.note(CH.BASS, chord[0]! - 12, t + b * bar, Math.round(bar * 0.95), 80);
+    c.chord(CH.PIANO, chord, t + b * bar, Math.round(bar * 0.6), 65);
+  }
+  // Final bell tag
+  c.note(CH.BELL, 84, t, c.beats(2), 75);
+  c.note(CH.BELL, 88, t + c.beats(1), c.beats(3), 70);
+
+  return c.build();
+}
+
+// ===========================================================================
 // 2. Boulevard Brunch — bossa-tinged weekend lounge
-// ---------------------------------------------------------------------------
-const BOULEVARD_BRUNCH: Track = (() => {
+// ===========================================================================
+function composeBoulevardBrunch(): Uint8Array {
+  const c = new Composer(96);
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 90, pan: 60, reverb: 70 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 95, pan: 64, reverb: 35 });
+  c.setProgram(CH.GUITAR, GM.NYLON_GUITAR).setChannel(CH.GUITAR, { vol: 70, pan: 80, reverb: 70 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 80, pan: 45, reverb: 75 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 50, pan: 64, reverb: 95 });
+  c.setChannel(CH.DRUMS, { vol: 70, reverb: 40 });
+
   // Dm7 — G7 — Cmaj7 — A7  (ii-V-I-VI in C)
-  const A_PROG = [
-    [62, 65, 69, 72], [55, 59, 62, 65], [60, 64, 67, 71], [57, 61, 64, 67],
+  const A = [
+    [62, 65, 69, 72],
+    [55, 59, 62, 65],
+    [60, 64, 67, 71],
+    [57, 61, 64, 67],
   ];
   // Em7 — A7 — Dmaj7 — G7  (modulation up a step then back)
-  const B_PROG = [
-    [52, 55, 59, 62], [57, 61, 64, 67], [50, 54, 57, 61], [55, 59, 62, 65],
+  const B = [
+    [52, 55, 59, 62],
+    [57, 61, 64, 67],
+    [50, 54, 57, 61],
+    [55, 59, 62, 65],
   ];
-  // Rhodes melody for A — singable, descending answers
-  const A_MEL: ReadonlyArray<ReadonlyArray<readonly [number | null, number]>> = [
-    [[81, 0.5], [83, 0.5], [81, 1], [77, 1], [74, 1]],     // A B A F D over Dm7
-    [[null, 0.5], [83, 0.5], [79, 0.5], [77, 0.5], [74, 1], [71, 1]], // - B G F D B over G7
-    [[72, 1], [76, 1], [79, 1], [76, 1]],                  // C E G E over Cmaj7
-    [[73, 0.5], [76, 0.5], [73, 1], [69, 2]],              // C# E C# A over A7 — sets up Dm
-  ];
-  return {
-    id: "boulevard-brunch",
-    title: "Boulevard Brunch",
-    mood: "weekend",
-    bpm: 96,
-    tags: ["weekend", "day", "lounge"],
-    blurb: "Spätes Frühstück mit Rhodes-Akkorden und Brushed-Becken.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBeat, secPerBar, bar }) => {
-          // Just upright bass + brushed kit, like a band warming up
-          walkingBass(ctx, b.music, t, c, secPerBeat, rng(hashStr("bb-intro") + bar), { level: 0.13 });
-          if (bar >= 2) {
-            playHat(ctx, b.drum, t + secPerBeat * 0.5, { level: 0.04 });
-            playHat(ctx, b.drum, t + secPerBeat * 1.5, { level: 0.04 });
-            playHat(ctx, b.drum, t + secPerBeat * 2.5, { level: 0.04 });
-            playHat(ctx, b.drum, t + secPerBeat * 3.5, { level: 0.04 });
-            playSnare(ctx, b.drum, t + secPerBeat, { brushed: true, level: 0.04 });
-            playSnare(ctx, b.drum, t + secPerBeat * 3, { brushed: true, level: 0.04 });
-          }
-          if (bar === 3) {
-            // Pickup chord into A
-            for (const m of c) playRhodes(ctx, b.music, t + secPerBeat * 3.5, mtof(m), secPerBeat * 0.6, { level: 0.04 });
-          }
-          // Light pad bed
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.024, brightness: 0.95 });
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBeat, secPerBar, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.03, brightness: 0.95 });
-          rhodesComp(ctx, b.music, t, c, [0, 2.5], secPerBeat, { level: 0.05 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          // Bossa kit
-          for (const tt of [0.5, 1.5, 2.5, 3.5]) {
-            playHat(ctx, b.drum, t + tt * secPerBeat, { level: 0.04 });
-          }
-          playSnare(ctx, b.drum, t + secPerBeat, { brushed: true, level: 0.05 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { brushed: true, level: 0.05 });
-          playKick(ctx, b.drum, t, { soft: true, level: 0.16 });
-          playKick(ctx, b.drum, t + secPerBeat * 2.5, { soft: true, level: 0.12 });
-          // Rhodes melody enters in second half (bar 4-7)
-          if (bar >= 4) {
-            const phrase = A_MEL[chordIndex]!;
-            playPhrase(ctx, b.music, playRhodes, t + secPerBeat * 0.5, phrase, secPerBeat, { level: 0.055 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBeat, secPerBar, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.032, brightness: 1.0 });
-          rhodesComp(ctx, b.music, t, c, [0, 2.5], secPerBeat, { level: 0.045 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          // Quieter bossa, bridge feel
-          for (const tt of [0.5, 1.5, 2.5, 3.5]) {
-            playHat(ctx, b.drum, t + tt * secPerBeat, { level: 0.035 });
-          }
-          playSnare(ctx, b.drum, t + secPerBeat * 1.5, { brushed: true, level: 0.04 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3.5, { brushed: true, level: 0.04 });
-          // Flute melody arc across the B section (8 bars)
-          const root = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root + 12, 1.5], [root + 14, 0.5], [root + 16, 1], [root + 14, 1]],
-            [[root + 16, 0.5], [root + 14, 0.5], [root + 12, 1], [null, 2]],
-            [[root + 17, 1], [root + 16, 1], [root + 14, 0.5], [root + 12, 1.5]],
-            [[root + 14, 0.5], [root + 12, 0.5], [root + 11, 1], [null, 2]],
-          ];
-          const phrase = phrases[chordIndex]!;
-          if (bar % 2 === 0) {
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrase, secPerBeat, { level: 0.06 });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBeat, secPerBar, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.032, brightness: 1.0 });
-          rhodesComp(ctx, b.music, t, c, [0, 1.5, 2.5], secPerBeat, { level: 0.04, durBeats: 1.0 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          for (const tt of [0.5, 1.5, 2.5, 3.5]) {
-            playHat(ctx, b.drum, t + tt * secPerBeat, { level: 0.045 });
-          }
-          playSnare(ctx, b.drum, t + secPerBeat, { brushed: true, level: 0.06 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { brushed: true, level: 0.05 });
-          playKick(ctx, b.drum, t, { soft: true, level: 0.17 });
-          playKick(ctx, b.drum, t + secPerBeat * 2.5, { soft: true, level: 0.13 });
-          // Rhodes melody octave up
-          const phrase = A_MEL[chordIndex]!;
-          const lifted = phrase.map(([m, beats]) => [m === null ? null : m + 12, beats] as const);
-          playPhrase(ctx, b.music, playRhodes, t + secPerBeat * 0.5, lifted, secPerBeat, { level: 0.05 });
-          // Tag fill on last bar
-          if (bar === 7) {
-            playRimshot(ctx, b.drum, t + secPerBeat * 3.25, { level: 0.08 });
-            playRimshot(ctx, b.drum, t + secPerBeat * 3.75, { level: 0.1 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[0]!, A_PROG[1]!, A_PROG[2]!, A_PROG[2]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBeat, secPerBar, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.034, brightness: 0.95 });
-          rhodesComp(ctx, b.music, t, c, [0], secPerBeat, { level: 0.05, durBeats: 3.5 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.12 });
-          if (bar < 3) {
-            playSnare(ctx, b.drum, t + secPerBeat, { brushed: true, level: 0.04 });
-          }
-          if (bar === 3) {
-            // Final cymbal-ish hit + tonic
-            playSnare(ctx, b.drum, t, { brushed: true, level: 0.08 });
-            for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBar * 1.2, { level: 0.06 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 3. Atrium Glow — calm, slow, sparse — daytime ambient
-// ---------------------------------------------------------------------------
-const ATRIUM_GLOW: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const r = rng(96);
+  let t = 0;
+
+  // ---- Intro (4 bars): bass + bossa kit, guitar comps in last bar ----
+  walkingBass(c, CH.BASS, t, 50, 4, r, 80);  // Dm root area
+  bossaKit(c, t, 4, { kick: 60, snare: 50, hat: 40 });
+  // Guitar pickup chord on bar 4
+  c.chord(CH.GUITAR, A[3]!.map((m) => m + 12), t + 3 * bar + Math.round(beat * 3.5), beat * 0.5, 60);
+  t += 4 * bar;
+
+  // ---- A (8 bars): full bossa with rhodes melody --------------------
+  // Rhodes block-chord on beats 1 + 2.5
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt, Math.round(beat * 1.5), 60);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), Math.round(beat * 1.5), 55);
+  }
+  // Walking upright
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const root = chord[0]! - 12;
+    walkingBass(c, CH.BASS, t + b * bar, root, 1, r, 80);
+  }
+  // Nylon guitar comping (whole-note chord)
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    c.chord(CH.GUITAR, chord.map((m) => m + 12), t + b * bar, bar - beat, 50);
+  }
+  // Bossa kit
+  bossaKit(c, t, 8);
+  // Strings pad subtly underneath in second half
+  for (let b = 4; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 30);
+  }
+  // Flute melody — singable, descending answers
+  const fluteA: Array<[number | null, number]> = [
+    [81, 0.5], [83, 0.5], [81, 1], [77, 1], [74, 1],     // A B A F D over Dm7
+    [null, 0.5], [83, 0.5], [79, 0.5], [77, 0.5], [74, 1], [71, 1], // - B G F D B over G7
+    [72, 1], [76, 1], [79, 1], [76, 1],                  // C E G E over Cmaj7
+    [73, 0.5], [76, 0.5], [73, 1], [69, 2],              // C# E C# A over A7
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar, fluteA, 75);
+  t += 8 * bar;
+
+  // ---- B (8 bars): turnaround bridge, no flute, rhodes melody -------
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt, Math.round(beat * 1.5), 60);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), Math.round(beat * 1.5), 55);
+  }
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 80);
+  }
+  bossaKit(c, t, 8, { kick: 60, snare: 45 });
+  // Rhodes solo
+  const rhodesSolo: Array<[number | null, number]> = [
+    [76, 1], [79, 1], [83, 1], [79, 1],     // over Em7
+    [81, 0.5], [79, 0.5], [76, 1], [73, 2], // over A7
+    [78, 1], [81, 1], [85, 2],              // over Dmaj7
+    [83, 1], [79, 1], [76, 2],              // over G7
+    [76, 1], [83, 1], [79, 1], [76, 1],
+    [81, 1], [79, 1], [76, 2],
+    [78, 0.5], [81, 0.5], [85, 1], [82, 2],
+    [83, 1], [79, 1], [76, 2],
+  ];
+  c.phrase(CH.RHODES, t, rhodesSolo, 80);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full ensemble, flute octave up ------------------
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt, Math.round(beat * 1.5), 65);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), Math.round(beat * 1.5), 60);
+    c.chord(CH.GUITAR, chord.map((m) => m + 12), tt, bar - beat, 55);
+    walkingBass(c, CH.BASS, tt, chord[0]! - 12, 1, r, 85);
+    padChord(c, CH.STRINGS, chord, tt, bar, 38);
+  }
+  bossaKit(c, t, 8, { kick: 65, snare: 55 });
+  // Flute melody an octave up
+  const fluteAp = fluteA.map(([m, b]) => [m === null ? null : m + 12, b] as [number | null, number]);
+  c.phrase(CH.LEAD, t, fluteAp, 70);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): resolve --------------------------------------
+  const outro = [A[0]!, A[1]!, A[2]!, A[2]!];
+  for (let b = 0; b < 4; b++) {
+    const chord = outro[b]!;
+    c.chord(CH.RHODES, chord, t + b * bar, Math.round(bar * 0.7), 65);
+    walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 75);
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 45);
+    if (b < 3) {
+      c.drum(DRUM.SIDE_STICK, t + b * bar + beat, 50);
+      c.drum(DRUM.SIDE_STICK, t + b * bar + beat * 3, 50);
+    }
+  }
+  // Final cymbal-ish accent + rhodes hit
+  c.drum(DRUM.RIDE, t + 3 * bar, 70);
+  c.chord(CH.RHODES, A[2]!.concat([72 + 12]), t + 3 * bar, bar, 75);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 3. Atrium Glow — calm daytime ambient (strings + marimba + bell)
+// ===========================================================================
+function composeAtriumGlow(): Uint8Array {
+  const c = new Composer(72);
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 90, pan: 64, reverb: 110 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 60, pan: 64, reverb: 100 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 70, pan: 64, reverb: 50 });
+  c.setProgram(CH.PIANO, GM.MARIMBA).setChannel(CH.PIANO, { vol: 75, pan: 50, reverb: 80 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 70, pan: 78, reverb: 110 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 75, pan: 55, reverb: 95 });
+
   // Em9 — Am9 — Dmaj7 — Bm7
-  const A_PROG = [
-    [52, 55, 59, 62, 66], [57, 60, 64, 67, 71], [50, 54, 57, 61], [47, 50, 54, 57],
+  const A = [
+    [52, 55, 59, 62, 66],
+    [57, 60, 64, 67, 71],
+    [50, 54, 57, 61, 64],
+    [47, 50, 54, 57, 61],
   ];
-  // Cmaj9 — G/B — Am9 — F#m7b5  (gentler bridge)
-  const B_PROG = [
-    [48, 52, 55, 59, 62], [47, 50, 55, 62], [45, 48, 52, 55, 59], [42, 45, 48, 52],
+  // Cmaj9 — G/B — Am9 — F#m7b5
+  const B = [
+    [48, 52, 55, 59, 62],
+    [47, 50, 55, 62, 67],
+    [45, 48, 52, 55, 59],
+    [42, 45, 48, 52, 56],
   ];
-  return {
-    id: "atrium-glow",
-    title: "Atrium Glow",
-    mood: "ambient",
-    bpm: 72,
-    tags: ["calm", "day", "minimal"],
-    blurb: "Glasdach, schwebende Pads, gelegentliche Glocken.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 0.85 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 0.95, { level: 0.08 });
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 0.85 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 0.95, { level: 0.1 });
-          // Marimba arpeggio gentle every other bar
-          if (bar % 2 === 0) {
-            const arp = [c[0]!, c[2]!, c[3]!, c[2]!];
-            for (let i = 0; i < arp.length; i++) {
-              playMarimba(ctx, b.music, t + i * secPerBeat * 0.85, mtof(arp[i]! + 12), secPerBeat * 0.75, {
-                level: 0.05, pan: i % 2 === 0 ? -0.4 : 0.4,
-              });
-            }
-          }
-          // Bell punctuation — every 3rd bar a different chord tone
-          if (bar % 3 === 1) {
-            const m = c[1 + Math.floor(rand() * (c.length - 1))]! + 12;
-            playBell(ctx, b.music, t + secPerBar * 0.4, mtof(m), 2.6, { level: 0.045, pan: (rand() - 0.5) * 0.7 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.045, brightness: 1.0 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 0.95, { level: 0.1 });
-          // Flute melody, very slow — one note per bar across the B section
-          const phraseNotes = [76, 74, 72, 71, 72, 74, 71, 67];
-          const m = phraseNotes[bar % phraseNotes.length]!;
-          playFlute(ctx, b.music, t + secPerBeat * 1, mtof(m), secPerBeat * 2.4, { level: 0.06 });
-          // Marimba droplet on bar 3, 5
-          if (bar === 3 || bar === 5) {
-            playMarimba(ctx, b.music, t + secPerBeat * 0.5, mtof(c[2]! + 12), secPerBeat * 1.2, {
-              level: 0.04, pan: bar === 3 ? -0.5 : 0.5,
-            });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.045, brightness: 0.95 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 0.95, { level: 0.1 });
-          // Marimba arpeggio every bar this time (denser)
-          const arp = [c[0]!, c[2]!, c[3]!, c[2]!, c[1]!, c[2]!, c[3]!, c[2]!];
-          for (let i = 0; i < arp.length; i++) {
-            playMarimba(ctx, b.music, t + i * secPerBeat * 0.5, mtof(arp[i]! + 12), secPerBeat * 0.45, {
-              level: 0.04, pan: i % 2 === 0 ? -0.4 : 0.4,
-            });
-          }
-          // Bell every 4 bars
-          if (bar % 4 === 0) {
-            playBell(ctx, b.music, t, mtof(c[3]! + 12), 3.0, { level: 0.045 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[0]!, A_PROG[2]!, A_PROG[3]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 0.8 });
-          playBass(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 0.95, { level: 0.08 });
-          if (bar === 3) {
-            playBell(ctx, b.music, t, mtof(c[2]! + 12), 4.5, { level: 0.045, pan: -0.4 });
-            playBell(ctx, b.music, t + 0.8, mtof(c[3]! + 12), 4.5, { level: 0.04, pan: 0.4 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): just strings + bass --------------------------
+  sustainChords(c, CH.STRINGS, t, A, 4, 65);
+  sustainChords(c, CH.PAD, t, A, 4, 40);
+  bassRoot(c, CH.BASS, t, A, 4, -12, 65);
+  t += 4 * bar;
+
+  // ---- A (8 bars): add marimba arp + occasional bell ---------------
+  sustainChords(c, CH.STRINGS, t, A, 8, 70);
+  sustainChords(c, CH.PAD, t, A, 8, 45);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 70);
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    if (b % 2 === 0) {
+      c.arp(CH.PIANO, [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12], tt, bar, 55);
+    }
+    if (b % 3 === 1) {
+      c.note(CH.BELL, chord[3]! + 12, tt + Math.round(beat * 1.5), beat * 3, 65);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- B (8 bars): modulation + flute melody -----------------------
+  sustainChords(c, CH.STRINGS, t, B, 8, 75);
+  sustainChords(c, CH.PAD, t, B, 8, 45);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 70);
+  // Slow flute melody — one note every 2 beats
+  const fluteB: Array<[number | null, number]> = [
+    [76, 2], [74, 2],   // C — D over Cmaj9
+    [72, 2], [71, 2],   // C — B over G/B
+    [72, 2], [74, 2],   // C — D over Am9
+    [71, 2], [67, 2],   // B — G over F#m7b5
+    [76, 2], [79, 2],
+    [78, 2], [76, 2],
+    [74, 2], [72, 2],
+    [71, 4],
+  ];
+  c.phrase(CH.LEAD, t, fluteB, 65);
+  // Marimba droplet on bar 3, 5
+  c.note(CH.PIANO, B[2]![3]! + 12, t + 2 * bar + beat, beat * 2, 50);
+  c.note(CH.PIANO, B[0]![3]! + 12, t + 4 * bar + beat, beat * 2, 50);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): denser marimba + bell + flute counterpoint -----
+  sustainChords(c, CH.STRINGS, t, A, 8, 75);
+  sustainChords(c, CH.PAD, t, A, 8, 50);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 70);
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    // Marimba arpeggio every bar (denser)
+    c.arp(CH.PIANO, [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12], tt, bar, 50);
+  }
+  // Bell every 4 bars
+  for (let b = 0; b < 8; b += 4) {
+    c.note(CH.BELL, A[b % A.length]![3]! + 12, t + b * bar, beat * 4, 60);
+  }
+  // Flute counter-melody
+  const fluteAp: Array<[number | null, number]> = [
+    [83, 4], [81, 4],
+    [79, 2], [76, 2], [72, 4],
+    [78, 4], [76, 4],
+    [74, 2], [71, 2], [67, 4],
+  ];
+  c.phrase(CH.LEAD, t, fluteAp, 60);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): wind down -----------------------------------
+  const outro = [A[0]!, A[2]!, A[3]!, A[0]!];
+  for (let b = 0; b < 4; b++) {
+    const chord = outro[b]!;
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 65);
+    padChord(c, CH.PAD, chord, t + b * bar, bar, 40);
+    c.note(CH.BASS, chord[0]! - 12, t + b * bar, Math.round(bar * 0.95), 60);
+  }
+  // Final bell pair
+  c.note(CH.BELL, 76, t + 3 * bar, c.beats(6), 70);
+  c.note(CH.BELL, 81, t + 3 * bar + c.beats(1), c.beats(5), 65);
+
+  return c.build();
+}
+
+// ===========================================================================
 // 4. Rush Hour — driving weekday energy
-// ---------------------------------------------------------------------------
-const RUSH_HOUR: Track = (() => {
+// ===========================================================================
+function composeRushHour(): Uint8Array {
+  const c = new Composer(124);
+  c.setProgram(CH.PIANO, GM.PIANO).setChannel(CH.PIANO, { vol: 80, pan: 50, reverb: 50 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_1).setChannel(CH.BASS, { vol: 100, pan: 64, reverb: 25 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 55, pan: 64, reverb: 80 });
+  c.setProgram(CH.LEAD, GM.SAW_LEAD).setChannel(CH.LEAD, { vol: 78, pan: 60, reverb: 60 });
+  c.setProgram(CH.EXTRA, GM.BRASS_SECTION).setChannel(CH.EXTRA, { vol: 70, pan: 60, reverb: 60 });
+  c.setChannel(CH.DRUMS, { vol: 95, reverb: 40 });
+
   // Am — F — G — E
-  const A_PROG = [
+  const A = [
     [57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 56, 59],
   ];
-  // Dm — Am — F — G  (bridge)
-  const B_PROG = [
+  // Dm — Am — F — G
+  const B = [
     [50, 53, 57], [57, 60, 64], [53, 57, 60], [55, 59, 62],
   ];
-  // Composed lead motif over A
-  const A_LEAD: ReadonlyArray<ReadonlyArray<readonly [number | null, number]>> = [
-    [[69, 0.5], [72, 0.5], [76, 1], [72, 1], [69, 1]],   // A C E C A over Am
-    [[65, 0.5], [69, 0.5], [72, 1], [69, 1], [65, 1]],   // F A C A F over F
-    [[67, 0.5], [71, 0.5], [74, 1], [71, 1], [67, 1]],   // G B D B G over G
-    [[64, 0.5], [68, 0.5], [71, 1], [68, 1], [64, 1]],   // E G# B G# E over E
-  ];
 
-  function drivingBass(ctx: AudioContext, out: AudioNode, t: number, root: number, secPerBeat: number) {
-    const sixteenth = secPerBeat / 4;
-    for (let i = 0; i < 16; i++) {
-      const lvl = i % 4 === 0 ? 0.13 : i % 2 === 0 ? 0.09 : 0.06;
-      playBass(ctx, out, t + i * sixteenth, mtof(root), sixteenth * 0.9, { level: lvl, punchy: true });
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): kick + bass build ---------------------------
+  pulsingBass(c, CH.BASS, t, A, 4, -24, 90);
+  for (let b = 0; b < 4; b++) {
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, b < 2 ? 75 : 95);
+    if (b >= 2) {
+      for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5 + beat * 0.25), 50);
+    }
+  }
+  // Snare crescendo into A
+  c.drum(DRUM.SNARE, t + 3 * bar + beat * 3, 70);
+  c.drum(DRUM.SNARE, t + 3 * bar + Math.round(beat * 3.5), 90);
+  c.drum(DRUM.SNARE, t + 3 * bar + Math.round(beat * 3.75), 105);
+  sustainChords(c, CH.PAD, t, A, 4, 30);
+  t += 4 * bar;
+
+  // ---- A (8 bars): full kit + pluck riff bars 4-7 -------------------
+  pulsingBass(c, CH.BASS, t, A, 8, -24, 95);
+  fourOnFloor(c, t, 8, { kick: 100, snare: 95, hat: 50 });
+  sustainChords(c, CH.PAD, t, A, 8, 40);
+  // Piano stabs on beat 1+3
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.PIANO, chord, tt, Math.round(beat * 0.5), 70);
+    c.chord(CH.PIANO, chord, tt + beat * 2, Math.round(beat * 0.5), 70);
+  }
+  // Lead riff in bars 4-7 (the "hook")
+  const leadA: Array<[number | null, number]> = [
+    [69, 0.5], [72, 0.5], [76, 1], [72, 1], [69, 1],   // Am
+    [65, 0.5], [69, 0.5], [72, 1], [69, 1], [65, 1],   // F
+    [67, 0.5], [71, 0.5], [74, 1], [71, 1], [67, 1],   // G
+    [64, 0.5], [68, 0.5], [71, 1], [68, 1], [64, 1],   // E
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar, leadA, 80);
+  t += 8 * bar;
+
+  // ---- B (8 bars): half-time bridge with brass call ----------------
+  pulsingBass(c, CH.BASS, t, B, 8, -24, 90);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK, tt, 100);
+    c.drum(DRUM.KICK, tt + beat * 2, 85);
+    c.drum(DRUM.SNARE, tt + beat * 2, 95);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5 + beat * 0.25), 45);
+  }
+  sustainChords(c, CH.PAD, t, B, 8, 50);
+  // Brass call-and-response
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    if (b % 2 === 0) {
+      c.chord(CH.EXTRA, chord.map((m) => m + 12), tt + beat, beat * 2, 80);
+    }
+  }
+  // Lead sax-like over the bridge
+  const leadB: Array<[number | null, number]> = [
+    [62, 2], [65, 1], [69, 1],
+    [72, 1.5], [69, 0.5], [65, 2],
+    [69, 1], [65, 1], [62, 2],
+    [67, 1], [69, 1], [71, 2],
+    [62, 2], [65, 1], [69, 1],
+    [72, 1.5], [69, 0.5], [65, 2],
+    [67, 1], [69, 1], [65, 2],
+    [62, 4],
+  ];
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), leadB, 75);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full energy, lead + brass --------------------
+  pulsingBass(c, CH.BASS, t, A, 8, -24, 100);
+  fourOnFloor(c, t, 8, { kick: 105, snare: 100, hat: 55, open: 75 });
+  sustainChords(c, CH.PAD, t, A, 8, 40);
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.PIANO, chord, tt, Math.round(beat * 0.5), 75);
+    c.chord(CH.PIANO, chord, tt + beat * 2, Math.round(beat * 0.5), 75);
+    // Brass stabs on offbeats
+    c.chord(CH.EXTRA, chord.map((m) => m + 12), tt + Math.round(beat * 1.5), Math.round(beat * 0.5), 70);
+    c.chord(CH.EXTRA, chord.map((m) => m + 12), tt + Math.round(beat * 3.5), Math.round(beat * 0.5), 70);
+  }
+  // Lead the whole section now, octave up
+  const leadAp = leadA.map(([m, b]) => [m === null ? null : m + 12, b] as [number | null, number]);
+  c.phrase(CH.LEAD, t, leadAp, 80);
+  c.phrase(CH.LEAD, t + 4 * bar, leadA, 75);
+  // Fill on last bar
+  c.drum(DRUM.SNARE, t + 7 * bar + Math.round(beat * 3.5), 100);
+  c.drum(DRUM.SNARE, t + 7 * bar + Math.round(beat * 3.75), 110);
+  c.drum(DRUM.CRASH, t + 7 * bar + beat * 3, 90);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): cut + sustain ---------------------------
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    pulsingBass(c, CH.BASS, t + b * bar, [chord], 1, -24, 90);
+    if (b < 3) {
+      fourOnFloor(c, t + b * bar, 1, { kick: 95, snare: 90, hat: 48 });
+      c.chord(CH.PIANO, chord, t + b * bar, Math.round(beat * 0.5), 70);
+    } else {
+      c.drum(DRUM.KICK, t + b * bar, 110);
+      c.drum(DRUM.CRASH, t + b * bar, 100);
+      c.chord(CH.PIANO, chord, t + b * bar, bar, 90);
+      c.chord(CH.EXTRA, chord.map((m) => m + 12), t + b * bar, bar, 80);
+      padChord(c, CH.PAD, chord, t + b * bar, bar, 60);
     }
   }
 
-  return {
-    id: "rush-hour",
-    title: "Rush Hour",
-    mood: "rush",
-    bpm: 124,
-    tags: ["weekday", "busy", "office"],
-    blurb: "Aufzüge im Akkord, Fahrstuhltanz im Foyer.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.025, brightness: 1.0 });
-          // Build: just kick + bass on bars 0-1, add hat 2-3
-          for (let i = 0; i < 4; i++) {
-            playKick(ctx, b.drum, t + i * secPerBeat, { level: bar < 2 ? 0.18 : 0.28 });
-          }
-          drivingBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          if (bar >= 2) {
-            for (let i = 0; i < 8; i++) {
-              playHat(ctx, b.drum, t + i * secPerBeat * 0.5 + secPerBeat * 0.25, { level: 0.04 });
-            }
-          }
-          if (bar === 3) {
-            // Snare crescendo into A
-            playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.1 });
-            playSnare(ctx, b.drum, t + secPerBeat * 3.5, { level: 0.14 });
-            playSnare(ctx, b.drum, t + secPerBeat * 3.75, { level: 0.18 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.035, brightness: 1.0 });
-          drivingBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          fourOnFloor(ctx, b.drum, t, secPerBeat, { kick: 0.3, snare: 0.16, hat: 0.04 });
-          // Pluck riff on bars 2,3,6,7 — sets up the rhythm
-          if (bar % 4 >= 2) {
-            const motif = [c[0]! + 12, c[2]! + 12, c[1]! + 12, c[0]! + 19];
-            for (let i = 0; i < motif.length; i++) {
-              playPluck(ctx, b.music, t + i * secPerBeat, mtof(motif[i]!), secPerBeat * 0.85, { level: 0.05 });
-            }
-          }
-          // Lead melody enters second half
-          if (bar >= 4) {
-            const phrase = A_LEAD[chordIndex]!;
-            playPhrase(ctx, b.music, playLead, t, phrase, secPerBeat, { level: 0.055, vibrato: 6 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 1.1 });
-          // Drum drops to half-time feel — kick on 1, snare on 3
-          playKick(ctx, b.drum, t, { level: 0.32 });
-          playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.25 });
-          playSnare(ctx, b.drum, t + secPerBeat * 2, { level: 0.18 });
-          for (let i = 0; i < 8; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.5 + secPerBeat * 0.25, { level: 0.035 });
-          }
-          drivingBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          // Sustained lead — sax-like over the bridge
-          const root = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root + 12, 2], [root + 15, 1], [root + 17, 1]],
-            [[root + 19, 1.5], [root + 17, 0.5], [root + 15, 2]],
-            [[root + 17, 1], [root + 15, 1], [root + 12, 2]],
-            [[root + 14, 1], [root + 17, 1], [root + 19, 2]],
-          ];
-          const phrase = phrases[bar % phrases.length]!;
-          playPhrase(ctx, b.music, playLead, t + secPerBeat * 0.5, phrase, secPerBeat, { level: 0.055, vibrato: 8 });
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.035, brightness: 1.1 });
-          drivingBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          fourOnFloor(ctx, b.drum, t, secPerBeat, { kick: 0.32, snare: 0.18, hat: 0.045, openHatBeat: 3 });
-          // Both pluck riff AND lead — full energy
-          const motif = [c[0]! + 12, c[2]! + 12, c[1]! + 12, c[0]! + 19];
-          for (let i = 0; i < motif.length; i++) {
-            playPluck(ctx, b.music, t + i * secPerBeat, mtof(motif[i]!), secPerBeat * 0.85, { level: 0.06 });
-          }
-          const phrase = A_LEAD[chordIndex]!;
-          const lifted = phrase.map(([m, beats]) => [m === null ? null : m + 12, beats] as const);
-          playPhrase(ctx, b.music, playLead, t, lifted, secPerBeat, { level: 0.05, vibrato: 8 });
-          // Fill on last bar
-          if (bar === 7) {
-            playSnare(ctx, b.drum, t + secPerBeat * 3.5, { level: 0.18 });
-            playSnare(ctx, b.drum, t + secPerBeat * 3.75, { level: 0.2 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.035, brightness: 1.0 });
-          drivingBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          if (bar < 3) {
-            fourOnFloor(ctx, b.drum, t, secPerBeat, { kick: 0.28, snare: 0.14, hat: 0.04 });
-          }
-          if (bar === 3) {
-            // Cut: kick hit + sustained chord
-            playKick(ctx, b.drum, t, { level: 0.34 });
-            for (const m of c) playPad(ctx, b.music, t, mtof(m), secPerBar * 1.4, { level: 0.05 });
-          }
-        },
-      },
-    ],
-  };
-})();
+  return c.build();
+}
 
-// ---------------------------------------------------------------------------
+// ===========================================================================
 // 5. Boardroom Hum — corporate, calm, sophisticated
-// ---------------------------------------------------------------------------
-const BOARDROOM_HUM: Track = (() => {
+// ===========================================================================
+function composeBoardroomHum(): Uint8Array {
+  const c = new Composer(86);
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 95, pan: 60, reverb: 70 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 90, pan: 64, reverb: 35 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 75, pan: 64, reverb: 100 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 80, pan: 55, reverb: 85 });
+  c.setProgram(CH.PIANO, GM.VIBES).setChannel(CH.PIANO, { vol: 65, pan: 75, reverb: 90 });
+  c.setChannel(CH.DRUMS, { vol: 60, reverb: 50 });
+
   // Bbmaj7 — Cm7 — Fm7 — Eb7
-  const A_PROG = [
-    [58, 62, 65, 69], [60, 63, 67, 70], [53, 56, 60, 63], [51, 55, 58, 61],
+  const A = [
+    [58, 62, 65, 69],
+    [60, 63, 67, 70],
+    [53, 56, 60, 63],
+    [51, 55, 58, 61],
   ];
-  // Eb — Ab — Bb — Bb7  (turnaround back to A)
-  const B_PROG = [
-    [51, 55, 58, 62], [56, 60, 63, 67], [58, 62, 65, 69], [58, 62, 65, 68],
+  // Eb — Ab — Bb — Bb7
+  const B = [
+    [51, 55, 58, 62],
+    [56, 60, 63, 67],
+    [58, 62, 65, 69],
+    [58, 62, 65, 68],
   ];
-  return {
-    id: "boardroom-hum",
-    title: "Boardroom Hum",
-    mood: "day",
-    bpm: 86,
-    tags: ["weekday", "vibe:corporate", "calm"],
-    blurb: "Glaswände, gedämpfte Stimmen, ruhige Aussicht.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.034, brightness: 0.9 });
-          // Solo Rhodes ballad-style intro
-          for (const m of c.slice(1)) {
-            playRhodes(ctx, b.music, t + secPerBeat * 0.0, mtof(m), secPerBeat * 1.6, { level: 0.045 });
-          }
-          if (bar >= 2) {
-            playUpright(ctx, b.music, t, mtof(c[0]! - 12), secPerBeat * 1.8, { level: 0.11 });
-            playUpright(ctx, b.music, t + secPerBeat * 2, mtof(c[0]! - 12 + 7), secPerBeat * 1.8, { level: 0.1 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.036, brightness: 0.95 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 2.5], secPerBeat, { level: 0.04 });
-          playUpright(ctx, b.music, t, mtof(c[0]! - 12), secPerBeat * 1.8, { level: 0.13 });
-          playUpright(ctx, b.music, t + secPerBeat * 2, mtof(c[0]! - 12 + 7), secPerBeat * 1.8, { level: 0.12 });
-          playKick(ctx, b.drum, t, { soft: true, level: 0.16 });
-          playSnare(ctx, b.drum, t + secPerBeat * 2, { brushed: true, level: 0.05 });
-          playHat(ctx, b.drum, t + secPerBeat * 1, { level: 0.03 });
-          playHat(ctx, b.drum, t + secPerBeat * 3, { level: 0.03 });
-          // Flute "topline" enters in second half
-          if (bar >= 4) {
-            const root = c[0]!;
-            const phrases = [
-              [[root + 12, 2], [root + 14, 1], [root + 12, 1]] as Array<[number | null, number]>,
-              [[root + 14, 1], [root + 12, 1], [root + 10, 2]] as Array<[number | null, number]>,
-              [[root + 12, 1], [root + 15, 1], [root + 17, 2]] as Array<[number | null, number]>,
-              [[root + 14, 0.5], [root + 12, 0.5], [root + 10, 1], [root + 7, 2]] as Array<[number | null, number]>,
-            ];
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[chordIndex]!, secPerBeat, { level: 0.05 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 1.05 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 1.5], secPerBeat, { level: 0.045 });
-          playUpright(ctx, b.music, t, mtof(c[0]! - 12), secPerBeat * 1.8, { level: 0.13 });
-          playUpright(ctx, b.music, t + secPerBeat * 2, mtof(c[0]! - 5), secPerBeat * 1.8, { level: 0.12 });
-          playKick(ctx, b.drum, t, { soft: true, level: 0.18 });
-          playSnare(ctx, b.drum, t + secPerBeat * 2, { brushed: true, level: 0.06 });
-          // Marimba comp during bridge
-          if (bar >= 2) {
-            const root = c[0]!;
-            const arp = [root + 12, root + 16, root + 19, root + 16];
-            for (let i = 0; i < arp.length; i++) {
-              playMarimba(ctx, b.music, t + i * secPerBeat, mtof(arp[i]!), secPerBeat * 0.85, {
-                level: 0.04, pan: i % 2 === 0 ? -0.3 : 0.3,
-              });
-            }
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 1.0 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 2.5], secPerBeat, { level: 0.045 });
-          playUpright(ctx, b.music, t, mtof(c[0]! - 12), secPerBeat * 1.8, { level: 0.13 });
-          playUpright(ctx, b.music, t + secPerBeat * 2, mtof(c[0]! - 12 + 7), secPerBeat * 1.8, { level: 0.12 });
-          playKick(ctx, b.drum, t, { soft: true, level: 0.17 });
-          playSnare(ctx, b.drum, t + secPerBeat * 2, { brushed: true, level: 0.06 });
-          playHat(ctx, b.drum, t + secPerBeat * 1, { level: 0.035 });
-          playHat(ctx, b.drum, t + secPerBeat * 3, { level: 0.035 });
-          // Flute melody throughout this time
-          const root = c[0]!;
-          const phrases = [
-            [[root + 12, 1], [root + 16, 1], [root + 19, 1], [root + 16, 1]] as Array<[number | null, number]>,
-            [[root + 14, 1], [root + 12, 1], [root + 14, 2]] as Array<[number | null, number]>,
-            [[root + 17, 1], [root + 15, 1], [root + 12, 2]] as Array<[number | null, number]>,
-            [[root + 12, 1], [root + 10, 1], [root + 7, 2]] as Array<[number | null, number]>,
-          ];
-          playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[chordIndex]!, secPerBeat, { level: 0.05 });
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[2]!, A_PROG[3]!, A_PROG[0]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 0.9 });
-          for (const m of c.slice(1)) {
-            playRhodes(ctx, b.music, t, mtof(m), secPerBar * 0.95, { level: 0.045 });
-          }
-          playUpright(ctx, b.music, t, mtof(c[0]! - 12), secPerBeat * 3, { level: 0.12 });
-          if (bar === 3) {
-            // Final chord
-            for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBar * 1.5, { level: 0.05 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 6. Garden Court — pastoral, eco
-// ---------------------------------------------------------------------------
-const GARDEN_COURT: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const r = rng(86);
+  let t = 0;
+
+  // ---- Intro (4 bars): solo rhodes + walking bass last 2 bars -----
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    c.chord(CH.RHODES, chord.slice(1), t + b * bar, Math.round(beat * 1.6), 60);
+    c.chord(CH.RHODES, chord.slice(1), t + b * bar + Math.round(beat * 2.5), Math.round(beat * 1.6), 55);
+    if (b >= 2) {
+      walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 80);
+    }
+  }
+  t += 4 * bar;
+
+  // ---- A (8 bars): full ensemble, flute melody bars 4-7 ----------
+  compBeats13(c, CH.RHODES, t, A.map((ch) => ch.slice(1)), 8, 60);
+  for (let b = 0; b < 8; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, A[b % A.length]![0]! - 12, 1, r, 80);
+  }
+  sustainChords(c, CH.STRINGS, t, A, 8, 55);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK_SOFT, tt, 50);
+    c.drum(DRUM.SIDE_STICK, tt + beat * 2, 45);
+    c.drum(DRUM.HAT_CLOSED, tt + beat, 32);
+    c.drum(DRUM.HAT_CLOSED, tt + beat * 3, 32);
+  }
+  // Flute "topline" enters in second half
+  const fluteA: Array<[number | null, number]> = [
+    [70, 2], [72, 1], [70, 1],         // Bb C Bb over Bbmaj7
+    [72, 1], [70, 1], [68, 2],         // C Bb Ab over Cm7
+    [72, 1], [75, 1], [77, 2],         // C Eb F over Fm7
+    [74, 0.5], [72, 0.5], [70, 1], [67, 2], // D C Bb G over Eb7
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar + Math.round(beat * 0.5), fluteA, 70);
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge with vibes counter-melody --------------
+  compBeats13(c, CH.RHODES, t, B.map((ch) => ch.slice(1)), 8, 65);
+  for (let b = 0; b < 8; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, B[b % B.length]![0]! - 12, 1, r, 80);
+  }
+  sustainChords(c, CH.STRINGS, t, B, 8, 60);
+  // Vibes arpeggio
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    c.arp(CH.PIANO, [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12], t + b * bar, bar, 55);
+  }
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK_SOFT, tt, 55);
+    c.drum(DRUM.SIDE_STICK, tt + beat * 2, 50);
+  }
+  t += 8 * bar;
+
+  // ---- A' (8 bars): flute throughout -----------------------------
+  compBeats13(c, CH.RHODES, t, A.map((ch) => ch.slice(1)), 8, 65);
+  for (let b = 0; b < 8; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, A[b % A.length]![0]! - 12, 1, r, 82);
+  }
+  sustainChords(c, CH.STRINGS, t, A, 8, 60);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK_SOFT, tt, 55);
+    c.drum(DRUM.SIDE_STICK, tt + beat * 2, 50);
+    c.drum(DRUM.HAT_CLOSED, tt + beat, 38);
+    c.drum(DRUM.HAT_CLOSED, tt + beat * 3, 38);
+  }
+  // Flute melody throughout, octave higher in the second half
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), fluteA, 70);
+  const fluteAp = fluteA.map(([m, b]) => [m === null ? null : m + 12, b] as [number | null, number]);
+  c.phrase(CH.LEAD, t + 4 * bar + Math.round(beat * 0.5), fluteAp, 65);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): IV - V - I - I tag -----------------------
+  const outro = [A[2]!, A[3]!, A[0]!, A[0]!];
+  for (let b = 0; b < 4; b++) {
+    const chord = outro[b]!;
+    c.chord(CH.RHODES, chord.slice(1), t + b * bar, Math.round(bar * 0.95), 65);
+    walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 75);
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 65);
+  }
+  c.chord(CH.RHODES, A[0]!, t + 3 * bar, bar, 80);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 6. Garden Court — pastoral (nylon guitar + flute + strings)
+// ===========================================================================
+function composeGardenCourt(): Uint8Array {
+  const c = new Composer(78);
+  c.setProgram(CH.GUITAR, GM.NYLON_GUITAR).setChannel(CH.GUITAR, { vol: 95, pan: 55, reverb: 80 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 80, pan: 70, reverb: 90 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 65, pan: 64, reverb: 105 });
+  c.setProgram(CH.PIANO, GM.HARP).setChannel(CH.PIANO, { vol: 70, pan: 45, reverb: 95 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 70, pan: 64, reverb: 50 });
+  c.setProgram(CH.EXTRA, GM.OBOE).setChannel(CH.EXTRA, { vol: 65, pan: 35, reverb: 95 });
+
   // G — D/F# — Em — C
-  const A_PROG = [
-    [55, 59, 62, 67], [54, 57, 62, 66], [52, 55, 59, 64], [60, 64, 67, 72],
+  const A = [
+    [55, 59, 62, 67],
+    [54, 57, 62, 66],
+    [52, 55, 59, 64],
+    [60, 64, 67, 72],
   ];
-  // C — D — Em — Bm  (bridge)
-  const B_PROG = [
-    [60, 64, 67, 72], [50, 54, 57, 62], [52, 55, 59, 64], [47, 50, 54, 59],
+  // C — D — Em — Bm
+  const B = [
+    [60, 64, 67, 72],
+    [50, 54, 57, 62],
+    [52, 55, 59, 64],
+    [47, 50, 54, 59],
   ];
-  return {
-    id: "garden-court",
-    title: "Garden Court",
-    mood: "pastoral",
-    bpm: 78,
-    tags: ["day", "vibe:eco", "outdoor"],
-    blurb: "Dachgarten im Sommerwind, Flötentupfer im Geäst.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.035, brightness: 1.1 });
-          // Rising flute call
-          if (bar === 1) {
-            playFlute(ctx, b.music, t + secPerBeat * 0.5, mtof(c[1]! + 12), secPerBeat * 1.2, { level: 0.05 });
-            playFlute(ctx, b.music, t + secPerBeat * 2, mtof(c[2]! + 12), secPerBeat * 1.6, { level: 0.06 });
-          }
-          if (bar === 3) {
-            // Pickup arpeggio into A
-            const arp = [c[0]!, c[1]!, c[2]!, c[3]!];
-            for (let i = 0; i < arp.length; i++) {
-              playPluck(ctx, b.music, t + i * secPerBeat, mtof(arp[i]!), secPerBeat * 0.8, { level: 0.04 });
-            }
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.036, brightness: 1.1 });
-          // Harp arp ascending
-          const arp = [c[0]!, c[1]!, c[2]!, c[3]!, c[2]! + 12, c[1]! + 12, c[2]!, c[1]!];
-          for (let i = 0; i < arp.length; i++) {
-            playPluck(ctx, b.music, t + (i * secPerBar) / arp.length, mtof(arp[i]!), secPerBeat * 0.55, {
-              level: 0.045, pan: i % 2 === 0 ? -0.25 : 0.25,
-            });
-          }
-          // Composed flute melody — different per chord
-          if (bar >= 2) {
-            const phrases: Array<Array<[number | null, number]>> = [
-              [[79, 1], [78, 0.5], [76, 1.5], [74, 1]],         // over G
-              [[78, 1], [76, 0.5], [74, 0.5], [73, 1], [71, 1]], // over D/F#
-              [[76, 1], [74, 1], [71, 2]],                      // over Em
-              [[72, 0.5], [76, 0.5], [79, 1], [76, 1], [72, 1]], // over C
-            ];
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.25, phrases[chordIndex]!, secPerBeat, { level: 0.06 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.0 });
-          // Marimba arpeggio + bell punctuation
-          const arp = [c[0]!, c[2]!, c[3]!, c[2]!, c[0]!, c[2]!, c[3]!, c[2]! + 12];
-          for (let i = 0; i < arp.length; i++) {
-            playMarimba(ctx, b.music, t + i * secPerBeat * 0.5, mtof(arp[i]!), secPerBeat * 0.45, {
-              level: 0.045, pan: i % 2 === 0 ? -0.4 : 0.4,
-            });
-          }
-          if (bar % 2 === 1) {
-            playBell(ctx, b.music, t + secPerBeat * 0.5, mtof(c[3]! + 12), 2.4, { level: 0.045 });
-          }
-          // Flute in higher register
-          if (bar >= 4) {
-            const root = c[0]!;
-            const phrase: Array<[number | null, number]> = [
-              [root + 19, 1.5], [root + 17, 0.5], [root + 14, 1], [root + 12, 1],
-            ];
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 1, phrase, secPerBeat, { level: 0.055 });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.15 });
-          // Two harp voices in counterpoint
-          const arp1 = [c[0]!, c[2]!, c[1]!, c[3]!];
-          const arp2 = [c[1]! + 12, c[3]! + 12, c[2]! + 12, c[0]! + 12];
-          for (let i = 0; i < arp1.length; i++) {
-            playPluck(ctx, b.music, t + i * secPerBeat, mtof(arp1[i]!), secPerBeat * 0.85, {
-              level: 0.045, pan: -0.4,
-            });
-            playPluck(ctx, b.music, t + i * secPerBeat + secPerBeat * 0.5, mtof(arp2[i]!), secPerBeat * 0.5, {
-              level: 0.04, pan: 0.4,
-            });
-          }
-          // Flute in upper octave
-          if (bar % 2 === 0) {
-            playFlute(ctx, b.music, t + secPerBeat * 0.5, mtof(c[3]! + 12), secPerBeat * 2, { level: 0.05 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[3]!, A_PROG[2]!, A_PROG[1]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.05 });
-          // Slow descending arp — winding down
-          const arp = [c[3]!, c[2]!, c[1]!, c[0]!];
-          for (let i = 0; i < arp.length; i++) {
-            playPluck(ctx, b.music, t + i * secPerBeat, mtof(arp[i]!), secPerBeat * 1.0, { level: 0.04 });
-          }
-          if (bar === 3) {
-            playBell(ctx, b.music, t, mtof(c[0]! + 12), 4.5, { level: 0.05 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 7. Neon Promenade — synthwave, evening
-// ---------------------------------------------------------------------------
-const NEON_PROMENADE: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): pad + harp + flute call --------------------
+  sustainChords(c, CH.STRINGS, t, A, 4, 55);
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    c.arp(CH.PIANO, [chord[0]!, chord[1]!, chord[2]!, chord[3]!, chord[2]! + 12, chord[3]! + 12], t + b * bar, bar, 55);
+  }
+  c.note(CH.LEAD, 79, t + bar + Math.round(beat * 0.5), beat * 1.2, 65);
+  c.note(CH.LEAD, 81, t + bar + beat * 2, beat * 1.6, 70);
+  c.note(CH.LEAD, 83, t + 3 * bar + Math.round(beat * 0.5), beat * 2.5, 70);
+  bassRoot(c, CH.BASS, t, A, 4, -12, 65);
+  t += 4 * bar;
+
+  // ---- A (8 bars): full pastoral, flute melody --------------------
+  sustainChords(c, CH.STRINGS, t, A, 8, 60);
+  // Nylon guitar arpeggio (8 notes per bar)
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    const arp = [chord[0]!, chord[1]!, chord[2]!, chord[3]!, chord[2]! + 12, chord[3]! + 12, chord[2]!, chord[1]!];
+    c.arp(CH.GUITAR, arp, tt, bar, 60, 0.85);
+  }
+  bassRoot(c, CH.BASS, t, A, 8, -12, 70);
+  // Flute melody — different per chord
+  const fluteA: Array<[number | null, number]> = [
+    [79, 1], [78, 0.5], [76, 1.5], [74, 1],         // over G
+    [78, 1], [76, 0.5], [74, 0.5], [73, 1], [71, 1], // over D/F#
+    [76, 1], [74, 1], [71, 2],                       // over Em
+    [72, 0.5], [76, 0.5], [79, 1], [76, 1], [72, 1], // over C
+  ];
+  c.phrase(CH.LEAD, t + 2 * bar + Math.round(beat * 0.25), fluteA, 75);
+  c.phrase(CH.LEAD, t + 6 * bar + Math.round(beat * 0.25), fluteA, 70);
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge with oboe counter-melody ---------------
+  sustainChords(c, CH.STRINGS, t, B, 8, 65);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 70);
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    const arp = [chord[0]!, chord[2]!, chord[3]!, chord[2]!];
+    c.arp(CH.PIANO, arp, tt, bar, 50);
+    c.arp(CH.GUITAR, [chord[0]!, chord[2]!, chord[1]!, chord[3]!], tt, bar, 55, 0.85);
+  }
+  // Oboe + flute duet
+  const oboe: Array<[number | null, number]> = [
+    [72, 2], [76, 2],   // C E over C
+    [74, 2], [78, 2],   // D F# over D
+    [76, 2], [79, 2],   // E G over Em
+    [78, 2], [74, 2],   // F# D over Bm
+    [79, 2], [76, 2],
+    [78, 2], [74, 2],
+    [76, 2], [72, 2],
+    [71, 4],
+  ];
+  c.phrase(CH.EXTRA, t, oboe, 65);
+  // Flute weaves above
+  const fluteB: Array<[number | null, number]> = [
+    [null, 1], [84, 1], [83, 2],
+    [null, 1], [83, 1], [81, 2],
+    [null, 1], [81, 1], [79, 2],
+    [null, 1], [78, 1], [76, 2],
+    [null, 1], [83, 1], [81, 2],
+    [null, 1], [81, 1], [79, 2],
+    [null, 1], [79, 1], [76, 2],
+    [74, 4],
+  ];
+  c.phrase(CH.LEAD, t, fluteB, 60);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): two harp voices in counterpoint --------------
+  sustainChords(c, CH.STRINGS, t, A, 8, 65);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 70);
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    // Harp voice 1 (low)
+    const arp1 = [chord[0]!, chord[2]!, chord[1]!, chord[3]!];
+    c.arp(CH.PIANO, arp1, tt, bar, 60);
+    // Guitar voice (high counter)
+    const arp2 = [chord[1]! + 12, chord[3]! + 12, chord[2]! + 12, chord[0]! + 12];
+    c.arp(CH.GUITAR, arp2, tt + Math.round(beat * 0.5), bar, 50, 0.7);
+  }
+  // Flute in upper register, simpler line
+  const flutePeak: Array<[number | null, number]> = [
+    [83, 2], [86, 2], [83, 2], [78, 2],
+    [81, 2], [83, 2], [81, 2], [76, 2],
+    [83, 2], [86, 2], [83, 2], [79, 2],
+    [78, 2], [76, 2], [72, 4],
+  ];
+  c.phrase(CH.LEAD, t, flutePeak, 70);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): descending arp ---------------------------
+  const outro = [A[3]!, A[2]!, A[1]!, A[0]!];
+  for (let b = 0; b < 4; b++) {
+    const chord = outro[b]!;
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 60);
+    c.note(CH.BASS, chord[0]! - 12, t + b * bar, Math.round(bar * 0.95), 65);
+    c.arp(CH.PIANO, [chord[3]!, chord[2]!, chord[1]!, chord[0]!], t + b * bar, bar, 55);
+  }
+  // Final flute long note
+  c.note(CH.LEAD, 79, t + 3 * bar, c.beats(6), 70);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 7. Neon Promenade — synthwave evening
+// ===========================================================================
+function composeNeonPromenade(): Uint8Array {
+  const c = new Composer(100);
+  c.setProgram(CH.LEAD, GM.SAW_LEAD).setChannel(CH.LEAD, { vol: 80, pan: 64, reverb: 80 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_1).setChannel(CH.BASS, { vol: 105, pan: 64, reverb: 30 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 70, pan: 64, reverb: 100 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 60, pan: 60, reverb: 70 });
+  c.setProgram(CH.EXTRA, GM.SYNTH_BRASS_1).setChannel(CH.EXTRA, { vol: 75, pan: 60, reverb: 70 });
+  c.setChannel(CH.DRUMS, { vol: 90, reverb: 65 });
+
   // Em — C — G — Bm
-  const A_PROG = [
-    [52, 55, 59, 64], [60, 64, 67, 72], [55, 59, 62, 67], [59, 62, 66, 71],
+  const A = [
+    [52, 55, 59, 64],
+    [60, 64, 67, 72],
+    [55, 59, 62, 67],
+    [59, 62, 66, 71],
   ];
   // Am — F — C — G  (uplifting bridge)
-  const B_PROG = [
-    [57, 60, 64, 69], [53, 57, 60, 65], [60, 64, 67, 72], [55, 59, 62, 67],
+  const B = [
+    [57, 60, 64, 69],
+    [53, 57, 60, 65],
+    [60, 64, 67, 72],
+    [55, 59, 62, 67],
   ];
-  // Lead arp pattern that shifts with chord
-  function leadArp(ctx: AudioContext, out: AudioNode, t: number, c: number[], secPerBeat: number, level = 0.05) {
-    const notes = [c[1]! + 12, c[2]! + 12, c[3]! + 12, c[2]! + 12, c[1]! + 12, c[2]! + 12, c[3]! + 12, c[2]! + 19];
-    for (let i = 0; i < notes.length; i++) {
-      playLead(ctx, out, t + i * secPerBeat * 0.5, mtof(notes[i]!), secPerBeat * 0.45, { level, vibrato: 7 });
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): pad swell, bass joins ---------------------
+  sustainChords(c, CH.PAD, t, A, 4, 55);
+  for (let b = 2; b < 4; b++) {
+    const chord = A[b]!;
+    pulsingBass(c, CH.BASS, t + b * bar, [chord], 1, -24, 95);
+  }
+  // Build with claps
+  for (let i = 0; i < 4; i++) {
+    c.drum(DRUM.CLAP, t + 3 * bar + i * Math.round(beat * 0.5) + beat * 2, 60 + i * 12);
+  }
+  t += 4 * bar;
+
+  // ---- A (8 bars): full synthwave -------------------------------
+  sustainChords(c, CH.PAD, t, A, 8, 60);
+  pulsingBass(c, CH.BASS, t, A, 8, -24, 100);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK, tt, 105);
+    c.drum(DRUM.KICK, tt + beat * 2, 105);
+    c.drum(DRUM.CLAP, tt + beat, 95);
+    c.drum(DRUM.CLAP, tt + beat * 3, 95);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5 + beat * 0.25), 50);
+  }
+  // Rhodes comp on offbeats
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 0.5), Math.round(beat * 0.5), 55);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), Math.round(beat * 0.5), 55);
+  }
+  // Lead arpeggio bars 4-7
+  for (let b = 4; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const arp = [chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19];
+    c.arp(CH.LEAD, arp, t + b * bar, bar, 70);
+  }
+  t += 8 * bar;
+
+  // ---- B (8 bars): soaring bridge ------------------------------
+  sustainChords(c, CH.PAD, t, B, 8, 70);
+  pulsingBass(c, CH.BASS, t, B, 8, -24, 100);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK, tt, 110);
+    c.drum(DRUM.KICK, tt + beat * 2, 110);
+    c.drum(DRUM.CLAP, tt + beat, 100);
+    c.drum(DRUM.CLAP, tt + beat * 3, 100);
+  }
+  // Synth brass stabs every 2 bars
+  for (let b = 0; b < 8; b += 2) {
+    const chord = B[b % B.length]!;
+    c.chord(CH.EXTRA, chord, t + b * bar, beat, 90);
+  }
+  // Soaring lead — composed over the whole bridge
+  const leadB: Array<[number | null, number]> = [
+    [69, 1], [72, 1], [76, 2],     // over Am
+    [77, 1], [76, 1], [72, 2],     // over F
+    [76, 0.5], [79, 0.5], [81, 1], [84, 2], // over C
+    [79, 1], [76, 1], [72, 2],     // over G
+    [69, 1], [72, 1], [76, 1], [79, 1],
+    [77, 1], [76, 1], [72, 2],
+    [76, 1], [79, 1], [84, 2],
+    [79, 1], [76, 1], [72, 2],
+  ];
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), leadB, 90);
+  // Crescendo into A'
+  for (let i = 0; i < 4; i++) {
+    c.drum(DRUM.SNARE, t + 7 * bar + beat * 3 + i * Math.round(beat * 0.25), 75 + i * 10);
+  }
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full kit + open hat fills -------------------
+  sustainChords(c, CH.PAD, t, A, 8, 60);
+  pulsingBass(c, CH.BASS, t, A, 8, -24, 105);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK, tt, 110);
+    c.drum(DRUM.KICK, tt + beat * 2, 110);
+    c.drum(DRUM.CLAP, tt + beat, 100);
+    c.drum(DRUM.CLAP, tt + beat * 3, 100);
+    for (let i = 0; i < 16; i++) {
+      const isOpen = i === 14;
+      c.drum(isOpen ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.25), isOpen ? 75 : i % 4 === 0 ? 60 : 45);
+    }
+    c.chord(CH.RHODES, A[b % A.length]!, tt + Math.round(beat * 0.5), Math.round(beat * 0.5), 60);
+    c.chord(CH.RHODES, A[b % A.length]!, tt + Math.round(beat * 2.5), Math.round(beat * 0.5), 60);
+  }
+  // Lead arpeggio throughout
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const arp = [chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19];
+    c.arp(CH.LEAD, arp, t + b * bar, bar, 75);
+  }
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): pad fade with final stabs ----------------
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    padChord(c, CH.PAD, chord, t + b * bar, bar, 60);
+    if (b < 2) {
+      pulsingBass(c, CH.BASS, t + b * bar, [chord], 1, -24, 95);
+      c.drum(DRUM.KICK, t + b * bar, 105);
+      c.drum(DRUM.KICK, t + b * bar + beat * 2, 105);
+      c.drum(DRUM.CLAP, t + b * bar + beat, 100);
+      c.drum(DRUM.CLAP, t + b * bar + beat * 3, 100);
+    }
+    if (b === 3) {
+      c.chord(CH.EXTRA, chord, t + b * bar, bar, 100);
+      c.drum(DRUM.CRASH, t + b * bar, 110);
     }
   }
-  function synthBass(ctx: AudioContext, out: AudioNode, t: number, root: number, secPerBeat: number) {
-    const pat: ReadonlyArray<readonly [number, number, number]> = [
-      [0, root, 0.95], [0.75, root, 0.45], [1, root + 7, 0.95],
-      [2, root, 0.95], [2.75, root, 0.45], [3, root + 7, 0.95],
-    ];
-    for (const [pos, m, dl] of pat) {
-      playBass(ctx, out, t + pos * secPerBeat, mtof(m), secPerBeat * dl, { level: 0.14, punchy: true });
-    }
+
+  return c.build();
+}
+
+// ===========================================================================
+// 8. Datacenter Drift — minimal techno
+// ===========================================================================
+function composeDatacenterDrift(): Uint8Array {
+  const c = new Composer(120);
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 75, pan: 64, reverb: 100 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 65, pan: 70, reverb: 75 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_2).setChannel(CH.BASS, { vol: 95, pan: 64, reverb: 40 });
+  c.setProgram(CH.PIANO, GM.MARIMBA).setChannel(CH.PIANO, { vol: 60, pan: 50, reverb: 80 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 65, pan: 80, reverb: 110 });
+  c.setProgram(CH.LEAD, GM.SAW_LEAD).setChannel(CH.LEAD, { vol: 65, pan: 60, reverb: 75 });
+  c.setChannel(CH.DRUMS, { vol: 85, reverb: 50 });
+
+  const A = [[57, 60, 64, 67, 71]];  // Am9
+  const B = [[50, 53, 57, 60, 64]];  // Dm9
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): kick + slow bass build --------------------
+  for (let b = 0; b < 4; b++) {
+    const tt = t + b * bar;
+    sustainChords(c, CH.PAD, tt, A, 1, 60 + b * 5);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 60 + b * 12);
+    c.note(CH.BASS, 33, tt, bar, 70 + b * 5);
   }
-  return {
-    id: "neon-promenade",
-    title: "Neon Promenade",
-    mood: "synthwave",
-    bpm: 100,
-    tags: ["evening", "vibe:luxe", "neon"],
-    blurb: "Lichterketten am Boulevard, der Bass zieht durch die Nacht.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.2 });
-          if (bar >= 2) {
-            synthBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          }
-          if (bar === 3) {
-            for (let i = 0; i < 4; i++) {
-              playClap(ctx, b.drum, t + i * secPerBeat * 0.5 + secPerBeat * 2, { level: 0.06 + i * 0.04 });
-            }
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.036 });
-          synthBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          playKick(ctx, b.drum, t, { level: 0.3 });
-          playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.3 });
-          playClap(ctx, b.drum, t + secPerBeat, { level: 0.16 });
-          playClap(ctx, b.drum, t + secPerBeat * 3, { level: 0.16 });
-          for (let i = 0; i < 8; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.5 + secPerBeat * 0.25, { level: 0.04 });
-          }
-          if (bar >= 4) leadArp(ctx, b.music, t, c, secPerBeat);
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.3 });
-          synthBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          playKick(ctx, b.drum, t, { level: 0.32 });
-          playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.32 });
-          playClap(ctx, b.drum, t + secPerBeat, { level: 0.18 });
-          playClap(ctx, b.drum, t + secPerBeat * 3, { level: 0.18 });
-          // Single lead line over the bridge — soaring
-          const root = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root + 12, 1], [root + 16, 1], [root + 19, 2]],
-            [[root + 17, 1], [root + 16, 1], [root + 12, 2]],
-            [[root + 19, 0.5], [root + 17, 0.5], [root + 16, 1], [root + 12, 2]],
-            [[root + 14, 1], [root + 12, 1], [root + 11, 2]],
-          ];
-          playPhrase(ctx, b.music, playLead, t + secPerBeat * 0.5, phrases[bar % 4]!, secPerBeat, { level: 0.06, vibrato: 9 });
-          if (bar === 7) {
-            // Ramp into A'
-            for (let i = 0; i < 4; i++) {
-              playSnare(ctx, b.drum, t + secPerBeat * 3 + i * secPerBeat * 0.25, { level: 0.08 + i * 0.03 });
-            }
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.036 });
-          synthBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-          playKick(ctx, b.drum, t, { level: 0.32 });
-          playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.32 });
-          playClap(ctx, b.drum, t + secPerBeat, { level: 0.18 });
-          playClap(ctx, b.drum, t + secPerBeat * 3, { level: 0.18 });
-          for (let i = 0; i < 16; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.25, {
-              level: i % 4 === 0 ? 0.05 : 0.03, open: i === 14,
-            });
-          }
-          leadArp(ctx, b.music, t, c, secPerBeat, 0.055);
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 1.0 });
-          if (bar < 2) {
-            synthBass(ctx, b.music, t, c[0]! - 24, secPerBeat);
-            playKick(ctx, b.drum, t, { level: 0.3 });
-            playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.3 });
-            playClap(ctx, b.drum, t + secPerBeat, { level: 0.16 });
-            playClap(ctx, b.drum, t + secPerBeat * 3, { level: 0.16 });
-          }
-          if (bar === 3) {
-            // Final pad swell + filter sweep illusion via brightness
-            for (const m of c) playPad(ctx, b.music, t, mtof(m), secPerBar * 1.6, { level: 0.05, brightness: 0.6 });
-          }
-        },
-      },
-    ],
-  };
-})();
+  t += 4 * bar;
 
-// ---------------------------------------------------------------------------
-// 8. Datacenter Drift — dub-techno, hypnotic
-// ---------------------------------------------------------------------------
-const DATACENTER_DRIFT: Track = (() => {
-  // Static Am9 → Dm9 oscillation gives a touch of motion
-  const A_PROG = [[57, 60, 64, 67, 71]];
-  const B_PROG = [[50, 53, 57, 60, 64]];
-  return {
-    id: "datacenter-drift",
-    title: "Datacenter Drift",
-    mood: "minimal",
-    bpm: 120,
-    tags: ["night", "vibe:corporate", "tech"],
-    blurb: "Ozeanblauer Cluster, blinkende LEDs auf 16tel-Raster.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 1.05, { level: 0.045, brightness: 0.5 });
-          // Sub bass
-          playPad(ctx, b.music, t, mtof(33), secPerBar * 1.05, { level: 0.05, brightness: 0.4 });
-          // Kick fades in
-          for (let i = 0; i < 4; i++) {
-            playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.1 + bar * 0.05 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 16,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          // Off-beat chord stab swelling
-          for (const m of c) {
-            playPad(ctx, b.music, t + secPerBeat * 0.5, mtof(m), secPerBeat * 1.2, {
-              level: 0.04, brightness: 0.7 + (bar % 8) * 0.04,
-            });
-          }
-          if (bar % 2 === 0) {
-            playPad(ctx, b.music, t, mtof(33), secPerBar * 2, { level: 0.05, brightness: 0.45 });
-          }
-          for (let i = 0; i < 4; i++) playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.28 });
-          for (let i = 0; i < 8; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.5 + secPerBeat * 0.25, {
-              level: i === 6 ? 0.07 : 0.04, open: i === 6,
-            });
-          }
-          if (bar % 8 === 3) playRimshot(ctx, b.drum, t + secPerBeat * 2.75, { level: 0.1 });
-          if (bar % 4 === 0) {
-            const m = c[1 + Math.floor(rand() * 3)]! + 12;
-            playBell(ctx, b.music, t + secPerBeat * 0.5, mtof(m), 1.8, { level: 0.045, pan: rand() - 0.5 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          // Modulation: drop kick, focus on chord movement and bell motif
-          for (const m of c) {
-            playPad(ctx, b.music, t + secPerBeat * 0.5, mtof(m), secPerBeat * 1.4, { level: 0.045, brightness: 0.85 });
-          }
-          playPad(ctx, b.music, t, mtof(26), secPerBar * 0.95, { level: 0.05, brightness: 0.4 });
-          // Slow kick — half time
-          playKick(ctx, b.drum, t, { level: 0.25 });
-          playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.22 });
-          // Bell descant — composed over 8 bars
-          const phraseNotes = [76, 79, 81, 79, 76, 74, 72, 74];
-          playBell(ctx, b.music, t + secPerBeat * 1, mtof(phraseNotes[bar]!), 2.4, {
-            level: 0.05, pan: bar % 2 === 0 ? -0.5 : 0.5,
-          });
-        },
-      },
-      {
-        name: "A'",
-        bars: 16,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          for (const m of c) {
-            playPad(ctx, b.music, t + secPerBeat * 0.5, mtof(m), secPerBeat * 1.2, {
-              level: 0.04, brightness: 0.85 + (bar % 8) * 0.05,
-            });
-          }
-          if (bar % 2 === 0) {
-            playPad(ctx, b.music, t, mtof(33), secPerBar * 2, { level: 0.05, brightness: 0.5 });
-          }
-          for (let i = 0; i < 4; i++) playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.3 });
-          for (let i = 0; i < 8; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.5 + secPerBeat * 0.25, {
-              level: i === 6 ? 0.08 : 0.045, open: i === 6,
-            });
-          }
-          if (bar % 4 === 0) {
-            const m = c[1 + Math.floor(rand() * 3)]! + 12;
-            playBell(ctx, b.music, t + secPerBeat * 0.5, mtof(m), 2.0, { level: 0.05, pan: rand() - 0.5 });
-          }
-          // Pluck "data packet" — every 3rd bar
-          if (bar % 3 === 1) {
-            playPluck(ctx, b.music, t + secPerBeat * 1.25, mtof(c[2]! + 12), secPerBeat * 0.5, { level: 0.04, pan: 0.6 });
-            playPluck(ctx, b.music, t + secPerBeat * 1.75, mtof(c[3]! + 12), secPerBeat * 0.5, { level: 0.04, pan: -0.6 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          for (const m of c) {
-            playPad(ctx, b.music, t + secPerBeat * 0.5, mtof(m), secPerBeat * 1.4, { level: 0.04, brightness: 0.6 });
-          }
-          playPad(ctx, b.music, t, mtof(33), secPerBar * 1.05, { level: 0.05, brightness: 0.4 });
-          for (let i = 0; i < 4; i++) {
-            playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.28 - bar * 0.03 });
-          }
-        },
-      },
-    ],
-  };
-})();
+  // ---- A (16 bars): main groove ---------------------------------
+  for (let b = 0; b < 16; b++) {
+    const chord = A[0]!;
+    const tt = t + b * bar;
+    // Off-beat chord stab
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 0.5), Math.round(beat * 1.2), 55);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), Math.round(beat * 1.2), 55);
+    if (b % 2 === 0) {
+      c.note(CH.BASS, 33, tt, bar, 80);
+    }
+    // Four-on-the-floor
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 95);
+    for (let i = 0; i < 8; i++) {
+      const isOpen = i === 6;
+      c.drum(isOpen ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5 + beat * 0.25), isOpen ? 70 : 45);
+    }
+    if (b % 8 === 3) c.drum(DRUM.SIDE_STICK, tt + Math.round(beat * 2.75), 65);
+    // Bell motif every 4 bars
+    if (b % 4 === 0) {
+      c.note(CH.BELL, chord[1 + Math.floor(b / 4) % 3]! + 12, tt + Math.round(beat * 0.5), beat * 2, 65);
+    }
+    sustainChords(c, CH.PAD, tt, A, 1, 65);
+  }
+  t += 16 * bar;
 
-// ---------------------------------------------------------------------------
-// 9. Penthouse Velvet — slow lounge, luxe
-// ---------------------------------------------------------------------------
-const PENTHOUSE_VELVET: Track = (() => {
+  // ---- B (8 bars): modulation, no kick, focus on melodics --------
+  for (let b = 0; b < 8; b++) {
+    const chord = B[0]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 0.5), Math.round(beat * 1.4), 60);
+    c.note(CH.BASS, 26, tt, bar, 75);
+    sustainChords(c, CH.PAD, tt, B, 1, 70);
+    // Half-time kick
+    c.drum(DRUM.KICK, tt, 80);
+    c.drum(DRUM.KICK, tt + beat * 2, 75);
+  }
+  // Bell descant — composed
+  const bellNotes = [76, 79, 81, 79, 76, 74, 72, 74];
+  for (let b = 0; b < 8; b++) {
+    c.note(CH.BELL, bellNotes[b]!, t + b * bar + beat, beat * 2.5, 65);
+  }
+  t += 8 * bar;
+
+  // ---- A' (16 bars): denser, with lead synth riff ---------------
+  for (let b = 0; b < 16; b++) {
+    const chord = A[0]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 0.5), Math.round(beat * 1.2), 60);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), Math.round(beat * 1.2), 60);
+    if (b % 2 === 0) c.note(CH.BASS, 33, tt, bar, 85);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 100);
+    for (let i = 0; i < 8; i++) {
+      const isOpen = i === 6;
+      c.drum(isOpen ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5 + beat * 0.25), isOpen ? 75 : 50);
+    }
+    if (b % 4 === 0) {
+      c.note(CH.BELL, chord[1 + Math.floor(b / 4) % 3]! + 12, tt + Math.round(beat * 0.5), beat * 2, 70);
+    }
+    // Marimba "data packet" every 3 bars
+    if (b % 3 === 1) {
+      c.note(CH.PIANO, chord[2]! + 12, tt + Math.round(beat * 1.25), Math.round(beat * 0.5), 55);
+      c.note(CH.PIANO, chord[3]! + 12, tt + Math.round(beat * 1.75), Math.round(beat * 0.5), 55);
+    }
+    // Lead saw arp in the second half
+    if (b >= 8) {
+      const arp = [chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[4]! + 12];
+      c.arp(CH.LEAD, arp, tt, bar, 60);
+    }
+    sustainChords(c, CH.PAD, tt, A, 1, 65);
+  }
+  t += 16 * bar;
+
+  // ---- Outro (8 bars): kick + bass slowly fade ------------------
+  for (let b = 0; b < 8; b++) {
+    const chord = A[0]!;
+    const tt = t + b * bar;
+    sustainChords(c, CH.PAD, tt, A, 1, 65);
+    c.note(CH.BASS, 33, tt, bar, 80 - b * 8);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 95 - b * 10);
+  }
+
+  return c.build();
+}
+
+// ===========================================================================
+// 9. Penthouse Velvet — slow lounge with sax
+// ===========================================================================
+function composePenthouseVelvet(): Uint8Array {
+  const c = new Composer(72);
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 95, pan: 60, reverb: 80 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 90, pan: 64, reverb: 40 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 65, pan: 64, reverb: 105 });
+  c.setProgram(CH.LEAD, GM.ALTO_SAX).setChannel(CH.LEAD, { vol: 90, pan: 55, reverb: 90 });
+  c.setProgram(CH.PIANO, GM.VIBES).setChannel(CH.PIANO, { vol: 60, pan: 75, reverb: 95 });
+  c.setChannel(CH.DRUMS, { vol: 55, reverb: 55 });
+
   // Fm7 — Bb7 — Ebmaj7 — Abmaj7
-  const A_PROG = [
-    [53, 56, 60, 63], [58, 62, 65, 68], [51, 55, 58, 62], [56, 60, 63, 67],
+  const A = [
+    [53, 56, 60, 63],
+    [58, 62, 65, 68],
+    [51, 55, 58, 62],
+    [56, 60, 63, 67],
   ];
-  // Dm7b5 — G7 — Cm7 — Cm7  (turnaround)
-  const B_PROG = [
-    [50, 53, 56, 60], [55, 59, 62, 65], [60, 63, 67, 70], [60, 63, 67, 70],
+  // Dm7b5 — G7 — Cm7 — Cm7
+  const B = [
+    [50, 53, 56, 60],
+    [55, 59, 62, 65],
+    [60, 63, 67, 70],
+    [60, 63, 67, 70],
   ];
-  return {
-    id: "penthouse-velvet",
-    title: "Penthouse Velvet",
-    mood: "lounge",
-    bpm: 70,
-    tags: ["night", "vibe:luxe", "slow"],
-    blurb: "Marmorboden, Whiskyglas, Skyline draußen vor der Wand.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.034, brightness: 0.85 });
-          for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBeat * 2, { level: 0.045 });
-          if (bar >= 2) {
-            playUpright(ctx, b.music, t, mtof(c[0]! - 12), secPerBeat * 3.5, { level: 0.12 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.036, brightness: 0.85 });
-          for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBeat * 2, { level: 0.045 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          brushedKit(ctx, b.drum, t, secPerBeat);
-          // Sax/flute lead — composed phrase over each chord, second half only
-          if (bar >= 4) {
-            const phrases: Array<Array<[number | null, number]>> = [
-              [[72, 1], [70, 1], [68, 1], [65, 1]],          // C Bb Ab F over Fm7
-              [[70, 0.5], [72, 0.5], [70, 1], [68, 1], [65, 1]], // Bb C Bb Ab F over Bb7
-              [[75, 1], [72, 1], [70, 2]],                    // Eb C Bb over Ebmaj7
-              [[68, 1], [70, 1], [72, 2]],                    // Ab Bb C over Abmaj7 — leads back to F
-            ];
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[chordIndex]!, secPerBeat, { level: 0.06 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 0.95 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 1.5, 2.5], secPerBeat, { level: 0.04, durBeats: 1.0 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.06 });
-          // Flute climbs through the turnaround
-          const root = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root + 12, 2], [root + 14, 1], [root + 15, 1]],
-            [[root + 17, 1], [root + 14, 1], [root + 12, 2]],
-            [[root + 12, 1], [root + 15, 1], [root + 17, 1], [root + 19, 1]],
-            [[root + 19, 1], [root + 17, 1], [root + 15, 2]],
-          ];
-          if (bar >= 2) {
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[bar % 4]!, secPerBeat, { level: 0.06 });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.036, brightness: 0.95 });
-          for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBeat * 2.2, { level: 0.05 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.06, hat: 0.04 });
-          // Flute melody with slight variation — octave up on the climax
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[84, 1], [82, 1], [80, 1], [77, 1]],
-            [[82, 0.5], [84, 0.5], [82, 1], [80, 1], [77, 1]],
-            [[87, 1], [84, 1], [82, 2]],
-            [[80, 1], [82, 1], [84, 2]],
-          ];
-          playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[chordIndex]!, secPerBeat, { level: 0.055 });
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[3]!, A_PROG[2]!, A_PROG[0]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.038, brightness: 0.85 });
-          for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBeat * 2.8, { level: 0.05 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.12 });
-          brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.04 });
-          if (bar === 3) {
-            for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBar * 1.4, { level: 0.06 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 10. Concrete Bloom — minimalist phasing (Reich-inspired)
-// ---------------------------------------------------------------------------
-const CONCRETE_BLOOM: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const r = rng(70);
+  let t = 0;
+
+  // ---- Intro (4 bars): solo rhodes ballad-style ----------------
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    c.chord(CH.RHODES, chord, t + b * bar, beat * 2, 65);
+    if (b >= 2) {
+      walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 75);
+    }
+  }
+  sustainChords(c, CH.STRINGS, t, A, 4, 50);
+  t += 4 * bar;
+
+  // ---- A (8 bars): full ensemble, sax bars 4-7 -----------------
+  sustainChords(c, CH.STRINGS, t, A, 8, 55);
+  for (let b = 0; b < 8; b++) {
+    c.chord(CH.RHODES, A[b % A.length]!, t + b * bar, beat * 2, 65);
+    walkingBass(c, CH.BASS, t + b * bar, A[b % A.length]![0]! - 12, 1, r, 80);
+  }
+  brushedJazzKit(c, t, 8);
+  // Sax melody
+  const saxA: Array<[number | null, number]> = [
+    [72, 1.5], [70, 0.5], [68, 1], [65, 1],     // C Bb Ab F over Fm7
+    [70, 0.5], [72, 0.5], [70, 1], [68, 1], [65, 1], // Bb C Bb Ab F over Bb7
+    [75, 1.5], [72, 0.5], [70, 2],              // Eb C Bb over Ebmaj7
+    [68, 1], [70, 1], [72, 2],                  // Ab Bb C over Abmaj7
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar + Math.round(beat * 0.5), saxA, 80);
+  t += 8 * bar;
+
+  // ---- B (8 bars): turnaround with sax climbing ---------------
+  sustainChords(c, CH.STRINGS, t, B, 8, 60);
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.RHODES, chord, tt, beat, 60);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 1.5), beat, 55);
+    c.chord(CH.RHODES, chord, tt + Math.round(beat * 2.5), beat, 60);
+    walkingBass(c, CH.BASS, tt, chord[0]! - 12, 1, r, 80);
+  }
+  brushedJazzKit(c, t, 8, { snare: 50 });
+  // Sax climbs through the turnaround
+  const saxB: Array<[number | null, number]> = [
+    [62, 2], [65, 1], [67, 1],   // over Dm7b5
+    [69, 1], [67, 1], [63, 2],   // over G7
+    [62, 1], [67, 1], [70, 2],   // over Cm7
+    [72, 1], [70, 1], [67, 2],
+    [70, 1], [72, 1], [74, 2],
+    [75, 1], [72, 1], [70, 2],
+    [72, 1], [75, 1], [79, 2],
+    [75, 1], [72, 1], [70, 2],
+  ];
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), saxB, 80);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): sax climax, octave up ---------------------
+  sustainChords(c, CH.STRINGS, t, A, 8, 60);
+  for (let b = 0; b < 8; b++) {
+    c.chord(CH.RHODES, A[b % A.length]!, t + b * bar, beat * 2.2, 70);
+    walkingBass(c, CH.BASS, t + b * bar, A[b % A.length]![0]! - 12, 1, r, 80);
+  }
+  brushedJazzKit(c, t, 8, { snare: 50 });
+  // Vibes counter-melody on top
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.PIANO, chord[3]! + 12, tt, beat * 3.5, 50);
+  }
+  // Sax octave up — climax
+  const saxAp: Array<[number | null, number]> = [
+    [84, 1], [82, 1], [80, 1], [77, 1],
+    [82, 0.5], [84, 0.5], [82, 1], [80, 1], [77, 1],
+    [87, 1.5], [84, 0.5], [82, 2],
+    [80, 1], [82, 1], [84, 2],
+  ];
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), saxAp, 75);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): IV-iii-I-I final ---------------------
+  const outro = [A[3]!, A[2]!, A[0]!, A[0]!];
+  for (let b = 0; b < 4; b++) {
+    const chord = outro[b]!;
+    c.chord(CH.RHODES, chord, t + b * bar, Math.round(bar * 0.95), 70);
+    walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 70);
+    padChord(c, CH.STRINGS, chord, t + b * bar, bar, 65);
+  }
+  // Final sax note
+  c.note(CH.LEAD, 65, t + 3 * bar, c.beats(8), 65);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 10. Concrete Bloom — Reich-style minimalist phasing (marimba duet)
+// ===========================================================================
+function composeConcreteBloom(): Uint8Array {
+  const c = new Composer(108);
+  c.setProgram(CH.PIANO, GM.MARIMBA).setChannel(CH.PIANO, { vol: 95, pan: 30, reverb: 70 });
+  c.setProgram(CH.EXTRA, GM.MARIMBA).setChannel(CH.EXTRA, { vol: 80, pan: 95, reverb: 70 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 50, pan: 64, reverb: 110 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 70, pan: 64, reverb: 110 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 65, pan: 64, reverb: 50 });
+
   const C_MAJ = [60, 64, 67, 71, 74];
   const A_MIN = [57, 60, 64, 67, 71];
-  return {
-    id: "concrete-bloom",
-    title: "Concrete Bloom",
-    mood: "minimal",
-    bpm: 110,
-    tags: ["day", "minimal"],
-    blurb: "Wiederkehrendes Marimba-Muster, leicht verschoben gegen sich selbst.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: [C_MAJ],
-        render: ({ ctx, busses: b, startAt: t, secPerBar, secPerBeat, bar }) => {
-          // Single voice introduces the motif
-          playPad(ctx, b.music, t, mtof(48), secPerBar * 1.05, { level: 0.04, brightness: 1.1 });
-          const motif = [60, 64, 67, 64, 60, 67, 71, 67];
-          const eighth = secPerBar / 8;
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth, mtof(motif[i]!), eighth * 1.1, {
-              level: 0.07 * Math.min(1, 0.5 + bar * 0.2), pan: 0,
-            });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 16,
-        progression: [C_MAJ],
-        render: ({ ctx, busses: b, startAt: t, secPerBar, secPerBeat, bar }) => {
-          playPad(ctx, b.music, t, mtof(48), secPerBar * 1.05, { level: 0.04, brightness: 1.1 });
-          playPad(ctx, b.music, t, mtof(64), secPerBar * 1.05, { level: 0.025 });
-          const motif = [60, 64, 67, 64, 60, 67, 71, 67];
-          const eighth = secPerBar / 8;
-          // Voice A — left, on grid
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth, mtof(motif[i]!), eighth * 1.1, {
-              level: 0.07, pan: -0.55,
-            });
-          }
-          // Voice B — right, slowly phasing (lags 1/16 every 4 bars)
-          const phaseDelay = ((bar % 16) / 16) * eighth;
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth + phaseDelay, mtof(motif[i]! + 12), eighth * 1.1, {
-              level: 0.05, pan: 0.55,
-            });
-          }
-          if (bar % 4 === 0) {
-            playBell(ctx, b.music, t, mtof([72, 76, 79][Math.floor(bar / 4) % 3]!), 2.4, { level: 0.04 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: [A_MIN],
-        render: ({ ctx, busses: b, startAt: t, secPerBar, secPerBeat, bar }) => {
-          // Modulate to A minor — same motif, different harmony
-          playPad(ctx, b.music, t, mtof(45), secPerBar * 1.05, { level: 0.04, brightness: 1.0 });
-          playPad(ctx, b.music, t, mtof(60), secPerBar * 1.05, { level: 0.025 });
-          const motif = [57, 60, 64, 60, 57, 64, 67, 64];
-          const eighth = secPerBar / 8;
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth, mtof(motif[i]!), eighth * 1.1, {
-              level: 0.07, pan: -0.55,
-            });
-            playMarimba(ctx, b.music, t + i * eighth + eighth * 0.5, mtof(motif[i]! + 12), eighth * 1.1, {
-              level: 0.045, pan: 0.55,
-            });
-          }
-          if (bar % 4 === 0) playBell(ctx, b.music, t, mtof(72), 2.4, { level: 0.045 });
-        },
-      },
-      {
-        name: "A'",
-        bars: 16,
-        progression: [C_MAJ],
-        render: ({ ctx, busses: b, startAt: t, secPerBar, secPerBeat, bar }) => {
-          playPad(ctx, b.music, t, mtof(48), secPerBar * 1.05, { level: 0.045, brightness: 1.1 });
-          playPad(ctx, b.music, t, mtof(64), secPerBar * 1.05, { level: 0.03 });
-          const motif = [60, 64, 67, 64, 60, 67, 71, 67];
-          const eighth = secPerBar / 8;
-          // Three voices — left, center, right
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth, mtof(motif[i]!), eighth * 1.1, {
-              level: 0.07, pan: -0.55,
-            });
-          }
-          const phaseA = ((bar % 16) / 16) * eighth;
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth + phaseA, mtof(motif[i]! + 12), eighth * 1.1, {
-              level: 0.055, pan: 0.55,
-            });
-          }
-          // Center voice — even slower phase
-          const phaseB = ((bar % 32) / 32) * eighth * 2;
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth + phaseB, mtof(motif[i]! + 7), eighth * 1.1, {
-              level: 0.04, pan: 0,
-            });
-          }
-          if (bar % 4 === 0) {
-            playBell(ctx, b.music, t, mtof([72, 76, 79][Math.floor(bar / 4) % 3]!), 2.4, { level: 0.045 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [C_MAJ],
-        render: ({ ctx, busses: b, startAt: t, secPerBar, secPerBeat, bar }) => {
-          playPad(ctx, b.music, t, mtof(48), secPerBar * 1.05, { level: 0.04, brightness: 1.0 });
-          // Voices fade out one by one
-          const motif = [60, 64, 67, 64, 60, 67, 71, 67];
-          const eighth = secPerBar / 8;
-          const fade = Math.max(0, 1 - bar * 0.3);
-          for (let i = 0; i < motif.length; i++) {
-            playMarimba(ctx, b.music, t + i * eighth, mtof(motif[i]!), eighth * 1.1, {
-              level: 0.07 * fade, pan: -0.4,
-            });
-          }
-          if (bar === 3) playBell(ctx, b.music, t, mtof(72), 4.5, { level: 0.05 });
-        },
-      },
-    ],
-  };
-})();
+  const motifA = [60, 64, 67, 64, 60, 67, 71, 67];
+  const motifAm = [57, 60, 64, 60, 57, 64, 67, 64];
 
-// ---------------------------------------------------------------------------
-// 11. Cathedral Glow — pipe organ hymn (5-star celebration)
-// ---------------------------------------------------------------------------
-const CATHEDRAL_GLOW: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const eighth = c.beats(0.5);
+  let t = 0;
+
+  // ---- Intro (4 bars): solo marimba, fading in -----------------
+  c.note(CH.BASS, 36, t, c.bars(4), 60);
+  for (let b = 0; b < 4; b++) {
+    const tt = t + b * bar;
+    padChord(c, CH.STRINGS, [48, 60], tt, bar, 30 + b * 8);
+    for (let i = 0; i < motifA.length; i++) {
+      c.note(CH.PIANO, motifA[i]!, tt + i * eighth, Math.round(eighth * 1.1), 50 + b * 8);
+    }
+  }
+  t += 4 * bar;
+
+  // ---- A (16 bars): two phasing voices --------------------------
+  for (let b = 0; b < 16; b++) {
+    const tt = t + b * bar;
+    padChord(c, CH.STRINGS, [48, 60, 64], tt, bar, 45);
+    c.note(CH.BASS, 36, tt, bar, 65);
+    // Voice A on grid
+    for (let i = 0; i < motifA.length; i++) {
+      c.note(CH.PIANO, motifA[i]!, tt + i * eighth, Math.round(eighth * 1.1), 75);
+    }
+    // Voice B phases — lags 1/16 every bar (16 cycles per phase round-trip)
+    const phaseDelay = Math.round((b % 16) * eighth / 16);
+    for (let i = 0; i < motifA.length; i++) {
+      c.note(CH.EXTRA, motifA[i]! + 12, tt + i * eighth + phaseDelay, Math.round(eighth * 1.1), 60);
+    }
+    if (b % 4 === 0) {
+      c.note(CH.BELL, [72, 76, 79][Math.floor(b / 4) % 3]!, tt, beat * 4, 60);
+    }
+  }
+  t += 16 * bar;
+
+  // ---- B (8 bars): modulation to A minor ------------------------
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    padChord(c, CH.STRINGS, [45, 57, 60], tt, bar, 50);
+    c.note(CH.BASS, 33, tt, bar, 65);
+    for (let i = 0; i < motifAm.length; i++) {
+      c.note(CH.PIANO, motifAm[i]!, tt + i * eighth, Math.round(eighth * 1.1), 75);
+      c.note(CH.EXTRA, motifAm[i]! + 12, tt + i * eighth + eighth, Math.round(eighth * 1.1), 55);
+    }
+    if (b % 4 === 0) {
+      c.note(CH.BELL, 72, tt, beat * 4, 65);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- A' (16 bars): three voices in counterpoint --------------
+  for (let b = 0; b < 16; b++) {
+    const tt = t + b * bar;
+    padChord(c, CH.STRINGS, [48, 60, 64, 67], tt, bar, 55);
+    c.note(CH.BASS, 36, tt, bar, 70);
+    for (let i = 0; i < motifA.length; i++) {
+      c.note(CH.PIANO, motifA[i]!, tt + i * eighth, Math.round(eighth * 1.1), 75);
+    }
+    const phaseA = Math.round((b % 16) * eighth / 16);
+    for (let i = 0; i < motifA.length; i++) {
+      c.note(CH.EXTRA, motifA[i]! + 12, tt + i * eighth + phaseA, Math.round(eighth * 1.1), 60);
+    }
+    // Bell carries a slow line
+    if (b % 4 === 0) {
+      c.note(CH.BELL, [72, 76, 79, 76][Math.floor(b / 4) % 4]!, tt, beat * 4, 65);
+    }
+  }
+  t += 16 * bar;
+
+  // ---- Outro (4 bars): voices fade out -------------------------
+  c.note(CH.BASS, 36, t, c.bars(4), 60);
+  for (let b = 0; b < 4; b++) {
+    const tt = t + b * bar;
+    padChord(c, CH.STRINGS, [48, 60, 64], tt, bar, 50);
+    const fade = 75 - b * 18;
+    if (fade > 5) {
+      for (let i = 0; i < motifA.length; i++) {
+        c.note(CH.PIANO, motifA[i]!, tt + i * eighth, Math.round(eighth * 1.1), fade);
+      }
+    }
+    if (b === 3) {
+      c.note(CH.BELL, 72, tt, c.beats(6), 70);
+    }
+  }
+
+  return c.build();
+}
+
+// ===========================================================================
+// 11. Cathedral Glow — pipe organ hymn (5-star ceremony)
+// ===========================================================================
+function composeCathedralGlow(): Uint8Array {
+  const c = new Composer(60);
+  c.setProgram(CH.ORGAN, GM.CHURCH_ORGAN).setChannel(CH.ORGAN, { vol: 100, pan: 64, reverb: 127 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 65, pan: 64, reverb: 120 });
+  c.setProgram(CH.BELL, GM.TUBULAR_BELLS).setChannel(CH.BELL, { vol: 80, pan: 64, reverb: 127 });
+  c.setProgram(CH.EXTRA, GM.CHOIR_AAH).setChannel(CH.EXTRA, { vol: 60, pan: 64, reverb: 127 });
+  c.setProgram(CH.BASS, GM.CONTRABASS).setChannel(CH.BASS, { vol: 70, pan: 64, reverb: 90 });
+
   // D — A/C# — Bm — G  (Pachelbel-ish)
-  const A_PROG = [
-    [50, 54, 57, 62], [49, 52, 57, 61], [47, 50, 54, 59], [55, 59, 62, 67],
+  const A = [
+    [50, 54, 57, 62],
+    [49, 52, 57, 61],
+    [47, 50, 54, 59],
+    [55, 59, 62, 67],
   ];
   // Em — A — D — Bm
-  const B_PROG = [
-    [52, 55, 59, 62], [45, 49, 52, 57], [50, 54, 57, 62], [47, 50, 54, 59],
+  const B = [
+    [52, 55, 59, 62],
+    [45, 49, 52, 57],
+    [50, 54, 57, 62],
+    [47, 50, 54, 59],
   ];
-  return {
-    id: "cathedral-glow",
-    title: "Cathedral Glow",
-    mood: "cathedral",
-    bpm: 60,
-    tags: ["celebrate", "stars:5", "ceremony"],
-    blurb: "Buntglas und Pfeifenorgel — wenn der Turm seinen Ritus findet.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          // Pedal note + slow rising bell
-          playOrgan(ctx, b.music, t, mtof(38), secPerBar * 1.02, { level: 0.06 });
-          if (bar >= 1) {
-            playBell(ctx, b.music, t + secPerBeat * 1, mtof(74 + bar * 2), 3.0, { level: 0.04 });
-          }
-          if (bar === 3) {
-            // Lead-in chord
-            for (const m of c) playOrgan(ctx, b.music, t + secPerBeat * 2, mtof(m), secPerBeat * 2, { level: 0.04 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          for (const m of c) playOrgan(ctx, b.music, t, mtof(m), secPerBar * 1.02, { level: 0.045 });
-          playOrgan(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 1.02, { level: 0.06 });
-          if (bar % 4 === 0) playBell(ctx, b.music, t, mtof(74), 3.0, { level: 0.05 });
-          // Hymnal melody — composed for each chord, one note per beat
-          if (bar >= 4) {
-            const melodies: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-              [[74, 1], [76, 1], [78, 1], [74, 1]],   // D E F# D over Dmaj
-              [[73, 1], [76, 1], [73, 1], [69, 1]],   // C# E C# A over A
-              [[71, 1], [74, 1], [73, 1], [71, 1]],   // B D C# B over Bm
-              [[71, 1], [74, 1], [76, 1], [74, 1]],   // B D E D over G
-            ];
-            playPhrase(ctx, b.music, playOrgan, t, melodies[chordIndex]!, secPerBeat, { level: 0.05 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          for (const m of c) playOrgan(ctx, b.music, t, mtof(m), secPerBar * 1.02, { level: 0.045 });
-          playOrgan(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 1.02, { level: 0.06 });
-          // Mallet descant — counter-melody above the organ
-          const melodies: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-            [[83, 1], [81, 1], [79, 1], [76, 1]],
-            [[81, 1], [78, 1], [76, 1], [73, 1]],
-            [[78, 1], [81, 1], [83, 1], [86, 1]],
-            [[83, 1], [81, 1], [78, 1], [74, 1]],
-          ];
-          playPhrase(ctx, b.music, playMallet, t, melodies[chordIndex]!, secPerBeat, { level: 0.045 });
-          if (bar % 2 === 0) playBell(ctx, b.music, t + secPerBeat * 2.5, mtof(c[2]! + 12), 2.4, { level: 0.045 });
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          for (const m of c) playOrgan(ctx, b.music, t, mtof(m), secPerBar * 1.02, { level: 0.05 });
-          playOrgan(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 1.02, { level: 0.07 });
-          if (bar % 2 === 0) playBell(ctx, b.music, t, mtof(74), 3.0, { level: 0.05 });
-          // Hymnal melody octave higher
-          const melodies: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-            [[86, 1], [88, 1], [90, 1], [86, 1]],
-            [[85, 1], [88, 1], [85, 1], [81, 1]],
-            [[83, 1], [86, 1], [85, 1], [83, 1]],
-            [[83, 1], [86, 1], [88, 1], [86, 1]],
-          ];
-          playPhrase(ctx, b.music, playOrgan, t, melodies[chordIndex]!, secPerBeat, { level: 0.04 });
-        },
-      },
-      {
-        name: "outro",
-        bars: 8,
-        progression: [A_PROG[0]!, A_PROG[3]!, A_PROG[0]!, A_PROG[0]!, A_PROG[0]!, A_PROG[0]!, A_PROG[0]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          // Grand tag — slow plagal cadence
-          for (const m of c) playOrgan(ctx, b.music, t, mtof(m), secPerBar * 1.05, { level: 0.05 });
-          playOrgan(ctx, b.music, t, mtof(c[0]! - 12), secPerBar * 1.05, { level: 0.07 });
-          if (bar === 0 || bar === 4) playBell(ctx, b.music, t, mtof(74), 4.0, { level: 0.06 });
-          if (bar === 7) {
-            // Grand final chord
-            playBell(ctx, b.music, t, mtof(86), 5.0, { level: 0.06 });
-            playBell(ctx, b.music, t, mtof(81), 5.0, { level: 0.05, pan: -0.4 });
-            playBell(ctx, b.music, t, mtof(78), 5.0, { level: 0.04, pan: 0.4 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 12. Skyline Pulse — driving, modern rush-hour 2
-// ---------------------------------------------------------------------------
-const SKYLINE_PULSE: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): pedal note + rising bell ---------------
+  for (let b = 0; b < 4; b++) {
+    c.note(CH.ORGAN, 38, t + b * bar, bar, 60);
+    if (b >= 1) {
+      c.note(CH.BELL, 74 + b * 2, t + b * bar + beat, beat * 3, 70);
+    }
+  }
+  // Lead-in chord
+  c.chord(CH.ORGAN, A[0]!, t + 3 * bar + beat * 2, beat * 2, 60);
+  t += 4 * bar;
+
+  // ---- A (8 bars): hymnal melody on organ + bell tag ----------
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.ORGAN, chord, tt, bar, 70);
+    c.note(CH.ORGAN, chord[0]! - 12, tt, bar, 85);
+    c.note(CH.BASS, chord[0]! - 24, tt, bar, 70);
+    if (b % 4 === 0) c.note(CH.BELL, 74, tt, beat * 4, 75);
+    if (b >= 4) {
+      // Composed hymnal melody (melody on top of organ chord)
+      const melodies: Array<Array<[number, number]>> = [
+        [[74, 1], [76, 1], [78, 1], [74, 1]],
+        [[73, 1], [76, 1], [73, 1], [69, 1]],
+        [[71, 1], [74, 1], [73, 1], [71, 1]],
+        [[71, 1], [74, 1], [76, 1], [74, 1]],
+      ];
+      const mel = melodies[b - 4]!;
+      let cursor = tt;
+      for (const [m, beats] of mel) {
+        c.note(CH.ORGAN, m + 12, cursor, c.beats(beats), 75);
+        cursor += c.beats(beats);
+      }
+    }
+    sustainChords(c, CH.STRINGS, tt, [chord], 1, 55);
+  }
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge with choir + mallet descant --------
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.ORGAN, chord, tt, bar, 75);
+    c.note(CH.ORGAN, chord[0]! - 12, tt, bar, 80);
+    c.note(CH.BASS, chord[0]! - 24, tt, bar, 75);
+    sustainChords(c, CH.STRINGS, tt, [chord], 1, 60);
+    // Choir entrances
+    if (b % 2 === 0) {
+      padChord(c, CH.EXTRA, chord, tt, bar, 55);
+    }
+  }
+  // Descant (tubular bells) — composed counter-line
+  const descant: Array<Array<[number, number]>> = [
+    [[83, 1], [81, 1], [79, 1], [76, 1]],
+    [[81, 1], [78, 1], [76, 1], [73, 1]],
+    [[78, 1], [81, 1], [83, 1], [86, 1]],
+    [[83, 1], [81, 1], [78, 1], [74, 1]],
+    [[83, 1], [81, 1], [79, 1], [76, 1]],
+    [[81, 1], [78, 1], [76, 1], [73, 1]],
+    [[78, 1], [81, 1], [83, 1], [86, 1]],
+    [[83, 1], [81, 1], [78, 1], [74, 1]],
+  ];
+  for (let b = 0; b < 8; b++) {
+    let cursor = t + b * bar;
+    for (const [m, beats] of descant[b]!) {
+      c.note(CH.BELL, m, cursor, c.beats(beats), 65);
+      cursor += c.beats(beats);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full grandeur, melody octave up ----------
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.chord(CH.ORGAN, chord, tt, bar, 80);
+    c.note(CH.ORGAN, chord[0]! - 12, tt, bar, 95);
+    c.note(CH.BASS, chord[0]! - 24, tt, bar, 80);
+    if (b % 2 === 0) c.note(CH.BELL, 74, tt, beat * 4, 80);
+    sustainChords(c, CH.STRINGS, tt, [chord], 1, 65);
+    padChord(c, CH.EXTRA, chord, tt, bar, 55);
+    // Melody octave up
+    const melodies: Array<Array<[number, number]>> = [
+      [[86, 1], [88, 1], [90, 1], [86, 1]],
+      [[85, 1], [88, 1], [85, 1], [81, 1]],
+      [[83, 1], [86, 1], [85, 1], [83, 1]],
+      [[83, 1], [86, 1], [88, 1], [86, 1]],
+    ];
+    const mel = melodies[b % 4]!;
+    let cursor = tt;
+    for (const [m, beats] of mel) {
+      c.note(CH.ORGAN, m, cursor, c.beats(beats), 70);
+      cursor += c.beats(beats);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- Outro (8 bars): grand plagal cadence -------------------
+  const outro = [A[0]!, A[3]!, A[0]!, A[0]!, A[0]!, A[0]!, A[0]!, A[0]!];
+  for (let b = 0; b < 8; b++) {
+    const chord = outro[b]!;
+    const tt = t + b * bar;
+    c.chord(CH.ORGAN, chord, tt, bar, 80);
+    c.note(CH.ORGAN, chord[0]! - 12, tt, bar, 95);
+    c.note(CH.BASS, chord[0]! - 24, tt, bar, 75);
+    sustainChords(c, CH.STRINGS, tt, [chord], 1, 65);
+    if (b === 0 || b === 4) c.note(CH.BELL, 74, tt, beat * 4, 85);
+  }
+  // Final grand chord
+  c.note(CH.BELL, 86, t + 7 * bar, c.beats(8), 90);
+  c.note(CH.BELL, 81, t + 7 * bar, c.beats(8), 80);
+  c.note(CH.BELL, 78, t + 7 * bar, c.beats(8), 75);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 12. Skyline Pulse — modern driving rush-hour 2
+// ===========================================================================
+function composeSkylinePulse(): Uint8Array {
+  const c = new Composer(128);
+  c.setProgram(CH.LEAD, GM.SAW_LEAD).setChannel(CH.LEAD, { vol: 80, pan: 64, reverb: 65 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_1).setChannel(CH.BASS, { vol: 105, pan: 64, reverb: 25 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 55, pan: 64, reverb: 90 });
+  c.setProgram(CH.EXTRA, GM.BRASS_SECTION).setChannel(CH.EXTRA, { vol: 75, pan: 60, reverb: 55 });
+  c.setProgram(CH.PIANO, GM.RHODES).setChannel(CH.PIANO, { vol: 60, pan: 70, reverb: 65 });
+  c.setChannel(CH.DRUMS, { vol: 100, reverb: 40 });
+
   // Bm — G — D — A
-  const A_PROG = [
-    [59, 62, 66, 71], [55, 59, 62, 67], [50, 54, 57, 62], [57, 61, 64, 69],
+  const A = [
+    [59, 62, 66, 71],
+    [55, 59, 62, 67],
+    [50, 54, 57, 62],
+    [57, 61, 64, 69],
   ];
   // Em — Bm — G — D
-  const B_PROG = [
-    [52, 55, 59, 64], [59, 62, 66, 71], [55, 59, 62, 67], [50, 54, 57, 62],
+  const B = [
+    [52, 55, 59, 64],
+    [59, 62, 66, 71],
+    [55, 59, 62, 67],
+    [50, 54, 57, 62],
   ];
-  return {
-    id: "skyline-pulse",
-    title: "Skyline Pulse",
-    mood: "rush",
-    bpm: 128,
-    tags: ["weekday", "busy"],
-    blurb: "16tel-Hi-Hat, Stadtfluchten zur Sonnenwende.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.025, brightness: 1.2 });
-          if (bar >= 1) {
-            for (let i = 0; i < 4; i++) {
-              playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.18 + bar * 0.04 });
-            }
-          }
-          if (bar >= 2) {
-            for (let i = 0; i < 8; i++) {
-              playHat(ctx, b.drum, t + i * secPerBeat * 0.5, { level: 0.04 });
-            }
-          }
-          if (bar === 3) {
-            // Snare crescendo into A
-            for (let i = 0; i < 4; i++) {
-              playSnare(ctx, b.drum, t + secPerBeat * 3 + i * secPerBeat * 0.25, { level: 0.08 + i * 0.04 });
-            }
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.03, brightness: 1.2 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 4; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat, mtof(root), secPerBeat * 0.9, { level: 0.13, punchy: true });
-          }
-          // Kick: 1, 1.75, 2.5, 3.5
-          playKick(ctx, b.drum, t, { level: 0.3 });
-          playKick(ctx, b.drum, t + secPerBeat * 1.75, { level: 0.22 });
-          playKick(ctx, b.drum, t + secPerBeat * 2.5, { level: 0.3 });
-          playKick(ctx, b.drum, t + secPerBeat * 3.5, { level: 0.22 });
-          playSnare(ctx, b.drum, t + secPerBeat, { level: 0.16 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.16 });
-          for (let i = 0; i < 16; i++) {
-            const lvl = i % 4 === 0 ? 0.06 : 0.035;
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.25, { level: lvl, open: i === 14 });
-          }
-          // Lead motif on bars 4-7
-          if (bar >= 4) {
-            const motif = [c[2]! + 12, c[3]! + 12, c[2]! + 12, c[1]! + 12];
-            for (let i = 0; i < motif.length; i++) {
-              playLead(ctx, b.music, t + i * secPerBeat, mtof(motif[i]!), secPerBeat * 0.9, { level: 0.055 });
-            }
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.034, brightness: 1.3 });
-          // Half-time feel
-          playKick(ctx, b.drum, t, { level: 0.32 });
-          playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.28 });
-          playSnare(ctx, b.drum, t + secPerBeat * 2, { level: 0.18 });
-          for (let i = 0; i < 8; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.5, { level: 0.04 });
-          }
-          const root = c[0]! - 24;
-          for (let i = 0; i < 4; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat, mtof(root), secPerBeat * 0.9, { level: 0.13, punchy: true });
-          }
-          // Sustained lead — soaring
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[c[0]! + 12, 1], [c[0]! + 14, 1], [c[0]! + 16, 2]],
-            [[c[0]! + 19, 1], [c[0]! + 16, 1], [c[0]! + 14, 2]],
-            [[c[0]! + 12, 0.5], [c[0]! + 14, 0.5], [c[0]! + 16, 1], [c[0]! + 19, 2]],
-            [[c[0]! + 17, 1], [c[0]! + 16, 1], [c[0]! + 12, 2]],
-          ];
-          playPhrase(ctx, b.music, playLead, t + secPerBeat * 0.5, phrases[bar % 4]!, secPerBeat, { level: 0.06, vibrato: 8 });
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.032, brightness: 1.2 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 8; i++) {
-            const lvl = i % 2 === 0 ? 0.13 : 0.08;
-            playBass(ctx, b.music, t + i * secPerBeat * 0.5, mtof(root), secPerBeat * 0.45, { level: lvl, punchy: true });
-          }
-          playKick(ctx, b.drum, t, { level: 0.32 });
-          playKick(ctx, b.drum, t + secPerBeat * 1.75, { level: 0.24 });
-          playKick(ctx, b.drum, t + secPerBeat * 2.5, { level: 0.32 });
-          playKick(ctx, b.drum, t + secPerBeat * 3.5, { level: 0.24 });
-          playSnare(ctx, b.drum, t + secPerBeat, { level: 0.18 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.18 });
-          for (let i = 0; i < 16; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.25, {
-              level: i % 4 === 0 ? 0.07 : 0.04, open: i === 14,
-            });
-          }
-          // Both lead AND counter-pluck
-          const motif = [c[2]! + 12, c[3]! + 12, c[2]! + 12, c[1]! + 12];
-          for (let i = 0; i < motif.length; i++) {
-            playLead(ctx, b.music, t + i * secPerBeat, mtof(motif[i]!), secPerBeat * 0.9, { level: 0.05 });
-          }
-          if (bar % 2 === 1) {
-            const counter = [c[0]! + 19, c[1]! + 19, c[2]! + 19, c[3]! + 19];
-            for (let i = 0; i < counter.length; i++) {
-              playPluck(ctx, b.music, t + i * secPerBeat + secPerBeat * 0.5, mtof(counter[i]!), secPerBeat * 0.4, { level: 0.04 });
-            }
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.034, brightness: 1.1 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 4; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat, mtof(root), secPerBeat * 0.9, { level: 0.12, punchy: true });
-          }
-          if (bar < 3) {
-            playKick(ctx, b.drum, t, { level: 0.3 });
-            playKick(ctx, b.drum, t + secPerBeat * 2, { level: 0.28 });
-            playSnare(ctx, b.drum, t + secPerBeat, { level: 0.16 });
-            playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.16 });
-          }
-          if (bar === 3) {
-            playKick(ctx, b.drum, t, { level: 0.34 });
-            for (const m of c) playPad(ctx, b.music, t, mtof(m), secPerBar * 1.4, { level: 0.05 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 13. Twilight Lounge — jazz, evening
-// ---------------------------------------------------------------------------
-const TWILIGHT_LOUNGE: Track = (() => {
-  // Cm7 — Fm7 — Bb7 — Ebmaj7  (jazz cycle)
-  const A_PROG = [
-    [60, 63, 67, 70], [53, 56, 60, 63], [58, 62, 65, 68], [51, 55, 58, 62],
-  ];
-  // Abmaj7 — Dm7b5 — G7 — Cm7  (turnaround)
-  const B_PROG = [
-    [56, 60, 63, 67], [50, 53, 56, 60], [55, 59, 62, 65], [60, 63, 67, 70],
-  ];
-  return {
-    id: "twilight-lounge",
-    title: "Twilight Lounge",
-    mood: "jazz",
-    bpm: 92,
-    tags: ["evening", "vibe:bohemian", "lounge"],
-    blurb: "Sechs Akkorde, ein Cocktail, draußen schaltet die Stadt das Licht.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.028, brightness: 0.9 });
-          // Walking bass alone first 2 bars
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          if (bar >= 2) {
-            brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.04 });
-            rhodesComp(ctx, b.music, t, c.slice(1), [0], secPerBeat, { level: 0.04, durBeats: 2.0 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.03, brightness: 0.95 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 2.5], secPerBeat, { level: 0.045 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.05, hat: 0.04 });
-          // Composed jazz lead — flute, second half
-          if (bar >= 4) {
-            const root = c[0]!;
-            const phrases: Array<Array<[number | null, number]>> = [
-              [[root + 12, 1], [root + 15, 0.5], [root + 17, 0.5], [root + 15, 1], [root + 12, 1]],
-              [[root + 15, 0.5], [root + 14, 0.5], [root + 12, 1], [root + 10, 2]],
-              [[root + 14, 0.5], [root + 17, 0.5], [root + 15, 1], [root + 12, 2]],
-              [[root + 12, 1], [root + 11, 1], [root + 9, 2]],
-            ];
-            playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[chordIndex]!, secPerBeat, { level: 0.06 });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.032, brightness: 1.0 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 1.5, 2.5, 3.5], secPerBeat, { level: 0.04, durBeats: 0.8 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.06, hat: 0.045 });
-          // Flute climbs through the turnaround
-          const root = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root + 12, 1.5], [root + 14, 0.5], [root + 16, 1], [root + 14, 1]],
-            [[root + 17, 1], [root + 15, 1], [root + 12, 2]],
-            [[root + 14, 0.5], [root + 17, 0.5], [root + 19, 1], [root + 17, 2]],
-            [[root + 15, 1], [root + 12, 1], [root + 10, 1], [root + 7, 1]],
-          ];
-          playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[bar % 4]!, secPerBeat, { level: 0.06 });
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, chordIndex, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.032, brightness: 0.95 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0, 1.5, 2.5], secPerBeat, { level: 0.045, durBeats: 1.0 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.13 });
-          brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.06, hat: 0.045 });
-          // Flute melody — same A_MEL but octave higher and rhythmically denser
-          const root = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root + 24, 0.5], [root + 27, 0.5], [root + 29, 1], [root + 27, 1], [root + 24, 1]],
-            [[root + 27, 0.5], [root + 26, 0.5], [root + 24, 1], [root + 22, 2]],
-            [[root + 26, 0.5], [root + 29, 0.5], [root + 27, 1], [root + 24, 2]],
-            [[root + 24, 1], [root + 23, 1], [root + 21, 2]],
-          ];
-          playPhrase(ctx, b.music, playFlute, t + secPerBeat * 0.5, phrases[chordIndex]!, secPerBeat, { level: 0.055 });
-          if (bar === 7) {
-            playRimshot(ctx, b.drum, t + secPerBeat * 3.25, { level: 0.08 });
-            playRimshot(ctx, b.drum, t + secPerBeat * 3.75, { level: 0.1 });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [B_PROG[1]!, B_PROG[2]!, A_PROG[0]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.032, brightness: 0.9 });
-          rhodesComp(ctx, b.music, t, c.slice(1), [0], secPerBeat, { level: 0.05, durBeats: 3.5 });
-          walkingBass(ctx, b.music, t, c, secPerBeat, rand, { level: 0.12 });
-          if (bar < 3) brushedKit(ctx, b.drum, t, secPerBeat, { snare: 0.04 });
-          if (bar === 3) {
-            playSnare(ctx, b.drum, t, { brushed: true, level: 0.07 });
-            for (const m of c) playRhodes(ctx, b.music, t, mtof(m), secPerBar * 1.5, { level: 0.06 });
-          }
-        },
-      },
-    ],
-  };
-})();
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
 
-// ---------------------------------------------------------------------------
+  // ---- Intro (4 bars): build ----------------------------------
+  sustainChords(c, CH.PAD, t, A, 4, 40);
+  for (let b = 1; b < 4; b++) {
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 75 + b * 12);
+    if (b >= 2) for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5), 50);
+  }
+  for (let i = 0; i < 4; i++) c.drum(DRUM.SNARE, t + 3 * bar + beat * 3 + i * Math.round(beat * 0.25), 65 + i * 12);
+  t += 4 * bar;
+
+  // ---- A (8 bars): full driving --------------------------------
+  sustainChords(c, CH.PAD, t, A, 8, 50);
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    const root = chord[0]! - 24;
+    for (let i = 0; i < 4; i++) c.note(CH.BASS, root, tt + i * beat, Math.round(beat * 0.9), 95);
+    // Kick: 1, 1.75, 2.5, 3.5
+    c.drum(DRUM.KICK, tt, 105);
+    c.drum(DRUM.KICK, tt + Math.round(beat * 1.75), 80);
+    c.drum(DRUM.KICK, tt + Math.round(beat * 2.5), 105);
+    c.drum(DRUM.KICK, tt + Math.round(beat * 3.5), 80);
+    c.drum(DRUM.SNARE, tt + beat, 95);
+    c.drum(DRUM.SNARE, tt + beat * 3, 95);
+    for (let i = 0; i < 16; i++) {
+      c.drum(i === 14 ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.25), i % 4 === 0 ? 60 : 40);
+    }
+    // Rhodes stab on offbeats
+    c.chord(CH.PIANO, chord, tt + Math.round(beat * 0.5), Math.round(beat * 0.5), 55);
+    c.chord(CH.PIANO, chord, tt + Math.round(beat * 2.5), Math.round(beat * 0.5), 55);
+  }
+  // Lead motif bars 4-7
+  for (let b = 4; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const motif = [chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12];
+    let cursor = t + b * bar;
+    for (const m of motif) {
+      c.note(CH.LEAD, m, cursor, Math.round(beat * 0.9), 75);
+      cursor += beat;
+    }
+  }
+  t += 8 * bar;
+
+  // ---- B (8 bars): half-time soaring --------------------------
+  sustainChords(c, CH.PAD, t, B, 8, 60);
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    const root = chord[0]! - 24;
+    for (let i = 0; i < 4; i++) c.note(CH.BASS, root, tt + i * beat, Math.round(beat * 0.9), 95);
+    c.drum(DRUM.KICK, tt, 105);
+    c.drum(DRUM.KICK, tt + beat * 2, 90);
+    c.drum(DRUM.SNARE, tt + beat * 2, 100);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5), 45);
+  }
+  // Sustained lead
+  const phrases: Array<Array<[number | null, number]>> = [
+    [[71, 1], [74, 1], [78, 2]],
+    [[79, 1], [78, 1], [74, 2]],
+    [[71, 0.5], [74, 0.5], [78, 1], [83, 2]],
+    [[81, 1], [78, 1], [74, 2]],
+    [[78, 1], [83, 1], [86, 2]],
+    [[84, 1], [83, 1], [78, 2]],
+    [[81, 1], [78, 1], [74, 2]],
+    [[78, 4]],
+  ];
+  for (let b = 0; b < 8; b++) {
+    let cursor = t + b * bar + Math.round(beat * 0.5);
+    for (const [m, beats] of phrases[b]!) {
+      if (m !== null) c.note(CH.LEAD, m, cursor, c.beats(beats * 0.9), 80);
+      cursor += c.beats(beats);
+    }
+  }
+  // Brass stabs on bar starts
+  for (let b = 0; b < 8; b += 2) {
+    c.chord(CH.EXTRA, B[b % B.length]!, t + b * bar, beat, 80);
+  }
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full energy, both lead + counter ----------
+  sustainChords(c, CH.PAD, t, A, 8, 50);
+  for (let b = 0; b < 8; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    const root = chord[0]! - 24;
+    // Pulsing 8th-note bass
+    for (let i = 0; i < 8; i++) {
+      c.note(CH.BASS, root, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.45), i % 2 === 0 ? 100 : 75);
+    }
+    c.drum(DRUM.KICK, tt, 110);
+    c.drum(DRUM.KICK, tt + Math.round(beat * 1.75), 85);
+    c.drum(DRUM.KICK, tt + Math.round(beat * 2.5), 110);
+    c.drum(DRUM.KICK, tt + Math.round(beat * 3.5), 85);
+    c.drum(DRUM.SNARE, tt + beat, 100);
+    c.drum(DRUM.SNARE, tt + beat * 3, 100);
+    for (let i = 0; i < 16; i++) {
+      c.drum(i === 14 ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.25), i % 4 === 0 ? 65 : 45);
+    }
+    c.chord(CH.PIANO, chord, tt + Math.round(beat * 0.5), Math.round(beat * 0.5), 60);
+    c.chord(CH.PIANO, chord, tt + Math.round(beat * 2.5), Math.round(beat * 0.5), 60);
+    // Brass on every bar
+    c.chord(CH.EXTRA, chord.map((m) => m + 12), tt, Math.round(beat * 0.5), 75);
+    // Lead motif throughout
+    const motif = [chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12];
+    let cursor = tt;
+    for (const m of motif) {
+      c.note(CH.LEAD, m, cursor, Math.round(beat * 0.9), 70);
+      cursor += beat;
+    }
+  }
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): cut + sustain --------------------------
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    const tt = t + b * bar;
+    const root = chord[0]! - 24;
+    for (let i = 0; i < 4; i++) c.note(CH.BASS, root, tt + i * beat, Math.round(beat * 0.9), 90);
+    if (b < 3) {
+      c.drum(DRUM.KICK, tt, 100);
+      c.drum(DRUM.KICK, tt + beat * 2, 95);
+      c.drum(DRUM.SNARE, tt + beat, 95);
+      c.drum(DRUM.SNARE, tt + beat * 3, 95);
+    }
+    if (b === 3) {
+      c.drum(DRUM.KICK, tt, 115);
+      c.drum(DRUM.CRASH, tt, 110);
+      c.chord(CH.PAD, chord, tt, bar, 70);
+      c.chord(CH.EXTRA, chord, tt, bar, 100);
+    }
+  }
+
+  return c.build();
+}
+
+// ===========================================================================
+// 13. Twilight Lounge — jazz, evening (sax)
+// ===========================================================================
+function composeTwilightLounge(): Uint8Array {
+  const c = new Composer(92);
+  c.setProgram(CH.PIANO, GM.PIANO).setChannel(CH.PIANO, { vol: 85, pan: 55, reverb: 65 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 92, pan: 64, reverb: 35 });
+  c.setProgram(CH.LEAD, GM.ALTO_SAX).setChannel(CH.LEAD, { vol: 85, pan: 60, reverb: 80 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 50, pan: 64, reverb: 100 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 65, pan: 70, reverb: 75 });
+  c.setChannel(CH.DRUMS, { vol: 65, reverb: 50 });
+
+  // Cm7 — Fm7 — Bb7 — Ebmaj7
+  const A = [
+    [60, 63, 67, 70],
+    [53, 56, 60, 63],
+    [58, 62, 65, 68],
+    [51, 55, 58, 62],
+  ];
+  // Abmaj7 — Dm7b5 — G7 — Cm7
+  const B = [
+    [56, 60, 63, 67],
+    [50, 53, 56, 60],
+    [55, 59, 62, 65],
+    [60, 63, 67, 70],
+  ];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const r = rng(92);
+  let t = 0;
+
+  // ---- Intro (4 bars): walking bass alone, then kit + piano ---
+  for (let b = 0; b < 4; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, A[b]![0]! - 12, 1, r, 80);
+  }
+  for (let b = 2; b < 4; b++) {
+    brushedJazzKit(c, t + b * bar, 1, { snare: 45 });
+    c.chord(CH.PIANO, A[b]!.slice(1), t + b * bar, beat * 2, 60);
+  }
+  t += 4 * bar;
+
+  // ---- A (8 bars): full quartet, sax bars 4-7 -----------------
+  for (let b = 0; b < 8; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, A[b % A.length]![0]! - 12, 1, r, 80);
+    c.chord(CH.PIANO, A[b % A.length]!.slice(1), t + b * bar, beat * 1.6, 60);
+    c.chord(CH.PIANO, A[b % A.length]!.slice(1), t + b * bar + Math.round(beat * 2.5), beat * 1.6, 55);
+  }
+  brushedJazzKit(c, t, 8);
+  sustainChords(c, CH.STRINGS, t + 4 * bar, A, 4, 45);
+  // Sax melody (bebop-ish)
+  const saxA: Array<[number | null, number]> = [
+    [72, 1], [75, 0.5], [77, 0.5], [75, 1], [72, 1],     // C Eb F Eb C over Cm7
+    [75, 0.5], [74, 0.5], [72, 1], [70, 2],              // Eb D C Bb over Fm7
+    [74, 0.5], [77, 0.5], [75, 1], [72, 2],              // D F Eb C over Bb7
+    [72, 1], [70, 1], [67, 2],                            // C Bb G over Ebmaj7
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar + Math.round(beat * 0.5), saxA, 80);
+  t += 8 * bar;
+
+  // ---- B (8 bars): turnaround, sax climbs --------------------
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    walkingBass(c, CH.BASS, t + b * bar, chord[0]! - 12, 1, r, 80);
+    c.chord(CH.PIANO, chord.slice(1), t + b * bar, beat, 60);
+    c.chord(CH.PIANO, chord.slice(1), t + b * bar + Math.round(beat * 1.5), beat, 55);
+    c.chord(CH.PIANO, chord.slice(1), t + b * bar + Math.round(beat * 2.5), beat, 60);
+  }
+  brushedJazzKit(c, t, 8, { snare: 50, hat: 40 });
+  sustainChords(c, CH.STRINGS, t, B, 8, 45);
+  // Sax climbs through the turnaround
+  const saxB: Array<[number | null, number]> = [
+    [72, 1.5], [74, 0.5], [76, 1], [74, 1],
+    [77, 1], [75, 1], [72, 2],
+    [74, 0.5], [77, 0.5], [79, 1], [77, 2],
+    [75, 1], [72, 1], [70, 1], [67, 1],
+    [72, 1.5], [74, 0.5], [76, 1], [74, 1],
+    [77, 1], [75, 1], [72, 2],
+    [74, 0.5], [77, 0.5], [79, 1], [77, 2],
+    [75, 1], [72, 1], [70, 2],
+  ];
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), saxB, 80);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): denser comping + sax octave up ----------
+  for (let b = 0; b < 8; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, A[b % A.length]![0]! - 12, 1, r, 82);
+    c.chord(CH.PIANO, A[b % A.length]!.slice(1), t + b * bar, beat, 65);
+    c.chord(CH.PIANO, A[b % A.length]!.slice(1), t + b * bar + Math.round(beat * 1.5), beat, 60);
+    c.chord(CH.PIANO, A[b % A.length]!.slice(1), t + b * bar + Math.round(beat * 2.5), beat, 65);
+    c.chord(CH.RHODES, A[b % A.length]!, t + b * bar, bar, 50);
+  }
+  brushedJazzKit(c, t, 8, { snare: 55, hat: 45 });
+  sustainChords(c, CH.STRINGS, t, A, 8, 50);
+  // Sax octave up — climax
+  const saxAp: Array<[number | null, number]> = [
+    [84, 0.5], [87, 0.5], [89, 1], [87, 1], [84, 1],
+    [87, 0.5], [86, 0.5], [84, 1], [82, 2],
+    [86, 0.5], [89, 0.5], [87, 1], [84, 2],
+    [84, 1], [83, 1], [79, 2],
+  ];
+  c.phrase(CH.LEAD, t + Math.round(beat * 0.5), saxAp, 75);
+  // Fill on last bar
+  c.drum(DRUM.SIDE_STICK, t + 7 * bar + Math.round(beat * 3.25), 65);
+  c.drum(DRUM.SIDE_STICK, t + 7 * bar + Math.round(beat * 3.75), 75);
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): final cadence ------------------------
+  const outro = [B[1]!, B[2]!, A[0]!, A[0]!];
+  for (let b = 0; b < 4; b++) {
+    walkingBass(c, CH.BASS, t + b * bar, outro[b]![0]! - 12, 1, r, 75);
+    c.chord(CH.PIANO, outro[b]!.slice(1), t + b * bar, Math.round(bar * 0.95), 65);
+    padChord(c, CH.STRINGS, outro[b]!, t + b * bar, bar, 55);
+    if (b < 3) brushedJazzKit(c, t + b * bar, 1, { snare: 45 });
+  }
+  c.note(CH.LEAD, 60, t + 3 * bar, c.beats(8), 65);
+
+  return c.build();
+}
+
+// ===========================================================================
 // 14. Zenith Drift — deep night ambient
-// ---------------------------------------------------------------------------
-const ZENITH_DRIFT: Track = (() => {
+// ===========================================================================
+function composeZenithDrift(): Uint8Array {
+  const c = new Composer(56);
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 95, pan: 64, reverb: 120 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 120 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 75, pan: 60, reverb: 110 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 70, pan: 70, reverb: 127 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_2).setChannel(CH.BASS, { vol: 70, pan: 64, reverb: 80 });
+  c.setProgram(CH.EXTRA, GM.CHOIR_AAH).setChannel(CH.EXTRA, { vol: 50, pan: 50, reverb: 127 });
+
   // F#m9 — Em9 — Bm9 — A6
-  const A_PROG = [
-    [54, 57, 61, 64, 68], [52, 55, 59, 62, 66], [47, 50, 54, 57, 61], [45, 49, 52, 57],
+  const A = [
+    [54, 57, 61, 64, 68],
+    [52, 55, 59, 62, 66],
+    [47, 50, 54, 57, 61],
+    [45, 49, 52, 57],
   ];
   // Dmaj7 — A6 — Em9 — F#m9
-  const B_PROG = [
-    [50, 54, 57, 61], [45, 49, 52, 57], [52, 55, 59, 62, 66], [54, 57, 61, 64, 68],
+  const B = [
+    [50, 54, 57, 61],
+    [45, 49, 52, 57],
+    [52, 55, 59, 62, 66],
+    [54, 57, 61, 64, 68],
   ];
-  return {
-    id: "zenith-drift",
-    title: "Zenith Drift",
-    mood: "night",
-    bpm: 56,
-    tags: ["night", "deep", "ambient"],
-    blurb: "Sterne über dem Penthouse, Pads atmen langsam.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 0.5 });
-          playPad(ctx, b.music, t, mtof(c[0]! - 12), secPerBar, { level: 0.05, brightness: 0.4 });
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 0.6 });
-          playPad(ctx, b.music, t, mtof(c[0]! - 12), secPerBar, { level: 0.05, brightness: 0.4 });
-          // Drifting bell melody — composed sequence over 8 bars
-          const phraseNotes = [73, 76, 78, 73, 71, 73, 78, 81];
-          if (bar % 2 === 0) {
-            const m = phraseNotes[bar]!;
-            playBell(ctx, b.music, t + secPerBar * 0.4, mtof(m), 4.0, {
-              level: 0.045, pan: bar % 4 === 0 ? -0.5 : 0.5,
-            });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.045, brightness: 0.7 });
-          playPad(ctx, b.music, t, mtof(c[0]! - 12), secPerBar, { level: 0.05, brightness: 0.45 });
-          // Flute breath — extremely slow melody
-          const phraseNotes = [78, 81, 78, 74, 73, 74, 78, 81];
-          const m = phraseNotes[bar]!;
-          playFlute(ctx, b.music, t + secPerBeat * 0.5, mtof(m), secPerBeat * 3.0, { level: 0.05 });
-          if (bar === 3) {
-            playBell(ctx, b.music, t + secPerBar * 0.6, mtof(85), 4.5, { level: 0.045, pan: 0.6 });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.045, brightness: 0.65 });
-          playPad(ctx, b.music, t, mtof(c[0]! - 12), secPerBar, { level: 0.05, brightness: 0.4 });
-          // Both bell + flute in counterpoint
-          const bellNotes = [73, 76, 78, 81, 78, 76, 74, 73];
-          const fluteNotes = [85, 83, 81, 78, 76, 78, 81, 85];
-          if (bar % 2 === 0) {
-            playBell(ctx, b.music, t + secPerBar * 0.3, mtof(bellNotes[bar]!), 4.0, {
-              level: 0.04, pan: -0.5,
-            });
-          }
-          playFlute(ctx, b.music, t + secPerBeat * 1, mtof(fluteNotes[bar]!), secPerBeat * 2.5, { level: 0.04 });
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: [A_PROG[1]!, A_PROG[3]!, A_PROG[0]!, A_PROG[0]!],
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar, { level: 0.04, brightness: 0.5 });
-          playPad(ctx, b.music, t, mtof(c[0]! - 12), secPerBar, { level: 0.05, brightness: 0.35 });
-          if (bar === 3) {
-            playBell(ctx, b.music, t, mtof(73), 6.0, { level: 0.045 });
-            playBell(ctx, b.music, t + 1.2, mtof(78), 6.0, { level: 0.04, pan: 0.5 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 15. Crystal Atrium — slow, sparkling ambient
-// ---------------------------------------------------------------------------
-const CRYSTAL_ATRIUM: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (4 bars): pad + bass ----------------------------
+  sustainChords(c, CH.PAD, t, A, 4, 75);
+  bassRoot(c, CH.BASS, t, A, 4, -12, 65);
+  t += 4 * bar;
+
+  // ---- A (8 bars): add bell drifts --------------------------
+  sustainChords(c, CH.PAD, t, A, 8, 75);
+  sustainChords(c, CH.STRINGS, t, A, 8, 50);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 65);
+  // Bell melody — composed sequence
+  const bellNotes = [73, 76, 78, 73, 71, 73, 78, 81];
+  for (let b = 0; b < 8; b++) {
+    if (b % 2 === 0) {
+      c.note(CH.BELL, bellNotes[b]!, t + b * bar + beat, beat * 4, 65);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge, flute breath ---------------------
+  sustainChords(c, CH.PAD, t, B, 8, 80);
+  sustainChords(c, CH.STRINGS, t, B, 8, 55);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 65);
+  // Choir hint
+  for (let b = 0; b < 8; b += 2) {
+    padChord(c, CH.EXTRA, B[b % B.length]!, t + b * bar, c.bars(2), 50);
+  }
+  // Flute — extremely slow melody
+  const fluteNotes = [78, 81, 78, 74, 73, 74, 78, 81];
+  for (let b = 0; b < 8; b++) {
+    c.note(CH.LEAD, fluteNotes[b]!, t + b * bar + Math.round(beat * 0.5), beat * 3, 70);
+  }
+  // Bell drift
+  c.note(CH.BELL, 85, t + 3 * bar + Math.round(beat * 2.5), beat * 4, 60);
+  t += 8 * bar;
+
+  // ---- A' (8 bars): bell + flute counterpoint --------------
+  sustainChords(c, CH.PAD, t, A, 8, 80);
+  sustainChords(c, CH.STRINGS, t, A, 8, 55);
+  bassRoot(c, CH.BASS, t, A, 8, -12, 65);
+  padChord(c, CH.EXTRA, [54, 61, 66], t, c.bars(8), 45);
+  const bellNotesB = [73, 76, 78, 81, 78, 76, 74, 73];
+  const fluteNotesB = [85, 83, 81, 78, 76, 78, 81, 85];
+  for (let b = 0; b < 8; b++) {
+    if (b % 2 === 0) {
+      c.note(CH.BELL, bellNotesB[b]!, t + b * bar + beat, beat * 4, 60);
+    }
+    c.note(CH.LEAD, fluteNotesB[b]!, t + b * bar + beat, beat * 3, 60);
+  }
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): final pad + bell --------------------
+  const outro = [A[1]!, A[3]!, A[0]!, A[0]!];
+  for (let b = 0; b < 4; b++) {
+    padChord(c, CH.PAD, outro[b]!, t + b * bar, bar, 75);
+    padChord(c, CH.STRINGS, outro[b]!, t + b * bar, bar, 50);
+    c.note(CH.BASS, outro[b]![0]! - 12, t + b * bar, bar, 60);
+  }
+  // Final pair of bells
+  c.note(CH.BELL, 73, t + 3 * bar, c.beats(8), 70);
+  c.note(CH.BELL, 78, t + 3 * bar + beat, c.beats(7), 65);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 15. Crystal Atrium — sparkling ambient (glock + strings + marimba)
+// ===========================================================================
+function composeCrystalAtrium(): Uint8Array {
+  const c = new Composer(68);
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 90, pan: 64, reverb: 120 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 55, pan: 64, reverb: 100 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 90, pan: 70, reverb: 127 });
+  c.setProgram(CH.PIANO, GM.MARIMBA).setChannel(CH.PIANO, { vol: 65, pan: 50, reverb: 90 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 60, pan: 64, reverb: 60 });
+
   // Abmaj7 ↔ Cm7
-  const A_PROG = [
-    [56, 60, 63, 67], [60, 63, 67, 70],
+  const A = [
+    [56, 60, 63, 67],
+    [60, 63, 67, 70],
   ];
   // Fm9 — Bbmaj7
-  const B_PROG = [
-    [53, 56, 60, 63, 67], [58, 62, 65, 69],
+  const B = [
+    [53, 56, 60, 63, 67],
+    [58, 62, 65, 69],
   ];
-  return {
-    id: "crystal-atrium",
-    title: "Crystal Atrium",
-    mood: "ambient",
-    bpm: 68,
-    tags: ["day", "calm", "minimal"],
-    blurb: "Glasskulptur im Atrium, Töne wie Tropfen auf Stein.",
-    sections: [
-      {
-        name: "intro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 1.1, { level: 0.045, brightness: 1.0 });
-          if (bar === 1) playBell(ctx, b.music, t, mtof(72), 4.5, { level: 0.05 });
-          if (bar === 3) playBell(ctx, b.music, t, mtof(75), 4.5, { level: 0.05, pan: 0.5 });
-        },
-      },
-      {
-        name: "A",
-        bars: 16,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 1.1, { level: 0.045, brightness: 1.0 });
-          // Random bell drops at non-grid times — eno-style
-          const drops = 2 + Math.floor(rand() * 2);
-          for (let i = 0; i < drops; i++) {
-            const m = c[Math.floor(rand() * c.length)]! + (rand() > 0.5 ? 12 : 24);
-            playBell(ctx, b.music, t + rand() * secPerBar, mtof(m), 2.2 + rand() * 1.5, {
-              level: 0.04 + rand() * 0.02, pan: (rand() - 0.5) * 0.9,
-            });
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 1.1, { level: 0.05, brightness: 1.05 });
-          // Marimba motif introduces rhythm
-          const arp = [c[0]!, c[2]!, c[3]!, c[2]!];
-          for (let i = 0; i < arp.length; i++) {
-            playMarimba(ctx, b.music, t + i * secPerBeat * 0.85, mtof(arp[i]! + 12), secPerBeat * 0.7, {
-              level: 0.045, pan: i % 2 === 0 ? -0.4 : 0.4,
-            });
-          }
-          if (bar % 2 === 1) {
-            const m = c[c.length - 1]! + 12;
-            playBell(ctx, b.music, t + secPerBeat * 1.5, mtof(m), 3.0, { level: 0.045 });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 16,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 1.1, { level: 0.045, brightness: 1.05 });
-          // More bell drops + occasional marimba
-          const drops = 3 + Math.floor(rand() * 2);
-          for (let i = 0; i < drops; i++) {
-            const m = c[Math.floor(rand() * c.length)]! + (rand() > 0.5 ? 12 : 24);
-            playBell(ctx, b.music, t + rand() * secPerBar, mtof(m), 2.2 + rand() * 1.5, {
-              level: 0.04 + rand() * 0.02, pan: (rand() - 0.5) * 0.9,
-            });
-          }
-          if (bar % 4 === 2) {
-            const arp = [c[0]!, c[2]!, c[3]!];
-            for (let i = 0; i < arp.length; i++) {
-              playMarimba(ctx, b.music, t + i * secPerBeat * 0.85, mtof(arp[i]! + 12), secPerBeat * 0.7, {
-                level: 0.04, pan: 0.3,
-              });
-            }
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, bar, rand }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 1.1, { level: 0.045, brightness: 0.95 });
-          if (bar % 2 === 0) {
-            const m = c[Math.floor(rand() * c.length)]! + 12;
-            playBell(ctx, b.music, t + rand() * secPerBar * 0.5, mtof(m), 4.5, {
-              level: 0.045, pan: (rand() - 0.5) * 0.8,
-            });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
-// 16. Crisis Pulse — urgent, tense (fire / blackout / storm)
-// ---------------------------------------------------------------------------
-const CRISIS_PULSE: Track = (() => {
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const r = rng(68);
+  let t = 0;
+
+  // ---- Intro (4 bars): just strings + bass + intro bells ----
+  sustainChords(c, CH.STRINGS, t, A, 4, 75);
+  sustainChords(c, CH.PAD, t, A, 4, 40);
+  bassRoot(c, CH.BASS, t, A, 4, -12, 55);
+  c.note(CH.BELL, 72, t + bar, c.beats(4), 75);
+  c.note(CH.BELL, 75, t + 3 * bar, c.beats(4), 75);
+  t += 4 * bar;
+
+  // ---- A (16 bars): random bell drops, strings sustain -----
+  sustainChords(c, CH.STRINGS, t, A, 16, 75);
+  sustainChords(c, CH.PAD, t, A, 16, 45);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 55);
+  for (let b = 0; b < 16; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    const drops = 2 + Math.floor(r() * 2);
+    for (let i = 0; i < drops; i++) {
+      const m = chord[Math.floor(r() * chord.length)]! + (r() > 0.5 ? 12 : 24);
+      const offset = Math.round(r() * c.beats(3.5));
+      c.note(CH.BELL, m, tt + offset, c.beats(2 + r() * 1.5), 50 + Math.floor(r() * 25));
+    }
+  }
+  t += 16 * bar;
+
+  // ---- B (8 bars): marimba motif introduces rhythm --------
+  sustainChords(c, CH.STRINGS, t, B, 8, 80);
+  sustainChords(c, CH.PAD, t, B, 8, 50);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 60);
+  for (let b = 0; b < 8; b++) {
+    const chord = B[b % B.length]!;
+    const tt = t + b * bar;
+    const arp = [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12];
+    c.arp(CH.PIANO, arp, tt, bar, 55, 0.7);
+    if (b % 2 === 1) {
+      c.note(CH.BELL, chord[chord.length - 1]! + 12, tt + Math.round(beat * 1.5), beat * 3, 65);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- A' (16 bars): more bells, occasional marimba ------
+  sustainChords(c, CH.STRINGS, t, A, 16, 75);
+  sustainChords(c, CH.PAD, t, A, 16, 50);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 55);
+  for (let b = 0; b < 16; b++) {
+    const chord = A[b % A.length]!;
+    const tt = t + b * bar;
+    const drops = 3 + Math.floor(r() * 2);
+    for (let i = 0; i < drops; i++) {
+      const m = chord[Math.floor(r() * chord.length)]! + (r() > 0.5 ? 12 : 24);
+      const offset = Math.round(r() * c.beats(3.5));
+      c.note(CH.BELL, m, tt + offset, c.beats(2 + r() * 1.5), 50 + Math.floor(r() * 25));
+    }
+    if (b % 4 === 2) {
+      const arp = [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12];
+      c.arp(CH.PIANO, arp, tt, bar, 50);
+    }
+  }
+  t += 16 * bar;
+
+  // ---- Outro (8 bars): bell decay -----------------------
+  sustainChords(c, CH.STRINGS, t, A, 8, 70);
+  sustainChords(c, CH.PAD, t, A, 8, 45);
+  for (let b = 0; b < 8; b++) {
+    if (b % 2 === 0) {
+      const chord = A[b % A.length]!;
+      const m = chord[Math.floor(r() * chord.length)]! + 12;
+      c.note(CH.BELL, m, t + b * bar + Math.round(r() * c.beats(2)), c.beats(4), 55);
+    }
+  }
+
+  return c.build();
+}
+
+// ===========================================================================
+// 16. Crisis Pulse — urgent (fire/blackout/storm)
+// ===========================================================================
+function composeCrisisPulse(): Uint8Array {
+  const c = new Composer(132);
+  c.setProgram(CH.LEAD, GM.SAW_LEAD).setChannel(CH.LEAD, { vol: 80, pan: 64, reverb: 60 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_1).setChannel(CH.BASS, { vol: 105, pan: 64, reverb: 25 });
+  c.setProgram(CH.PAD, GM.HALO_PAD).setChannel(CH.PAD, { vol: 60, pan: 64, reverb: 90 });
+  c.setProgram(CH.EXTRA, GM.BRASS_SECTION).setChannel(CH.EXTRA, { vol: 90, pan: 64, reverb: 50 });
+  c.setProgram(CH.STRINGS, GM.TREMOLO_STRINGS).setChannel(CH.STRINGS, { vol: 70, pan: 64, reverb: 70 });
+  c.setChannel(CH.DRUMS, { vol: 105, reverb: 35 });
+
   // Dm — Bb — F — Gm
-  const A_PROG = [
+  const A = [
     [50, 53, 57], [58, 62, 65], [53, 57, 60], [55, 58, 62],
   ];
   // Am — Em — Dm — A7
-  const B_PROG = [
+  const B = [
     [57, 60, 64], [52, 55, 59], [50, 53, 57], [57, 61, 64],
   ];
-  return {
-    id: "crisis-pulse",
-    title: "Crisis Pulse",
-    mood: "tense",
-    bpm: 132,
-    tags: ["event:fire", "event:blackout", "event:storm", "urgent"],
-    blurb: "Pulsierende Sirenen, Hektik in den Korridoren.",
-    sections: [
-      {
-        name: "intro",
-        bars: 2,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 0.95, { level: 0.03, brightness: 1.4 });
-          // Snare crescendo
-          for (let i = 0; i < 8; i++) {
-            playSnare(ctx, b.drum, t + i * secPerBeat * 0.5, { level: 0.06 + i * 0.02 + bar * 0.02 });
-          }
-        },
-      },
-      {
-        name: "A",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 0.95, { level: 0.035, brightness: 1.3 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 8; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat * 0.5, mtof(root), secPerBeat * 0.45, { level: 0.13, punchy: true });
-          }
-          for (let i = 0; i < 4; i++) playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.3 });
-          playSnare(ctx, b.drum, t + secPerBeat, { level: 0.18 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.18 });
-          for (let i = 0; i < 16; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.25, { level: i % 4 === 0 ? 0.05 : 0.03 });
-          }
-          if (bar % 2 === 1) {
-            // Alarm motif — tritone
-            const motif = [c[0]! + 12, c[0]! + 18, c[0]! + 12, c[0]! + 18];
-            for (let i = 0; i < motif.length; i++) {
-              playLead(ctx, b.music, t + i * secPerBeat, mtof(motif[i]!), secPerBeat * 0.9, {
-                level: 0.05, vibrato: 12,
-              });
-            }
-          }
-        },
-      },
-      {
-        name: "B",
-        bars: 8,
-        progression: B_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 0.95, { level: 0.035, brightness: 1.4 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 8; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat * 0.5, mtof(root), secPerBeat * 0.45, { level: 0.13, punchy: true });
-          }
-          for (let i = 0; i < 4; i++) playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.32 });
-          playSnare(ctx, b.drum, t + secPerBeat, { level: 0.2 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.2 });
-          // Sustained alarm — swirling
-          const root2 = c[0]!;
-          const phrases: Array<Array<[number | null, number]>> = [
-            [[root2 + 12, 1], [root2 + 15, 1], [root2 + 12, 1], [root2 + 18, 1]],
-            [[root2 + 18, 0.5], [root2 + 15, 0.5], [root2 + 12, 1], [root2 + 18, 2]],
-          ];
-          playPhrase(ctx, b.music, playLead, t, phrases[bar % 2]!, secPerBeat, { level: 0.055, vibrato: 14 });
-          for (let i = 0; i < 16; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.25, { level: i % 2 === 0 ? 0.05 : 0.03 });
-          }
-        },
-      },
-      {
-        name: "A'",
-        bars: 8,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 0.95, { level: 0.038, brightness: 1.4 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 8; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat * 0.5, mtof(root), secPerBeat * 0.45, { level: 0.14, punchy: true });
-          }
-          for (let i = 0; i < 4; i++) playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.32 });
-          playSnare(ctx, b.drum, t + secPerBeat, { level: 0.2 });
-          playSnare(ctx, b.drum, t + secPerBeat * 3, { level: 0.2 });
-          for (let i = 0; i < 16; i++) {
-            playHat(ctx, b.drum, t + i * secPerBeat * 0.25, { level: i % 4 === 0 ? 0.06 : 0.035 });
-          }
-          // Alarm motif every bar now
-          const motif = [c[0]! + 12, c[0]! + 18, c[0]! + 12, c[0]! + 18];
-          for (let i = 0; i < motif.length; i++) {
-            playLead(ctx, b.music, t + i * secPerBeat, mtof(motif[i]!), secPerBeat * 0.9, {
-              level: 0.06, vibrato: 14,
-            });
-          }
-        },
-      },
-      {
-        name: "outro",
-        bars: 4,
-        progression: A_PROG,
-        render: ({ ctx, busses: b, startAt: t, chord: c, secPerBar, secPerBeat, bar }) => {
-          padChord(ctx, b.music, t, c, secPerBar * 0.95, { level: 0.035, brightness: 1.3 });
-          const root = c[0]! - 24;
-          for (let i = 0; i < 4; i++) {
-            playBass(ctx, b.music, t + i * secPerBeat, mtof(root), secPerBeat * 0.9, { level: 0.13, punchy: true });
-          }
-          if (bar < 3) {
-            for (let i = 0; i < 4; i++) playKick(ctx, b.drum, t + i * secPerBeat, { level: 0.3 - bar * 0.05 });
-          }
-          if (bar === 3) {
-            playKick(ctx, b.drum, t, { level: 0.32 });
-            playSnare(ctx, b.drum, t, { level: 0.18 });
-          }
-        },
-      },
-    ],
-  };
-})();
 
-// ---------------------------------------------------------------------------
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (2 bars): snare crescendo ----------------------
+  sustainChords(c, CH.PAD, t, A, 2, 50);
+  for (let b = 0; b < 2; b++) {
+    for (let i = 0; i < 8; i++) {
+      c.drum(DRUM.SNARE, t + b * bar + i * Math.round(beat * 0.5), 50 + i * 6 + b * 12);
+    }
+  }
+  t += 2 * bar;
+
+  // ---- A (8 bars): full alarm ------------------------------
+  sustainChords(c, CH.PAD, t, A, 8, 60);
+  sustainChords(c, CH.STRINGS, t, A, 8, 65);
+  pulsingBass(c, CH.BASS, t, A, 8, -24, 100);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 100);
+    c.drum(DRUM.SNARE, tt + beat, 100);
+    c.drum(DRUM.SNARE, tt + beat * 3, 100);
+    for (let i = 0; i < 16; i++) {
+      c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.25), i % 4 === 0 ? 55 : 35);
+    }
+  }
+  // Tritone alarm motif on bars 1, 3, 5, 7
+  for (let b = 1; b < 8; b += 2) {
+    const chord = A[b % A.length]!;
+    const motif = [chord[0]! + 12, chord[0]! + 18, chord[0]! + 12, chord[0]! + 18];
+    let cursor = t + b * bar;
+    for (const m of motif) {
+      c.note(CH.LEAD, m, cursor, Math.round(beat * 0.9), 80);
+      cursor += beat;
+    }
+  }
+  t += 8 * bar;
+
+  // ---- B (8 bars): brass swell + sustained alarm ----------
+  sustainChords(c, CH.PAD, t, B, 8, 65);
+  sustainChords(c, CH.STRINGS, t, B, 8, 70);
+  pulsingBass(c, CH.BASS, t, B, 8, -24, 100);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 105);
+    c.drum(DRUM.SNARE, tt + beat, 105);
+    c.drum(DRUM.SNARE, tt + beat * 3, 105);
+    for (let i = 0; i < 16; i++) {
+      c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.25), i % 2 === 0 ? 55 : 35);
+    }
+  }
+  // Brass swell every 2 bars
+  for (let b = 0; b < 8; b += 2) {
+    c.chord(CH.EXTRA, B[b % B.length]!.map((m) => m + 12), t + b * bar, bar * 2, 95);
+  }
+  // Alarm — swirling
+  const phrases: Array<Array<[number | null, number]>> = [
+    [[69, 1], [72, 1], [69, 1], [75, 1]],
+    [[75, 0.5], [72, 0.5], [69, 1], [75, 2]],
+  ];
+  for (let b = 0; b < 8; b++) {
+    let cursor = t + b * bar;
+    for (const [m, beats] of phrases[b % 2]!) {
+      if (m !== null) c.note(CH.LEAD, m, cursor, c.beats(beats * 0.9), 85);
+      cursor += c.beats(beats);
+    }
+  }
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full energy, alarm every bar ---------
+  sustainChords(c, CH.PAD, t, A, 8, 65);
+  sustainChords(c, CH.STRINGS, t, A, 8, 70);
+  pulsingBass(c, CH.BASS, t, A, 8, -24, 105);
+  for (let b = 0; b < 8; b++) {
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 105);
+    c.drum(DRUM.SNARE, tt + beat, 105);
+    c.drum(DRUM.SNARE, tt + beat * 3, 105);
+    for (let i = 0; i < 16; i++) {
+      c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.25), i % 4 === 0 ? 60 : 40);
+    }
+    if (b % 4 === 3) c.drum(DRUM.CRASH, tt, 95);
+    // Alarm every bar
+    const chord = A[b % A.length]!;
+    const motif = [chord[0]! + 12, chord[0]! + 18, chord[0]! + 12, chord[0]! + 18];
+    let cursor = tt;
+    for (const m of motif) {
+      c.note(CH.LEAD, m, cursor, Math.round(beat * 0.9), 85);
+      cursor += beat;
+    }
+  }
+  t += 8 * bar;
+
+  // ---- Outro (4 bars): wind down -------------------------
+  sustainChords(c, CH.PAD, t, A, 4, 55);
+  for (let b = 0; b < 4; b++) {
+    const chord = A[b]!;
+    const tt = t + b * bar;
+    for (let i = 0; i < 4; i++) c.note(CH.BASS, chord[0]! - 24, tt + i * beat, Math.round(beat * 0.9), 95);
+    if (b < 3) {
+      for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 100 - b * 15);
+    }
+    if (b === 3) {
+      c.drum(DRUM.KICK, tt, 110);
+      c.drum(DRUM.CRASH, tt, 100);
+      c.chord(CH.EXTRA, A[0]!, tt, bar, 95);
+    }
+  }
+
+  return c.build();
+}
+
+// ===========================================================================
+// MENU THEMES — opulent, cinematic title music for the StartScreen
+// ===========================================================================
+
+/**
+ * The two title themes use a fuller orchestral palette than the in-game
+ * tracks. We allocate channels to specific orchestral sections and let
+ * sustained brass + choir do the heavy lifting in climaxes.
+ */
+const MENU_CH = {
+  PIANO: 0,
+  STRINGS_LOW: 1,    // STRINGS_2 — warm low/mid pad
+  CONTRABASS: 2,
+  VIOLINS: 3,        // STRINGS_1 — bright high section, often melody
+  HORN: 4,           // FRENCH_HORN — heroic mid-melody
+  FLUTE: 5,
+  OBOE: 6,
+  TIMPANI: 7,        // GM program 47 played as melodic pitches (bass register)
+  BRASS: 8,          // BRASS_SECTION — climax punctuation
+  DRUMS: 9,
+  CHOIR: 10,
+  HARP: 11,
+} as const;
+
+// ===========================================================================
+// 17. VibeScraper Overture — opulent main title in D major
+// ===========================================================================
+function composeVibescraperOverture(): Uint8Array {
+  const c = new Composer(76);
+  c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 70, pan: 50, reverb: 95 });
+  c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 95, pan: 64, reverb: 110 });
+  c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 90, pan: 64, reverb: 80 });
+  c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 95, pan: 75, reverb: 110 });
+  c.setProgram(MENU_CH.HORN, GM.FRENCH_HORN).setChannel(MENU_CH.HORN, { vol: 90, pan: 50, reverb: 95 });
+  c.setProgram(MENU_CH.FLUTE, GM.FLUTE).setChannel(MENU_CH.FLUTE, { vol: 80, pan: 80, reverb: 100 });
+  c.setProgram(MENU_CH.OBOE, GM.OBOE).setChannel(MENU_CH.OBOE, { vol: 75, pan: 45, reverb: 95 });
+  c.setProgram(MENU_CH.TIMPANI, GM.TIMPANI).setChannel(MENU_CH.TIMPANI, { vol: 100, pan: 64, reverb: 90 });
+  c.setProgram(MENU_CH.BRASS, GM.BRASS_SECTION).setChannel(MENU_CH.BRASS, { vol: 85, pan: 60, reverb: 90 });
+  c.setProgram(MENU_CH.CHOIR, GM.CHOIR_AAH).setChannel(MENU_CH.CHOIR, { vol: 65, pan: 64, reverb: 127 });
+  c.setProgram(MENU_CH.HARP, GM.HARP).setChannel(MENU_CH.HARP, { vol: 70, pan: 35, reverb: 100 });
+  c.setChannel(MENU_CH.DRUMS, { vol: 80, reverb: 85 });
+
+  // D major progression — D - A - Bm - F#m / G - D - G - A (8-bar phrase)
+  const A_PROG = [
+    [50, 54, 57, 62],   // D
+    [45, 49, 52, 57],   // A
+    [47, 50, 54, 59],   // Bm
+    [42, 45, 49, 54],   // F#m
+    [43, 47, 50, 55],   // G
+    [50, 54, 57, 62],   // D
+    [43, 47, 50, 55],   // G
+    [45, 49, 52, 57],   // A
+  ];
+  // B section — modulated, more pensive: Bm - F#m - G - D / Em - Bm - G - A
+  const B_PROG = [
+    [47, 50, 54, 59],   // Bm
+    [42, 45, 49, 54],   // F#m
+    [43, 47, 50, 55],   // G
+    [50, 54, 57, 62],   // D
+    [40, 43, 47, 52],   // Em
+    [47, 50, 54, 59],   // Bm
+    [43, 47, 50, 55],   // G
+    [45, 49, 52, 57],   // A
+  ];
+
+  // Main melodic theme — singable, 8-bar arc
+  // Notes are absolute MIDI; phrased as [midi|null, beats]
+  const themeMain: Array<[number | null, number]> = [
+    // D bar
+    [74, 1], [81, 1], [78, 2],          // D5 A5 F#5
+    // A bar
+    [76, 1], [73, 1], [76, 2],          // E5 C#5 E5
+    // Bm bar
+    [74, 1], [78, 1], [81, 2],          // D5 F#5 A5
+    // F#m bar
+    [78, 2], [73, 2],                   // F#5 C#5
+    // G bar
+    [79, 1], [83, 1], [86, 2],          // G5 B5 D6
+    // D bar
+    [81, 2], [78, 2],                   // A5 F#5
+    // G bar
+    [79, 1], [81, 1], [83, 2],          // G5 A5 B5
+    // A bar (turn-around back into reprise)
+    [81, 2], [73, 2],                   // A5 C#5
+  ];
+
+  // Counter-melody played by horn an octave lower
+  const themeHorn = themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]);
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (8 bars): mysterious, slow build ---------------------
+  // bars 1-4: solo low strings + slow contrabass
+  for (let b = 0; b < 4; b++) {
+    const chord = A_PROG[b]!;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, t + b * bar, bar, 65);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, t + b * bar, bar, 70);
+  }
+  // bars 5-6: horn fanfare hint (D - F# - A - D motif)
+  c.note(MENU_CH.HORN, 62, t + 4 * bar, beat * 2, 80);
+  c.note(MENU_CH.HORN, 66, t + 4 * bar + beat * 2, beat * 2, 85);
+  c.note(MENU_CH.HORN, 69, t + 5 * bar, beat * 2, 85);
+  c.note(MENU_CH.HORN, 74, t + 5 * bar + beat * 2, beat * 2, 90);
+  for (let b = 4; b < 6; b++) {
+    const chord = A_PROG[b]!;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, t + b * bar, bar, 70);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, t + b * bar, bar, 75);
+  }
+  // bars 7-8: harp arpeggio + timpani roll into A section
+  for (let b = 6; b < 8; b++) {
+    const chord = A_PROG[b]!;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, t + b * bar, bar, 75);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, t + b * bar, bar, 75);
+    // Harp arpeggio sweeps up
+    const arp = [chord[0]!, chord[1]!, chord[2]!, chord[3]!, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19, chord[3]! + 19];
+    for (let i = 0; i < arp.length; i++) {
+      c.note(MENU_CH.HARP, arp[i]!, t + b * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.45), 60 + i * 4);
+    }
+  }
+  // Timpani roll on bar 8 (4 hits crescendo)
+  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 2, beat, 65);
+  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 2 + Math.round(beat * 0.5), Math.round(beat * 0.5), 75);
+  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3, Math.round(beat * 0.5), 90);
+  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3 + Math.round(beat * 0.5), Math.round(beat * 0.5), 105);
+  // Cymbal swell into A
+  c.drum(DRUM.CRASH, t + 7 * bar + beat * 3, 70);
+  t += 8 * bar;
+
+  // ---- A (8 bars): main theme on flute + violin, full strings ----
+  for (let b = 0; b < 8; b++) {
+    const chord = A_PROG[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 50);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 85);
+    // Timpani on beat 1 of each phrase
+    if (b % 4 === 0) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 90);
+    if (b === 3 || b === 7) {
+      // Pickup hits on bar 4 + 8
+      c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 3, Math.round(beat * 0.5), 70);
+      c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 3 + Math.round(beat * 0.5), Math.round(beat * 0.5), 85);
+    }
+  }
+  // Theme on flute (top) + violin (8va lower implied via sustained chord)
+  c.phrase(MENU_CH.FLUTE, t, themeMain, 90);
+  c.phrase(MENU_CH.VIOLINS, t, themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 75);
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge — woodwind duet, more intimate -------
+  for (let b = 0; b < 8; b++) {
+    const chord = B_PROG[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 70);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 75);
+    // Soft choir hint
+    if (b >= 4) {
+      padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 50);
+    }
+  }
+  // Oboe + flute duet over the bridge
+  const oboeBridge: Array<[number | null, number]> = [
+    // Bm
+    [71, 2], [74, 2],
+    // F#m
+    [73, 2], [69, 2],
+    // G
+    [74, 1], [76, 1], [79, 2],
+    // D
+    [78, 2], [74, 2],
+    // Em
+    [76, 2], [79, 2],
+    // Bm
+    [78, 2], [74, 2],
+    // G
+    [74, 1], [76, 1], [79, 2],
+    // A
+    [76, 2], [73, 2],
+  ];
+  c.phrase(MENU_CH.OBOE, t, oboeBridge, 75);
+  // Flute echoes a third higher, delayed by half a bar
+  const fluteBridge = oboeBridge.map(([m, b]) => [m === null ? null : m + 4, b] as [number | null, number]);
+  c.phrase(MENU_CH.FLUTE, t + beat * 2, fluteBridge.slice(0, 14), 65);
+  // Light timpani on big chord changes
+  for (const b of [0, 2, 4, 6]) {
+    c.note(MENU_CH.TIMPANI, B_PROG[b]![0]! - 12, t + b * bar, beat, 65);
+  }
+  t += 8 * bar;
+
+  // ---- A' (8 bars): full orchestra, choir, brass, timpani ------
+  for (let b = 0; b < 8; b++) {
+    const chord = A_PROG[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 95);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 70);
+    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 75);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 95);
+    // Brass stabs on beat 1 of each bar
+    c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 75);
+    // Timpani on beat 1 + 3 of each phrase
+    if (b % 2 === 0) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 95);
+  }
+  // Melody — flute + violin (octave) + horn (lower octave) all together
+  c.phrase(MENU_CH.FLUTE, t, themeMain, 100);
+  c.phrase(MENU_CH.VIOLINS, t, themeMain, 90);
+  c.phrase(MENU_CH.HORN, t, themeHorn, 90);
+  // Cymbal swell at start
+  c.drum(DRUM.CRASH, t, 100);
+  // Big crescendo into outro
+  for (let i = 0; i < 4; i++) {
+    c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3 + Math.round(i * beat * 0.25), Math.round(beat * 0.25), 80 + i * 8);
+  }
+  t += 8 * bar;
+
+  // ---- Outro (8 bars): grand resolution + plagal cadence -------
+  // Bars 1-4: D - G - D - D (sustained, choir + strings + horns)
+  const outroProg = [A_PROG[0]!, A_PROG[4]!, A_PROG[0]!, A_PROG[0]!, A_PROG[4]!, A_PROG[0]!, A_PROG[0]!, A_PROG[0]!];
+  for (let b = 0; b < 8; b++) {
+    const chord = outroProg[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 95);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 80);
+    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 80);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 90);
+    // Brass sustains
+    c.chord(MENU_CH.BRASS, chord, tt, bar, 70);
+    // Horn melody — final restatement of the hook
+    if (b < 2) {
+      c.note(MENU_CH.HORN, chord[0]!, tt, bar, 90);
+    }
+  }
+  // Final timpani roll + crash
+  for (let i = 0; i < 6; i++) {
+    c.note(MENU_CH.TIMPANI, 38, t + 6 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.4), 80 + i * 5);
+  }
+  c.drum(DRUM.CRASH, t + 7 * bar, 110);
+  // Final tutti chord on bar 8 (held)
+  c.chord(MENU_CH.BRASS, A_PROG[0]!.concat([74, 78]), t + 7 * bar, c.beats(6), 100);
+  c.chord(MENU_CH.VIOLINS, A_PROG[0]!.concat([74, 78, 81]), t + 7 * bar, c.beats(6), 95);
+  c.chord(MENU_CH.STRINGS_LOW, A_PROG[0]!, t + 7 * bar, c.beats(6), 100);
+  c.chord(MENU_CH.CHOIR, A_PROG[0]!, t + 7 * bar, c.beats(6), 90);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 18. Skyline Daybreak — quieter title alternative, intimate → climax
+// ===========================================================================
+function composeSkylineDaybreak(): Uint8Array {
+  const c = new Composer(70);
+  c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 100, pan: 50, reverb: 95 });
+  c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 85, pan: 64, reverb: 110 });
+  c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 90, pan: 75, reverb: 110 });
+  c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 75, pan: 64, reverb: 75 });
+  c.setProgram(MENU_CH.HORN, GM.FRENCH_HORN).setChannel(MENU_CH.HORN, { vol: 80, pan: 50, reverb: 95 });
+  c.setProgram(MENU_CH.FLUTE, GM.FLUTE).setChannel(MENU_CH.FLUTE, { vol: 80, pan: 75, reverb: 100 });
+  c.setProgram(MENU_CH.OBOE, GM.OBOE).setChannel(MENU_CH.OBOE, { vol: 70, pan: 40, reverb: 95 });
+  c.setProgram(MENU_CH.BRASS, GM.BRASS_SECTION).setChannel(MENU_CH.BRASS, { vol: 80, pan: 60, reverb: 90 });
+  c.setProgram(MENU_CH.CHOIR, GM.CHOIR_AAH).setChannel(MENU_CH.CHOIR, { vol: 60, pan: 64, reverb: 127 });
+  c.setProgram(MENU_CH.HARP, GM.HARP).setChannel(MENU_CH.HARP, { vol: 65, pan: 35, reverb: 100 });
+  c.setProgram(MENU_CH.TIMPANI, GM.TIMPANI).setChannel(MENU_CH.TIMPANI, { vol: 90, pan: 64, reverb: 90 });
+
+  // Am - F - C - G  (vi-IV-I-V in C major; nostalgia chord progression)
+  const A_PROG = [
+    [57, 60, 64, 67],   // Am
+    [53, 57, 60, 65],   // F
+    [48, 52, 55, 60],   // C
+    [55, 59, 62, 67],   // G
+  ];
+  // Dm - Am - F - G - C - Am - F - G  (B section, deeper journey)
+  const B_PROG = [
+    [50, 53, 57, 60],   // Dm
+    [57, 60, 64, 67],   // Am
+    [53, 57, 60, 65],   // F
+    [55, 59, 62, 67],   // G
+    [48, 52, 55, 60],   // C
+    [57, 60, 64, 67],   // Am
+    [53, 57, 60, 65],   // F
+    [55, 59, 62, 67],   // G
+  ];
+
+  // Solo piano theme — wistful, descending phrase
+  const pianoTheme: Array<[number | null, number]> = [
+    // Am
+    [72, 1.5], [76, 0.5], [79, 1], [76, 1],
+    // F
+    [77, 1], [74, 1], [72, 2],
+    // C
+    [76, 1], [79, 1], [83, 2],
+    // G
+    [79, 1], [76, 1], [74, 2],
+  ];
+  // Flute melody — same shape, octave higher, slight variation
+  const fluteTheme: Array<[number | null, number]> = [
+    [84, 1.5], [88, 0.5], [91, 1], [88, 1],
+    [89, 1], [86, 1], [84, 2],
+    [88, 1], [91, 1], [95, 2],
+    [91, 1], [88, 1], [86, 2],
+  ];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // ---- Intro (8 bars): solo piano, then strings join ------------
+  // Bars 1-4: piano alone, sparse arpeggio
+  for (let b = 0; b < 4; b++) {
+    const chord = A_PROG[b]!;
+    const tt = t + b * bar;
+    // Left hand: bass + chord
+    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 60);
+    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 50);
+    // Right hand: melody arpeggio
+    const arp = [chord[2]!, chord[3]!, chord[2]! + 12, chord[3]!];
+    for (let i = 0; i < arp.length; i++) {
+      c.note(MENU_CH.PIANO, arp[i]!, tt + i * beat, Math.round(beat * 0.85), 65);
+    }
+  }
+  // Bars 5-8: strings sneak in, harp adds shimmer
+  for (let b = 4; b < 8; b++) {
+    const chord = A_PROG[b % 4]!;
+    const tt = t + b * bar;
+    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 65);
+    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 55);
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 50 + (b - 4) * 8);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 60);
+    // Harp arpeggio on bars 7-8
+    if (b >= 6) {
+      const arp = [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19];
+      for (let i = 0; i < arp.length; i++) {
+        c.note(MENU_CH.HARP, arp[i]!, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.45), 50);
+      }
+    }
+  }
+  t += 8 * bar;
+
+  // ---- A (8 bars): piano + strings + flute melody ---------------
+  for (let b = 0; b < 8; b++) {
+    const chord = A_PROG[b % 4]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 75);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 75);
+    // Piano comp
+    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 60);
+    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 55);
+    // Violins doubling middle voices
+    c.note(MENU_CH.VIOLINS, chord[2]!, tt, bar, 60);
+    // Soft timpani on bar 1 of each phrase
+    if (b === 0 || b === 4) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 75);
+  }
+  // Piano theme (low) + flute (high) — 4-bar theme repeated twice
+  c.phrase(MENU_CH.PIANO, t, pianoTheme, 80);
+  c.phrase(MENU_CH.FLUTE, t + 4 * bar, fluteTheme, 80);
+  t += 8 * bar;
+
+  // ---- B (8 bars): bridge — modulates, oboe + horn duet --------
+  for (let b = 0; b < 8; b++) {
+    const chord = B_PROG[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 75);
+    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 2.5, 50);
+    // Choir starts whispering halfway through
+    if (b >= 4) padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 55);
+  }
+  // Oboe call + horn answer (call-and-response)
+  const oboeCalls: Array<Array<[number | null, number]>> = [
+    [[74, 1], [77, 1], [76, 2]],   // Dm
+    [[null, 4]],
+    [[72, 1], [77, 1], [76, 2]],   // F
+    [[null, 4]],
+    [[72, 1], [76, 1], [79, 2]],   // C
+    [[null, 4]],
+    [[72, 1], [77, 1], [76, 2]],   // F
+    [[null, 4]],
+  ];
+  const hornAnswers: Array<Array<[number | null, number]>> = [
+    [[null, 4]],
+    [[60, 1], [64, 1], [67, 2]],   // Am
+    [[null, 4]],
+    [[62, 1], [67, 1], [71, 2]],   // G
+    [[null, 4]],
+    [[57, 1], [60, 1], [64, 2]],   // Am
+    [[null, 4]],
+    [[62, 1], [67, 1], [71, 2]],   // G
+  ];
+  for (let b = 0; b < 8; b++) {
+    c.phrase(MENU_CH.OBOE, t + b * bar, oboeCalls[b]!, 75);
+    c.phrase(MENU_CH.HORN, t + b * bar, hornAnswers[b]!, 75);
+  }
+  // Crescendo into climax (last bar)
+  for (let i = 0; i < 4; i++) {
+    c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3 + Math.round(i * beat * 0.25), Math.round(beat * 0.25), 75 + i * 8);
+  }
+  c.drum(DRUM.CRASH, t + 7 * bar + beat * 3, 75);
+  t += 8 * bar;
+
+  // ---- A' Climax (8 bars): full orchestra, choir, brass --------
+  for (let b = 0; b < 8; b++) {
+    const chord = A_PROG[b % 4]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 100);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 85);
+    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 80);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 95);
+    c.chord(MENU_CH.PIANO, chord, tt, beat, 75);
+    c.chord(MENU_CH.PIANO, chord, tt + beat * 2, beat, 70);
+    // Brass on beat 1
+    c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 80);
+    // Timpani every 2 beats
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 95);
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 2, beat, 80);
+  }
+  // Triple-melody climax: piano + flute + violin + horn all on theme
+  c.phrase(MENU_CH.PIANO, t, pianoTheme, 90);
+  c.phrase(MENU_CH.PIANO, t + 4 * bar, pianoTheme, 90);
+  c.phrase(MENU_CH.FLUTE, t, fluteTheme, 95);
+  c.phrase(MENU_CH.FLUTE, t + 4 * bar, fluteTheme, 95);
+  // Violin doubles flute one octave lower
+  c.phrase(MENU_CH.VIOLINS, t, fluteTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
+  c.phrase(MENU_CH.VIOLINS, t + 4 * bar, fluteTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
+  // Horn plays piano line one octave lower
+  c.phrase(MENU_CH.HORN, t, pianoTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 85);
+  c.phrase(MENU_CH.HORN, t + 4 * bar, pianoTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 85);
+  c.drum(DRUM.CRASH, t, 110);
+  t += 8 * bar;
+
+  // ---- Outro (8 bars): wind down, solo piano returns ----------
+  // Bars 1-4: orchestra fades, piano persists
+  for (let b = 0; b < 4; b++) {
+    const chord = A_PROG[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80 - b * 10);
+    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 60 - b * 10);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 70);
+    // Piano arpeggio
+    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 70);
+    const arp = [chord[1]!, chord[2]!, chord[3]!, chord[2]!];
+    for (let i = 0; i < arp.length; i++) {
+      c.note(MENU_CH.PIANO, arp[i]!, tt + i * beat, Math.round(beat * 0.85), 60);
+    }
+  }
+  // Bars 5-7: solo piano with sparse harp
+  for (let b = 4; b < 7; b++) {
+    const chord = A_PROG[b % 4]!;
+    const tt = t + b * bar;
+    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 65);
+    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 55);
+    if (b === 5) {
+      const arp = [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19];
+      for (let i = 0; i < arp.length; i++) {
+        c.note(MENU_CH.HARP, arp[i]!, tt + Math.round(i * beat), Math.round(beat * 0.85), 50);
+      }
+    }
+  }
+  // Bar 8: final C major chord — soft, sustained
+  c.chord(MENU_CH.PIANO, [48, 60, 64, 67, 72], t + 7 * bar, c.beats(6), 65);
+  padChord(c, MENU_CH.STRINGS_LOW, [48, 55, 60, 64], t + 7 * bar, c.beats(6), 60);
+  padChord(c, MENU_CH.CHOIR, [48, 55, 60], t + 7 * bar, c.beats(6), 50);
+  c.note(MENU_CH.CONTRABASS, 36, t + 7 * bar, c.beats(6), 70);
+
+  return c.build();
+}
+
+// ===========================================================================
 // Track registry
-// ---------------------------------------------------------------------------
+// ===========================================================================
 export const TRACKS: Track[] = [
-  LOBBY_SUNRISE,
-  BOULEVARD_BRUNCH,
-  ATRIUM_GLOW,
-  RUSH_HOUR,
-  BOARDROOM_HUM,
-  GARDEN_COURT,
-  NEON_PROMENADE,
-  DATACENTER_DRIFT,
-  PENTHOUSE_VELVET,
-  CONCRETE_BLOOM,
-  CATHEDRAL_GLOW,
-  SKYLINE_PULSE,
-  TWILIGHT_LOUNGE,
-  ZENITH_DRIFT,
-  CRYSTAL_ATRIUM,
-  CRISIS_PULSE,
+  // ---- Menu / title themes (StartScreen pool) ----
+  { id: "vibescraper-overture", title: "VibeScraper Overture", mood: "epic", bpm: 76, tags: ["title", "menu", "orchestral"], category: "menu", blurb: "Hauptthema — Streicher, Hörner, Pauke, ein Versprechen vom Bauen.", compose: composeVibescraperOverture },
+  { id: "skyline-daybreak", title: "Skyline Daybreak", mood: "title", bpm: 70, tags: ["title", "menu", "intimate"], category: "menu", blurb: "Soloklavier zur Morgendämmerung, dann hebt sich das ganze Orchester.", compose: composeSkylineDaybreak },
+  // ---- In-game tracks (GameScreen pool, adaptive) ----
+  { id: "lobby-sunrise", title: "Lobby Sunrise", mood: "morning", bpm: 86, tags: ["morning", "weekday", "bright"], category: "game", blurb: "Erstes Licht, warme Foyerlampen, der Tag beginnt sanft.", compose: composeLobbySunrise },
+  { id: "boulevard-brunch", title: "Boulevard Brunch", mood: "weekend", bpm: 96, tags: ["weekend", "day", "lounge"], category: "game", blurb: "Spätes Frühstück mit Rhodes-Akkorden und Brushed-Becken.", compose: composeBoulevardBrunch },
+  { id: "atrium-glow", title: "Atrium Glow", mood: "ambient", bpm: 72, tags: ["calm", "day", "minimal"], category: "game", blurb: "Glasdach, schwebende Pads, gelegentliche Glocken.", compose: composeAtriumGlow },
+  { id: "rush-hour", title: "Rush Hour", mood: "rush", bpm: 124, tags: ["weekday", "busy", "office"], category: "game", blurb: "Aufzüge im Akkord, Fahrstuhltanz im Foyer.", compose: composeRushHour },
+  { id: "boardroom-hum", title: "Boardroom Hum", mood: "day", bpm: 86, tags: ["weekday", "vibe:corporate", "calm"], category: "game", blurb: "Glaswände, gedämpfte Stimmen, ruhige Aussicht.", compose: composeBoardroomHum },
+  { id: "garden-court", title: "Garden Court", mood: "pastoral", bpm: 78, tags: ["day", "vibe:eco", "outdoor"], category: "game", blurb: "Dachgarten im Sommerwind, Flötentupfer im Geäst.", compose: composeGardenCourt },
+  { id: "neon-promenade", title: "Neon Promenade", mood: "synthwave", bpm: 100, tags: ["evening", "vibe:luxe", "neon"], category: "game", blurb: "Lichterketten am Boulevard, der Bass zieht durch die Nacht.", compose: composeNeonPromenade },
+  { id: "datacenter-drift", title: "Datacenter Drift", mood: "minimal", bpm: 120, tags: ["night", "vibe:corporate", "tech"], category: "game", blurb: "Ozeanblauer Cluster, blinkende LEDs auf 16tel-Raster.", compose: composeDatacenterDrift },
+  { id: "penthouse-velvet", title: "Penthouse Velvet", mood: "lounge", bpm: 72, tags: ["night", "vibe:luxe", "slow"], category: "game", blurb: "Marmorboden, Whiskyglas, Skyline draußen vor der Wand.", compose: composePenthouseVelvet },
+  { id: "concrete-bloom", title: "Concrete Bloom", mood: "minimal", bpm: 108, tags: ["day", "minimal"], category: "game", blurb: "Wiederkehrendes Marimba-Muster, leicht verschoben gegen sich selbst.", compose: composeConcreteBloom },
+  { id: "cathedral-glow", title: "Cathedral Glow", mood: "cathedral", bpm: 60, tags: ["celebrate", "stars:5", "ceremony"], category: "game", blurb: "Buntglas und Pfeifenorgel — wenn der Turm seinen Ritus findet.", compose: composeCathedralGlow },
+  { id: "skyline-pulse", title: "Skyline Pulse", mood: "rush", bpm: 128, tags: ["weekday", "busy"], category: "game", blurb: "16tel-Hi-Hat, Stadtfluchten zur Sonnenwende.", compose: composeSkylinePulse },
+  { id: "twilight-lounge", title: "Twilight Lounge", mood: "jazz", bpm: 92, tags: ["evening", "vibe:bohemian", "lounge"], category: "game", blurb: "Sechs Akkorde, ein Cocktail, draußen schaltet die Stadt das Licht.", compose: composeTwilightLounge },
+  { id: "zenith-drift", title: "Zenith Drift", mood: "night", bpm: 56, tags: ["night", "deep", "ambient"], category: "game", blurb: "Sterne über dem Penthouse, Pads atmen langsam.", compose: composeZenithDrift },
+  { id: "crystal-atrium", title: "Crystal Atrium", mood: "ambient", bpm: 68, tags: ["day", "calm", "minimal"], category: "game", blurb: "Glasskulptur im Atrium, Töne wie Tropfen auf Stein.", compose: composeCrystalAtrium },
+  { id: "crisis-pulse", title: "Crisis Pulse", mood: "tense", bpm: 132, tags: ["event:fire", "event:blackout", "event:storm", "urgent"], category: "game", blurb: "Pulsierende Sirenen, Hektik in den Korridoren.", compose: composeCrisisPulse },
 ];
 
 export function trackById(id: string): Track | undefined {
   return TRACKS.find((t) => t.id === id);
-}
-
-/** Per-track + per-section + per-bar deterministic seed — used by the engine. */
-export function makeBarRng(trackId: string, sectionName: string, bar: number): () => number {
-  return rng(hashStr(trackId + ":" + sectionName) ^ (bar * 0x9e3779b1));
 }

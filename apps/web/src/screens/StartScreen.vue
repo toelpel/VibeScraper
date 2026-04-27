@@ -1,15 +1,42 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
+import AudioToggle from "../components/AudioToggle.vue";
 import NewTowerDialog from "../components/NewTowerDialog.vue";
 import SavesPanel from "../components/SavesPanel.vue";
 import StartScreenBg from "../components/StartScreenBg.vue";
 import { api } from "../lib/api.js";
+import { useAudioStore } from "../stores/audio.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
 import { createInitialState } from "@vibescraper/shared";
 
 const session = useSessionStore();
 const game = useGameStore();
+const audio = useAudioStore();
+
+// Switch the audio engine into the menu pool while we're on this screen,
+// so the StartScreen draws from the cinematic title themes — and bootstrap
+// on the first user interaction so the SoundFont starts loading early.
+audio.setCategory("menu");
+
+function startAudioOnce() {
+  audio.ensureStarted();
+  window.removeEventListener("pointerdown", startAudioOnce);
+  window.removeEventListener("keydown", startAudioOnce);
+}
+
+onMounted(() => {
+  audio.setCategory("menu");
+  if (!audio.started) {
+    window.addEventListener("pointerdown", startAudioOnce, { once: true });
+    window.addEventListener("keydown", startAudioOnce, { once: true });
+  }
+});
+
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", startAudioOnce);
+  window.removeEventListener("keydown", startAudioOnce);
+});
 
 const showSaves = ref(false);
 const showNewTower = ref(false);
@@ -74,6 +101,7 @@ function onImport() {
 <template>
   <section class="start">
     <StartScreenBg />
+    <AudioToggle />
 
     <div class="start__logo">
       <h1>VIBESCRAPER</h1>

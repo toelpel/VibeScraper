@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, watch } from "vue";
 import { startAudio, type AudioContextHints, type AudioEngineHandle } from "../audio/audio-engine.js";
+import { TRACKS, type Track, type TrackCategory } from "../audio/tracks.js";
 
 const STORAGE_KEY = "stv:audio";
 
@@ -24,13 +25,38 @@ function loadPersisted(): PersistedAudio {
   }
 }
 
+/** Snapshot of a track for UI lists (no `compose` function). */
+export interface TrackInfo {
+  id: string;
+  title: string;
+  mood: string;
+  category: TrackCategory;
+  bpm: number;
+  blurb?: string;
+}
+
+function trackInfo(t: Track): TrackInfo {
+  const info: TrackInfo = { id: t.id, title: t.title, mood: t.mood, category: t.category, bpm: t.bpm };
+  if (t.blurb !== undefined) info.blurb = t.blurb;
+  return info;
+}
+
 export const useAudioStore = defineStore("audio", () => {
   const persisted = loadPersisted();
   const mode = ref<"music" | "off">(persisted.mode);
   const volume = ref<number>(persisted.volume);
   const started = ref<boolean>(false);
+  const loading = ref<boolean>(false);
   const currentTrackTitle = ref<string | null>(null);
+  const currentTrackId = ref<string | null>(null);
+  const manualTrackId = ref<string | null>(null);
+  const category = ref<TrackCategory>("game");
   let handle: AudioEngineHandle | null = null;
+
+  /** All tracks split by category, for the Jukebox UI. */
+  const tracks = TRACKS.map(trackInfo);
+  const menuTracks = tracks.filter((t) => t.category === "menu");
+  const gameTracks = tracks.filter((t) => t.category === "game");
 
   function persist() {
     try {
@@ -53,8 +79,16 @@ export const useAudioStore = defineStore("audio", () => {
     handle = startAudio();
     handle.setMode(mode.value);
     handle.setVolume(volume.value);
-    handle.onTrackChange((title) => {
+    handle.setCategory(category.value);
+    handle.onTrackChange((title, id) => {
       currentTrackTitle.value = title;
+      currentTrackId.value = id;
+    });
+    handle.onLoadingChange((l) => {
+      loading.value = l;
+    });
+    handle.onManualChange((id) => {
+      manualTrackId.value = id;
     });
     started.value = true;
     return handle;
@@ -80,8 +114,24 @@ export const useAudioStore = defineStore("audio", () => {
     handle?.setContext(c);
   }
 
+  function setCategory(c: TrackCategory) {
+    category.value = c;
+    handle?.setCategory(c);
+  }
+
   function skipTrack() {
     handle?.skip();
+  }
+
+  /** Pick a specific track from the Jukebox; this disables auto-selection. */
+  function playTrack(id: string) {
+    ensureStarted();
+    handle?.setManualTrack(id);
+  }
+
+  /** Resume adaptive selection (clears the Jukebox lock). */
+  function returnToAuto() {
+    handle?.setManualTrack(null);
   }
 
   watch([mode, volume], () => persist());
@@ -90,12 +140,22 @@ export const useAudioStore = defineStore("audio", () => {
     mode,
     volume,
     started,
+    loading,
     currentTrackTitle,
+    currentTrackId,
+    manualTrackId,
+    category,
+    tracks,
+    menuTracks,
+    gameTracks,
     ensureStarted,
     setMode,
     setVolume,
     toggleMute,
     setContext,
+    setCategory,
     skipTrack,
+    playTrack,
+    returnToAuto,
   };
 });

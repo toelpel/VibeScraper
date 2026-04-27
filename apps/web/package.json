@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@vibescraper/shared": "workspace:*",
+    "midi-writer-js": "^3.2.1",
     "pinia": "^2.2.4",
     "pixi.js": "^8.5.1",
+    "spessasynth_lib": "^4.2.15",
     "three": "^0.184.0",
     "vue": "^3.5.11"
   },
