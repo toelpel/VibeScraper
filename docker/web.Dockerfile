@@ -15,7 +15,8 @@ FROM deps AS build
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY apps/web apps/web
-RUN pnpm --filter @vibescraper/web build
+RUN pnpm --filter @vibescraper/shared build && \
+    pnpm --filter @vibescraper/web build
 
 FROM nginx:1.27-alpine AS runtime
 COPY docker/web.nginx.conf /etc/nginx/conf.d/default.conf
