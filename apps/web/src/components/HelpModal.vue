@@ -1,23 +1,33 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+/**
+ * HelpModal — keybinding reference + tutorial replay.
+ *
+ * Open state is owned by `ui.activeTopPanel === "help"` so the toggle in the
+ * ActionRail and the `?` / `H` keyboard shortcuts route through one source
+ * of truth.
+ */
+import { onMounted, onUnmounted } from "vue";
 import { useUiStore } from "../stores/ui.js";
 
-const open = ref(false);
 const ui = useUiStore();
+
+function close() {
+  if (ui.activeTopPanel === "help") ui.closeTopPanel();
+}
 
 function replayTutorial() {
   ui.tutorialReset();
-  open.value = false;
+  close();
 }
 
 function onKey(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-  if (e.key === "?" || (e.shiftKey && e.key === "/") || e.key === "h") {
+  if (e.key === "?" || (e.shiftKey && e.key === "/") || e.key === "h" || e.key === "H") {
     e.preventDefault();
-    open.value = !open.value;
-  } else if (e.key === "Escape" && open.value) {
-    open.value = false;
+    ui.toggleTopPanel("help");
+  } else if (e.key === "Escape" && ui.activeTopPanel === "help") {
+    close();
   }
 }
 
@@ -34,17 +44,17 @@ const keys: Array<[string, string]> = [
   ["0", "Ansicht zurücksetzen"],
   ["Leertaste", "Pause / Weiter"],
   ["1 / 2 / 3", "Geschwindigkeit 1× / 3× / 9×"],
+  ["B", "Bau-Menü ein/aus"],
   ["T", "Tech-Tree öffnen / schliessen"],
   ["M", "Stimmungs-Heatmap an / aus"],
-  ["Esc", "Bau-Auswahl abbrechen"],
+  ["Esc", "Menü schliessen / Bau abbrechen"],
   ["? oder H", "Diese Hilfe"],
 ];
 </script>
 
 <template>
-  <button class="help-btn" :title="'Tastenkürzel (?)'" @click="open = !open">?</button>
-  <template v-if="open">
-    <div class="scrim" @click="open = false"></div>
+  <template v-if="ui.activeTopPanel === 'help'">
+    <div class="scrim" @click="close"></div>
     <div class="dialog help-dialog" @click.stop>
       <h2>Tastenkürzel</h2>
       <ul class="help-list">
@@ -57,7 +67,7 @@ const keys: Array<[string, string]> = [
         <button class="menu-btn menu-btn--ghost" @click="replayTutorial">
           Tutorial neu starten
         </button>
-        <button class="menu-btn" @click="open = false">schliessen</button>
+        <button class="menu-btn" @click="close">schliessen</button>
       </div>
     </div>
   </template>

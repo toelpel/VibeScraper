@@ -42,9 +42,14 @@ try {
 } catch {
   /* storage unavailable */
 }
+// Mirror the collapsed state into the ui store so other right-anchored chips
+// (ActionRail, dropdown panels, EventsHud, DemandHud) can offset by either
+// the full panel width or the slim rail width.
+ui.setBuildMenuCollapsed(collapsed.value);
 
 function toggle() {
   collapsed.value = !collapsed.value;
+  ui.setBuildMenuCollapsed(collapsed.value);
   try {
     localStorage.setItem(STORAGE_KEY, collapsed.value ? "1" : "0");
   } catch {

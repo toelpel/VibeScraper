@@ -40,6 +40,12 @@ const TUTORIAL_KEY = "vibescraper:tutorial-done";
  * (if any) has its detail pane open, hover tooltips, temporary selections,
  * visual-option toggles, and the live rivals snapshot for HUD display.
  */
+/**
+ * Which dropdown panel — if any — is currently open in the top-right ActionRail.
+ * At most one is open at a time so they don't overlap.
+ */
+export type TopPanel = "tenants" | "quests" | "audio" | "help" | null;
+
 export const useUiStore = defineStore("ui", () => {
   const selectedRoomId = ref<string | null>(null);
   const selectedPersonId = ref<string | null>(null);
@@ -47,6 +53,8 @@ export const useUiStore = defineStore("ui", () => {
   const rivals = ref<RivalTower[]>([]);
   const showRivalsPanel = ref(false);
   const showTechTree = ref(false);
+  const activeTopPanel = ref<TopPanel>(null);
+  const buildMenuCollapsed = ref<boolean>(false);
 
   // Onboarding tutorial — 0..N for active step, -1 = finished/dismissed.
   const tutorialStep = ref<number>(loadTutorialStep());
@@ -112,6 +120,16 @@ export const useUiStore = defineStore("ui", () => {
     try { localStorage.removeItem(TUTORIAL_KEY); } catch { /* ignore */ }
   }
 
+  function toggleTopPanel(p: Exclude<TopPanel, null>) {
+    activeTopPanel.value = activeTopPanel.value === p ? null : p;
+  }
+  function closeTopPanel() {
+    activeTopPanel.value = null;
+  }
+  function setBuildMenuCollapsed(c: boolean) {
+    buildMenuCollapsed.value = c;
+  }
+
   return {
     selectedRoomId,
     selectRoom,
@@ -127,6 +145,11 @@ export const useUiStore = defineStore("ui", () => {
     openTechTree,
     closeTechTree,
     toggleTechTree,
+    activeTopPanel,
+    toggleTopPanel,
+    closeTopPanel,
+    buildMenuCollapsed,
+    setBuildMenuCollapsed,
     tutorialStep,
     tutorialNext,
     tutorialFinish,

@@ -2154,24 +2154,24 @@ const MENU_CH = {
 } as const;
 
 // ===========================================================================
-// 17. VibeScraper Overture — opulent main title in D major
+// 17. VibeScraper Overture — heroic anthemic main title (D major, driving)
 // ===========================================================================
 function composeVibescraperOverture(): Uint8Array {
-  const c = new Composer(76);
-  c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 70, pan: 50, reverb: 95 });
-  c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 95, pan: 64, reverb: 110 });
-  c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 90, pan: 64, reverb: 80 });
-  c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 95, pan: 75, reverb: 110 });
-  c.setProgram(MENU_CH.HORN, GM.FRENCH_HORN).setChannel(MENU_CH.HORN, { vol: 90, pan: 50, reverb: 95 });
-  c.setProgram(MENU_CH.FLUTE, GM.FLUTE).setChannel(MENU_CH.FLUTE, { vol: 80, pan: 80, reverb: 100 });
-  c.setProgram(MENU_CH.OBOE, GM.OBOE).setChannel(MENU_CH.OBOE, { vol: 75, pan: 45, reverb: 95 });
-  c.setProgram(MENU_CH.TIMPANI, GM.TIMPANI).setChannel(MENU_CH.TIMPANI, { vol: 100, pan: 64, reverb: 90 });
-  c.setProgram(MENU_CH.BRASS, GM.BRASS_SECTION).setChannel(MENU_CH.BRASS, { vol: 85, pan: 60, reverb: 90 });
-  c.setProgram(MENU_CH.CHOIR, GM.CHOIR_AAH).setChannel(MENU_CH.CHOIR, { vol: 65, pan: 64, reverb: 127 });
-  c.setProgram(MENU_CH.HARP, GM.HARP).setChannel(MENU_CH.HARP, { vol: 70, pan: 35, reverb: 100 });
-  c.setChannel(MENU_CH.DRUMS, { vol: 80, reverb: 85 });
+  const c = new Composer(112);
+  c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 75, pan: 50, reverb: 80 });
+  c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 95, pan: 64, reverb: 100 });
+  c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 100, pan: 64, reverb: 70 });
+  c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 100, pan: 75, reverb: 100 });
+  c.setProgram(MENU_CH.HORN, GM.FRENCH_HORN).setChannel(MENU_CH.HORN, { vol: 95, pan: 50, reverb: 85 });
+  c.setProgram(MENU_CH.FLUTE, GM.FLUTE).setChannel(MENU_CH.FLUTE, { vol: 85, pan: 80, reverb: 90 });
+  c.setProgram(MENU_CH.OBOE, GM.OBOE).setChannel(MENU_CH.OBOE, { vol: 75, pan: 45, reverb: 90 });
+  c.setProgram(MENU_CH.TIMPANI, GM.TIMPANI).setChannel(MENU_CH.TIMPANI, { vol: 110, pan: 64, reverb: 80 });
+  c.setProgram(MENU_CH.BRASS, GM.BRASS_SECTION).setChannel(MENU_CH.BRASS, { vol: 100, pan: 60, reverb: 80 });
+  c.setProgram(MENU_CH.CHOIR, GM.CHOIR_AAH).setChannel(MENU_CH.CHOIR, { vol: 70, pan: 64, reverb: 120 });
+  c.setProgram(MENU_CH.HARP, GM.HARP).setChannel(MENU_CH.HARP, { vol: 75, pan: 35, reverb: 95 });
+  c.setChannel(MENU_CH.DRUMS, { vol: 95, reverb: 70 });
 
-  // D major progression — D - A - Bm - F#m / G - D - G - A (8-bar phrase)
+  // Heroic D-major progression: D - A - Bm - F#m / G - D - G - A
   const A_PROG = [
     [50, 54, 57, 62],   // D
     [45, 49, 52, 57],   // A
@@ -2182,425 +2182,551 @@ function composeVibescraperOverture(): Uint8Array {
     [43, 47, 50, 55],   // G
     [45, 49, 52, 57],   // A
   ];
-  // B section — modulated, more pensive: Bm - F#m - G - D / Em - Bm - G - A
+  // B section — Bm-F#m-G-A then push back: triumphant lifts
   const B_PROG = [
     [47, 50, 54, 59],   // Bm
     [42, 45, 49, 54],   // F#m
     [43, 47, 50, 55],   // G
-    [50, 54, 57, 62],   // D
-    [40, 43, 47, 52],   // Em
-    [47, 50, 54, 59],   // Bm
-    [43, 47, 50, 55],   // G
     [45, 49, 52, 57],   // A
+    [47, 50, 54, 59],   // Bm
+    [55, 59, 62, 67],   // G (octave higher)
+    [43, 47, 50, 55],   // G
+    [45, 49, 52, 57],   // A — sets up the "truck-driver modulation" up a step
   ];
+  // A' modulated up a whole step into E major — instant lift
+  const A_PROG_HIGH = A_PROG.map((ch) => ch.map((m) => m + 2));
 
-  // Main melodic theme — singable, 8-bar arc
-  // Notes are absolute MIDI; phrased as [midi|null, beats]
+  // The HOOK — heroic call, snappy 8th-note phrasing, lots of leaps.
+  // Eight bars, one phrase per bar, each ending on a strong chord-tone.
   const themeMain: Array<[number | null, number]> = [
-    // D bar
-    [74, 1], [81, 1], [78, 2],          // D5 A5 F#5
-    // A bar
-    [76, 1], [73, 1], [76, 2],          // E5 C#5 E5
-    // Bm bar
-    [74, 1], [78, 1], [81, 2],          // D5 F#5 A5
-    // F#m bar
-    [78, 2], [73, 2],                   // F#5 C#5
-    // G bar
-    [79, 1], [83, 1], [86, 2],          // G5 B5 D6
-    // D bar
-    [81, 2], [78, 2],                   // A5 F#5
-    // G bar
-    [79, 1], [81, 1], [83, 2],          // G5 A5 B5
-    // A bar (turn-around back into reprise)
-    [81, 2], [73, 2],                   // A5 C#5
+    // D bar — D-F#-A leap up, then settle
+    [74, 0.5], [78, 0.5], [81, 1], [78, 1], [74, 1],
+    // A bar — answer phrase, settle on E
+    [76, 0.5], [73, 0.5], [76, 1], [81, 2],
+    // Bm bar — push higher, peak F#5
+    [74, 0.5], [78, 0.5], [83, 1], [78, 1], [74, 1],
+    // F#m bar — descending spiral
+    [73, 0.5], [69, 0.5], [66, 1], [73, 2],
+    // G bar — climb to high D
+    [79, 0.5], [83, 0.5], [86, 1], [83, 1], [79, 1],
+    // D bar — peak A5, settle to F#5
+    [81, 0.5], [78, 0.5], [86, 1], [81, 2],
+    // G bar — momentum, repeat hook
+    [79, 0.5], [83, 0.5], [86, 1], [83, 1], [79, 1],
+    // A bar — turnaround back to D
+    [81, 1], [76, 1], [73, 2],
   ];
-
-  // Counter-melody played by horn an octave lower
-  const themeHorn = themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]);
 
   const bar = c.bars(1);
   const beat = c.beats(1);
   let t = 0;
 
-  // ---- Intro (8 bars): mysterious, slow build ---------------------
-  // bars 1-4: solo low strings + slow contrabass
-  for (let b = 0; b < 4; b++) {
-    const chord = A_PROG[b]!;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, t + b * bar, bar, 65);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, t + b * bar, bar, 70);
+  // --------------------------------------------------------------------
+  // INTRO (4 bars): brass fanfare + timpani hits → snare crescendo
+  // --------------------------------------------------------------------
+  // Fanfare on horn + brass — D-A-D motif
+  c.note(MENU_CH.HORN, 62, t, beat, 100);
+  c.note(MENU_CH.HORN, 69, t + beat, beat, 100);
+  c.note(MENU_CH.HORN, 74, t + beat * 2, beat * 2, 105);
+  c.note(MENU_CH.BRASS, 62, t, beat, 90);
+  c.note(MENU_CH.BRASS, 69, t + beat, beat, 90);
+  c.note(MENU_CH.BRASS, 74, t + beat * 2, beat * 2, 95);
+  c.note(MENU_CH.TIMPANI, 38, t, beat, 110);
+  c.note(MENU_CH.TIMPANI, 38, t + beat * 2, beat, 100);
+  c.drum(DRUM.CRASH, t, 110);
+
+  // Bar 2: pedal D + cymbal sizzle
+  c.note(MENU_CH.STRINGS_LOW, 50, t + bar, bar, 70);
+  c.note(MENU_CH.CONTRABASS, 38, t + bar, bar, 80);
+  c.drum(DRUM.RIDE, t + bar, 60);
+
+  // Bar 3: rolling timpani build with strings ostinato preview
+  for (let i = 0; i < 8; i++) {
+    c.note(MENU_CH.VIOLINS, [62, 66, 69, 66][i % 4]!, t + 2 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.45), 60 + i * 4);
   }
-  // bars 5-6: horn fanfare hint (D - F# - A - D motif)
-  c.note(MENU_CH.HORN, 62, t + 4 * bar, beat * 2, 80);
-  c.note(MENU_CH.HORN, 66, t + 4 * bar + beat * 2, beat * 2, 85);
-  c.note(MENU_CH.HORN, 69, t + 5 * bar, beat * 2, 85);
-  c.note(MENU_CH.HORN, 74, t + 5 * bar + beat * 2, beat * 2, 90);
-  for (let b = 4; b < 6; b++) {
-    const chord = A_PROG[b]!;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, t + b * bar, bar, 70);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, t + b * bar, bar, 75);
-  }
-  // bars 7-8: harp arpeggio + timpani roll into A section
-  for (let b = 6; b < 8; b++) {
-    const chord = A_PROG[b]!;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, t + b * bar, bar, 75);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, t + b * bar, bar, 75);
-    // Harp arpeggio sweeps up
-    const arp = [chord[0]!, chord[1]!, chord[2]!, chord[3]!, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19, chord[3]! + 19];
-    for (let i = 0; i < arp.length; i++) {
-      c.note(MENU_CH.HARP, arp[i]!, t + b * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.45), 60 + i * 4);
+  c.note(MENU_CH.CONTRABASS, 38, t + 2 * bar, bar, 85);
+  for (let i = 0; i < 4; i++) c.note(MENU_CH.TIMPANI, 38, t + 2 * bar + i * beat, Math.round(beat * 0.7), 75 + i * 6);
+
+  // Bar 4: snare-roll crescendo + brass swell into A
+  for (let i = 0; i < 16; i++) c.drum(DRUM.SNARE, t + 3 * bar + Math.round(i * beat * 0.25), 50 + i * 4);
+  c.chord(MENU_CH.BRASS, [50, 54, 57, 62, 66], t + 3 * bar + beat * 3, beat, 100);
+  c.note(MENU_CH.TIMPANI, 38, t + 3 * bar + beat * 3, beat, 105);
+  c.note(MENU_CH.CONTRABASS, 38, t + 3 * bar, bar, 90);
+  c.drum(DRUM.CRASH, t + 3 * bar + beat * 3, 95);
+  t += 4 * bar;
+
+  // --------------------------------------------------------------------
+  // A (16 bars = two passes of the 8-bar progression): driving full band
+  // --------------------------------------------------------------------
+  for (let pass = 0; pass < 2; pass++) {
+    for (let b = 0; b < 8; b++) {
+      const chord = A_PROG[b]!;
+      const tt = t + (pass * 8 + b) * bar;
+      // Pad chord (held)
+      padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80);
+      // Pumping contrabass — root on every beat
+      for (let i = 0; i < 4; i++) c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt + i * beat, Math.round(beat * 0.85), 95);
+      // Driving 8th-note string ostinato — top two notes alternating
+      for (let i = 0; i < 8; i++) {
+        const v = i % 2 === 0 ? 70 : 55;
+        const note = i % 2 === 0 ? chord[2]! : chord[3]!;
+        c.note(MENU_CH.VIOLINS, note + 12, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.42), v);
+      }
+      // Brass stabs on beat 1 of each bar
+      c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 80 + pass * 8);
+      // Timpani: D on beat 1, A on beat 3 of "downbeat" bars
+      if (b % 2 === 0) {
+        c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, Math.round(beat * 0.6), 95);
+        c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 2, Math.round(beat * 0.6), 80);
+      }
+      // Snare on beat 2 + 4
+      c.drum(DRUM.SNARE, tt + beat, 80 + pass * 5);
+      c.drum(DRUM.SNARE, tt + beat * 3, 80 + pass * 5);
+      // Hi-hat 8ths
+      for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5), i % 2 === 0 ? 50 : 40);
+    }
+    // Heroic main theme — flute + violin + horn on first pass; add piano on second
+    c.phrase(MENU_CH.FLUTE, t + pass * 8 * bar, themeMain, 95);
+    c.phrase(MENU_CH.VIOLINS, t + pass * 8 * bar, themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
+    c.phrase(MENU_CH.HORN, t + pass * 8 * bar, themeMain.map(([m, b]) => [m === null ? null : m - 24, b] as [number | null, number]), 90);
+    if (pass === 1) {
+      // Cymbal accent at start of pass 2
+      c.drum(DRUM.CRASH, t + 8 * bar, 90);
+      // Piano doubles flute
+      c.phrase(MENU_CH.PIANO, t + 8 * bar, themeMain, 70);
     }
   }
-  // Timpani roll on bar 8 (4 hits crescendo)
-  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 2, beat, 65);
-  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 2 + Math.round(beat * 0.5), Math.round(beat * 0.5), 75);
-  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3, Math.round(beat * 0.5), 90);
-  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3 + Math.round(beat * 0.5), Math.round(beat * 0.5), 105);
-  // Cymbal swell into A
-  c.drum(DRUM.CRASH, t + 7 * bar + beat * 3, 70);
-  t += 8 * bar;
+  t += 16 * bar;
 
-  // ---- A (8 bars): main theme on flute + violin, full strings ----
-  for (let b = 0; b < 8; b++) {
-    const chord = A_PROG[b]!;
-    const tt = t + b * bar;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80);
-    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 50);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 85);
-    // Timpani on beat 1 of each phrase
-    if (b % 4 === 0) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 90);
-    if (b === 3 || b === 7) {
-      // Pickup hits on bar 4 + 8
-      c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 3, Math.round(beat * 0.5), 70);
-      c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 3 + Math.round(beat * 0.5), Math.round(beat * 0.5), 85);
-    }
-  }
-  // Theme on flute (top) + violin (8va lower implied via sustained chord)
-  c.phrase(MENU_CH.FLUTE, t, themeMain, 90);
-  c.phrase(MENU_CH.VIOLINS, t, themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 75);
-  t += 8 * bar;
-
-  // ---- B (8 bars): bridge — woodwind duet, more intimate -------
+  // --------------------------------------------------------------------
+  // B (8 bars): bridge — drops to woodwind dialogue, then swells back up
+  // --------------------------------------------------------------------
   for (let b = 0; b < 8; b++) {
     const chord = B_PROG[b]!;
-    const tt = t + b * bar;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 70);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 75);
-    // Soft choir hint
-    if (b >= 4) {
-      padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 50);
-    }
-  }
-  // Oboe + flute duet over the bridge
-  const oboeBridge: Array<[number | null, number]> = [
-    // Bm
-    [71, 2], [74, 2],
-    // F#m
-    [73, 2], [69, 2],
-    // G
-    [74, 1], [76, 1], [79, 2],
-    // D
-    [78, 2], [74, 2],
-    // Em
-    [76, 2], [79, 2],
-    // Bm
-    [78, 2], [74, 2],
-    // G
-    [74, 1], [76, 1], [79, 2],
-    // A
-    [76, 2], [73, 2],
-  ];
-  c.phrase(MENU_CH.OBOE, t, oboeBridge, 75);
-  // Flute echoes a third higher, delayed by half a bar
-  const fluteBridge = oboeBridge.map(([m, b]) => [m === null ? null : m + 4, b] as [number | null, number]);
-  c.phrase(MENU_CH.FLUTE, t + beat * 2, fluteBridge.slice(0, 14), 65);
-  // Light timpani on big chord changes
-  for (const b of [0, 2, 4, 6]) {
-    c.note(MENU_CH.TIMPANI, B_PROG[b]![0]! - 12, t + b * bar, beat, 65);
-  }
-  t += 8 * bar;
-
-  // ---- A' (8 bars): full orchestra, choir, brass, timpani ------
-  for (let b = 0; b < 8; b++) {
-    const chord = A_PROG[b]!;
-    const tt = t + b * bar;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 95);
-    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 70);
-    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 75);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 95);
-    // Brass stabs on beat 1 of each bar
-    c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 75);
-    // Timpani on beat 1 + 3 of each phrase
-    if (b % 2 === 0) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 95);
-  }
-  // Melody — flute + violin (octave) + horn (lower octave) all together
-  c.phrase(MENU_CH.FLUTE, t, themeMain, 100);
-  c.phrase(MENU_CH.VIOLINS, t, themeMain, 90);
-  c.phrase(MENU_CH.HORN, t, themeHorn, 90);
-  // Cymbal swell at start
-  c.drum(DRUM.CRASH, t, 100);
-  // Big crescendo into outro
-  for (let i = 0; i < 4; i++) {
-    c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3 + Math.round(i * beat * 0.25), Math.round(beat * 0.25), 80 + i * 8);
-  }
-  t += 8 * bar;
-
-  // ---- Outro (8 bars): grand resolution + plagal cadence -------
-  // Bars 1-4: D - G - D - D (sustained, choir + strings + horns)
-  const outroProg = [A_PROG[0]!, A_PROG[4]!, A_PROG[0]!, A_PROG[0]!, A_PROG[4]!, A_PROG[0]!, A_PROG[0]!, A_PROG[0]!];
-  for (let b = 0; b < 8; b++) {
-    const chord = outroProg[b]!;
-    const tt = t + b * bar;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 95);
-    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 80);
-    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 80);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 90);
-    // Brass sustains
-    c.chord(MENU_CH.BRASS, chord, tt, bar, 70);
-    // Horn melody — final restatement of the hook
-    if (b < 2) {
-      c.note(MENU_CH.HORN, chord[0]!, tt, bar, 90);
-    }
-  }
-  // Final timpani roll + crash
-  for (let i = 0; i < 6; i++) {
-    c.note(MENU_CH.TIMPANI, 38, t + 6 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.4), 80 + i * 5);
-  }
-  c.drum(DRUM.CRASH, t + 7 * bar, 110);
-  // Final tutti chord on bar 8 (held)
-  c.chord(MENU_CH.BRASS, A_PROG[0]!.concat([74, 78]), t + 7 * bar, c.beats(6), 100);
-  c.chord(MENU_CH.VIOLINS, A_PROG[0]!.concat([74, 78, 81]), t + 7 * bar, c.beats(6), 95);
-  c.chord(MENU_CH.STRINGS_LOW, A_PROG[0]!, t + 7 * bar, c.beats(6), 100);
-  c.chord(MENU_CH.CHOIR, A_PROG[0]!, t + 7 * bar, c.beats(6), 90);
-
-  return c.build();
-}
-
-// ===========================================================================
-// 18. Skyline Daybreak — quieter title alternative, intimate → climax
-// ===========================================================================
-function composeSkylineDaybreak(): Uint8Array {
-  const c = new Composer(70);
-  c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 100, pan: 50, reverb: 95 });
-  c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 85, pan: 64, reverb: 110 });
-  c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 90, pan: 75, reverb: 110 });
-  c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 75, pan: 64, reverb: 75 });
-  c.setProgram(MENU_CH.HORN, GM.FRENCH_HORN).setChannel(MENU_CH.HORN, { vol: 80, pan: 50, reverb: 95 });
-  c.setProgram(MENU_CH.FLUTE, GM.FLUTE).setChannel(MENU_CH.FLUTE, { vol: 80, pan: 75, reverb: 100 });
-  c.setProgram(MENU_CH.OBOE, GM.OBOE).setChannel(MENU_CH.OBOE, { vol: 70, pan: 40, reverb: 95 });
-  c.setProgram(MENU_CH.BRASS, GM.BRASS_SECTION).setChannel(MENU_CH.BRASS, { vol: 80, pan: 60, reverb: 90 });
-  c.setProgram(MENU_CH.CHOIR, GM.CHOIR_AAH).setChannel(MENU_CH.CHOIR, { vol: 60, pan: 64, reverb: 127 });
-  c.setProgram(MENU_CH.HARP, GM.HARP).setChannel(MENU_CH.HARP, { vol: 65, pan: 35, reverb: 100 });
-  c.setProgram(MENU_CH.TIMPANI, GM.TIMPANI).setChannel(MENU_CH.TIMPANI, { vol: 90, pan: 64, reverb: 90 });
-
-  // Am - F - C - G  (vi-IV-I-V in C major; nostalgia chord progression)
-  const A_PROG = [
-    [57, 60, 64, 67],   // Am
-    [53, 57, 60, 65],   // F
-    [48, 52, 55, 60],   // C
-    [55, 59, 62, 67],   // G
-  ];
-  // Dm - Am - F - G - C - Am - F - G  (B section, deeper journey)
-  const B_PROG = [
-    [50, 53, 57, 60],   // Dm
-    [57, 60, 64, 67],   // Am
-    [53, 57, 60, 65],   // F
-    [55, 59, 62, 67],   // G
-    [48, 52, 55, 60],   // C
-    [57, 60, 64, 67],   // Am
-    [53, 57, 60, 65],   // F
-    [55, 59, 62, 67],   // G
-  ];
-
-  // Solo piano theme — wistful, descending phrase
-  const pianoTheme: Array<[number | null, number]> = [
-    // Am
-    [72, 1.5], [76, 0.5], [79, 1], [76, 1],
-    // F
-    [77, 1], [74, 1], [72, 2],
-    // C
-    [76, 1], [79, 1], [83, 2],
-    // G
-    [79, 1], [76, 1], [74, 2],
-  ];
-  // Flute melody — same shape, octave higher, slight variation
-  const fluteTheme: Array<[number | null, number]> = [
-    [84, 1.5], [88, 0.5], [91, 1], [88, 1],
-    [89, 1], [86, 1], [84, 2],
-    [88, 1], [91, 1], [95, 2],
-    [91, 1], [88, 1], [86, 2],
-  ];
-
-  const bar = c.bars(1);
-  const beat = c.beats(1);
-  let t = 0;
-
-  // ---- Intro (8 bars): solo piano, then strings join ------------
-  // Bars 1-4: piano alone, sparse arpeggio
-  for (let b = 0; b < 4; b++) {
-    const chord = A_PROG[b]!;
-    const tt = t + b * bar;
-    // Left hand: bass + chord
-    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 60);
-    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 50);
-    // Right hand: melody arpeggio
-    const arp = [chord[2]!, chord[3]!, chord[2]! + 12, chord[3]!];
-    for (let i = 0; i < arp.length; i++) {
-      c.note(MENU_CH.PIANO, arp[i]!, tt + i * beat, Math.round(beat * 0.85), 65);
-    }
-  }
-  // Bars 5-8: strings sneak in, harp adds shimmer
-  for (let b = 4; b < 8; b++) {
-    const chord = A_PROG[b % 4]!;
-    const tt = t + b * bar;
-    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 65);
-    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 55);
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 50 + (b - 4) * 8);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 60);
-    // Harp arpeggio on bars 7-8
-    if (b >= 6) {
-      const arp = [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 12, chord[1]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19];
-      for (let i = 0; i < arp.length; i++) {
-        c.note(MENU_CH.HARP, arp[i]!, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.45), 50);
-      }
-    }
-  }
-  t += 8 * bar;
-
-  // ---- A (8 bars): piano + strings + flute melody ---------------
-  for (let b = 0; b < 8; b++) {
-    const chord = A_PROG[b % 4]!;
     const tt = t + b * bar;
     padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 75);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 75);
-    // Piano comp
-    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 60);
-    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 55);
-    // Violins doubling middle voices
-    c.note(MENU_CH.VIOLINS, chord[2]!, tt, bar, 60);
-    // Soft timpani on bar 1 of each phrase
-    if (b === 0 || b === 4) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 75);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 85);
+    // Half-time feel — kick on 1, snare on 3 (more spacious)
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, Math.round(beat * 0.6), 80);
+    c.drum(DRUM.SNARE, tt + beat * 2, 75);
+    // Light hat
+    for (let i = 0; i < 4; i++) c.drum(DRUM.HAT_CLOSED, tt + i * beat, 35);
   }
-  // Piano theme (low) + flute (high) — 4-bar theme repeated twice
-  c.phrase(MENU_CH.PIANO, t, pianoTheme, 80);
-  c.phrase(MENU_CH.FLUTE, t + 4 * bar, fluteTheme, 80);
+  // Oboe call (urgent, climbing) + horn answer in counterpoint
+  const oboeBridge: Array<[number | null, number]> = [
+    [71, 1], [74, 1], [78, 2],         // Bm
+    [73, 1], [69, 1], [66, 2],         // F#m
+    [74, 1], [76, 1], [79, 2],         // G
+    [76, 1], [78, 1], [81, 2],         // A — push higher
+    [83, 1], [86, 1], [83, 2],         // Bm — peak
+    [86, 0.5], [83, 0.5], [79, 1], [83, 2], // G high
+    [81, 0.5], [79, 0.5], [76, 1], [79, 2], // G
+    [78, 0.5], [81, 0.5], [83, 1], [85, 2], // A — leading-tone build
+  ];
+  c.phrase(MENU_CH.OBOE, t, oboeBridge, 90);
+  // Flute echoes a third up, half a beat behind
+  c.phrase(MENU_CH.FLUTE, t + Math.round(beat * 0.5), oboeBridge.slice(0, 14).map(([m, b]) => [m === null ? null : m + 4, b] as [number | null, number]), 75);
+  // Choir whispers under the dialogue
+  for (let b = 4; b < 8; b++) padChord(c, MENU_CH.CHOIR, B_PROG[b]!.slice(0, 3), t + b * bar, bar, 50 + (b - 4) * 8);
+  // Big crescendo into A' — timpani roll + snare buzz
+  for (let i = 0; i < 8; i++) {
+    c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.4), 70 + i * 5);
+    c.drum(DRUM.SNARE, t + 7 * bar + Math.round(i * beat * 0.5) + Math.round(beat * 0.25), 60 + i * 6);
+  }
+  c.drum(DRUM.CRASH, t + 8 * bar, 115);
   t += 8 * bar;
 
-  // ---- B (8 bars): bridge — modulates, oboe + horn duet --------
+  // --------------------------------------------------------------------
+  // A' (16 bars): MODULATED UP A WHOLE STEP to E major. Full ensemble.
+  // --------------------------------------------------------------------
+  for (let pass = 0; pass < 2; pass++) {
+    for (let b = 0; b < 8; b++) {
+      const chord = A_PROG_HIGH[b]!;
+      const tt = t + (pass * 8 + b) * bar;
+      padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 95);
+      padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 80);
+      // Pumping contrabass
+      for (let i = 0; i < 4; i++) c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt + i * beat, Math.round(beat * 0.85), 105);
+      // Sixteenth-note string ostinato (more frantic)
+      for (let i = 0; i < 16; i++) {
+        const v = i % 4 === 0 ? 75 : i % 2 === 0 ? 60 : 45;
+        const note = [chord[2]!, chord[3]!, chord[2]! + 7, chord[3]!][i % 4]!;
+        c.note(MENU_CH.VIOLINS, note + 12, tt + Math.round(i * beat * 0.25), Math.round(beat * 0.22), v);
+      }
+      // Brass stabs every 2 beats
+      c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 95);
+      c.chord(MENU_CH.BRASS, chord, tt + beat * 2, Math.round(beat * 0.5), 90);
+      // Timpani every bar on 1, plus pickup on bar 4 / 8
+      c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, Math.round(beat * 0.6), 100);
+      if (b === 3 || b === 7) {
+        c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 3 + Math.round(beat * 0.5), Math.round(beat * 0.3), 95);
+      }
+      // Snare 2 + 4
+      c.drum(DRUM.SNARE, tt + beat, 95);
+      c.drum(DRUM.SNARE, tt + beat * 3, 95);
+      // Hat 8ths with open accent
+      for (let i = 0; i < 8; i++) {
+        const isOpen = i === 6;
+        c.drum(isOpen ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5), isOpen ? 70 : i % 2 === 0 ? 55 : 40);
+      }
+    }
+    // Triple-melody: flute (top) + violin (mid) + horn (low) + brass (lower) + piano accents
+    const themeHigh = themeMain.map(([m, b]) => [m === null ? null : m + 2, b] as [number | null, number]);
+    c.phrase(MENU_CH.FLUTE, t + pass * 8 * bar, themeHigh, 100);
+    c.phrase(MENU_CH.VIOLINS, t + pass * 8 * bar, themeHigh.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 90);
+    c.phrase(MENU_CH.HORN, t + pass * 8 * bar, themeHigh.map(([m, b]) => [m === null ? null : m - 24, b] as [number | null, number]), 95);
+    c.phrase(MENU_CH.BRASS, t + pass * 8 * bar, themeHigh.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 75);
+    if (pass === 0) c.drum(DRUM.CRASH, t, 105);
+    if (pass === 1) {
+      c.drum(DRUM.CRASH, t + 8 * bar, 100);
+      c.phrase(MENU_CH.PIANO, t + 8 * bar, themeHigh, 75);
+    }
+  }
+  t += 16 * bar;
+
+  // --------------------------------------------------------------------
+  // CODA (8 bars): triumphant tutti, plagal cadence, big final chord stabs
+  // --------------------------------------------------------------------
+  // Bars 1-4: I - IV - I - V (E - A - E - B) — repeated grand cadence
+  const coda1 = [A_PROG_HIGH[0]!, A_PROG_HIGH[4]!.map((m) => m + 12), A_PROG_HIGH[0]!, A_PROG_HIGH[7]!];
+  for (let b = 0; b < 4; b++) {
+    const chord = coda1[b]!;
+    const tt = t + b * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 100);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 90);
+    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 90);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 105);
+    c.chord(MENU_CH.BRASS, chord, tt, beat, 100);
+    c.chord(MENU_CH.BRASS, chord, tt + beat * 2, beat, 95);
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 105);
+    c.drum(DRUM.SNARE, tt + beat, 90);
+    c.drum(DRUM.SNARE, tt + beat * 3, 90);
+    c.drum(DRUM.CRASH, tt, 90);
+    // Horn fanfare last bar
+    if (b === 0 || b === 2) c.note(MENU_CH.HORN, chord[0]!, tt, bar, 100);
+  }
+  // Bars 5-7: final IV-I plagal lift, sustained big chord with timpani roll
+  const coda2 = [A_PROG_HIGH[4]!, A_PROG_HIGH[0]!, A_PROG_HIGH[0]!];
+  for (let b = 0; b < 3; b++) {
+    const chord = coda2[b]!;
+    const tt = t + (4 + b) * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 105);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2).concat([chord[0]! + 24]), tt, bar, 100);
+    padChord(c, MENU_CH.CHOIR, chord, tt, bar, 95);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 110);
+    c.chord(MENU_CH.BRASS, chord.concat([chord[0]! + 12]), tt, bar, 105);
+    c.chord(MENU_CH.HORN, chord, tt, bar, 90);
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 110);
+  }
+  // Final bar (8): grand pause + last big chord with cymbal CRASH
+  // Timpani roll for half a bar, then everyone hits the final tonic chord
+  for (let i = 0; i < 8; i++) c.note(MENU_CH.TIMPANI, 40, t + 7 * bar + Math.round(i * beat * 0.25), Math.round(beat * 0.22), 70 + i * 5);
+  c.drum(DRUM.SNARE, t + 7 * bar, 80);
+  for (let i = 0; i < 8; i++) c.drum(DRUM.SNARE, t + 7 * bar + Math.round(i * beat * 0.25), 60 + i * 6);
+  // Final tutti chord — held for the rest of the bar
+  const finalChord = [40, 52, 56, 64, 68, 71, 76];   // E major spread, low to high
+  c.chord(MENU_CH.STRINGS_LOW, finalChord, t + 7 * bar + beat * 2, beat * 2, 110);
+  c.chord(MENU_CH.VIOLINS, finalChord.slice(3), t + 7 * bar + beat * 2, beat * 2, 105);
+  c.chord(MENU_CH.BRASS, finalChord, t + 7 * bar + beat * 2, beat * 2, 110);
+  c.chord(MENU_CH.CHOIR, finalChord.slice(0, 5), t + 7 * bar + beat * 2, beat * 2, 100);
+  c.chord(MENU_CH.HORN, [40, 52, 64], t + 7 * bar + beat * 2, beat * 2, 100);
+  c.note(MENU_CH.CONTRABASS, 28, t + 7 * bar + beat * 2, beat * 2, 115);
+  c.note(MENU_CH.TIMPANI, 40, t + 7 * bar + beat * 2, beat, 115);
+  c.drum(DRUM.CRASH, t + 7 * bar + beat * 2, 115);
+
+  return c.build();
+}
+
+// ===========================================================================
+// 18. Skyline Daybreak — adventurous, building (C major, energetic)
+// ===========================================================================
+function composeSkylineDaybreak(): Uint8Array {
+  const c = new Composer(102);
+  c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 95, pan: 50, reverb: 80 });
+  c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 85, pan: 64, reverb: 100 });
+  c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 95, pan: 75, reverb: 100 });
+  c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 95, pan: 64, reverb: 65 });
+  c.setProgram(MENU_CH.HORN, GM.FRENCH_HORN).setChannel(MENU_CH.HORN, { vol: 90, pan: 50, reverb: 85 });
+  c.setProgram(MENU_CH.FLUTE, GM.FLUTE).setChannel(MENU_CH.FLUTE, { vol: 85, pan: 75, reverb: 90 });
+  c.setProgram(MENU_CH.OBOE, GM.OBOE).setChannel(MENU_CH.OBOE, { vol: 80, pan: 40, reverb: 90 });
+  c.setProgram(MENU_CH.BRASS, GM.BRASS_SECTION).setChannel(MENU_CH.BRASS, { vol: 95, pan: 60, reverb: 80 });
+  c.setProgram(MENU_CH.CHOIR, GM.CHOIR_AAH).setChannel(MENU_CH.CHOIR, { vol: 65, pan: 64, reverb: 120 });
+  c.setProgram(MENU_CH.HARP, GM.HARP).setChannel(MENU_CH.HARP, { vol: 75, pan: 35, reverb: 95 });
+  c.setProgram(MENU_CH.TIMPANI, GM.TIMPANI).setChannel(MENU_CH.TIMPANI, { vol: 100, pan: 64, reverb: 80 });
+  c.setChannel(MENU_CH.DRUMS, { vol: 90, reverb: 60 });
+
+  // C-major adventurous progression: C - G - Am - F / C - G - F - G
+  const A_PROG = [
+    [48, 52, 55, 60],   // C
+    [43, 47, 50, 55],   // G
+    [45, 48, 52, 57],   // Am
+    [41, 45, 48, 53],   // F
+    [48, 52, 55, 60],   // C
+    [43, 47, 50, 55],   // G
+    [41, 45, 48, 53],   // F
+    [43, 47, 50, 55],   // G
+  ];
+  // B section — Dm - F - C - G / Am - F - G - G7
+  const B_PROG = [
+    [50, 53, 57, 60],   // Dm
+    [41, 45, 48, 53],   // F
+    [48, 52, 55, 60],   // C
+    [43, 47, 50, 55],   // G
+    [45, 48, 52, 57],   // Am
+    [41, 45, 48, 53],   // F
+    [43, 47, 50, 55],   // G
+    [43, 47, 50, 53],   // G7 (push to D modulation)
+  ];
+  // A' modulated UP a step into D major
+  const A_PROG_HIGH = A_PROG.map((ch) => ch.map((m) => m + 2));
+
+  // Adventurous melody — hopeful, climbing, with rhythmic snap
+  const themeMain: Array<[number | null, number]> = [
+    // C bar — punchy opening
+    [72, 0.5], [76, 0.5], [79, 1], [76, 1], [72, 1],
+    // G bar — answer
+    [74, 0.5], [71, 0.5], [74, 1], [79, 2],
+    // Am bar — rise
+    [72, 0.5], [76, 0.5], [81, 1], [76, 1], [72, 1],
+    // F bar — descend, settle
+    [77, 0.5], [74, 0.5], [72, 1], [69, 2],
+    // C bar — repeat motif up
+    [72, 0.5], [76, 0.5], [83, 1], [79, 1], [76, 1],
+    // G bar — climb
+    [79, 0.5], [83, 0.5], [86, 1], [83, 2],
+    // F bar — high peak
+    [81, 0.5], [83, 0.5], [86, 1], [83, 1], [81, 1],
+    // G bar — turnaround
+    [79, 1], [76, 1], [74, 2],
+  ];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // --------------------------------------------------------------------
+  // INTRO (4 bars): piano arp + brass call → snare crescendo
+  // --------------------------------------------------------------------
+  // Bar 1: piano arpeggio sweep up
+  const introArp = [60, 64, 67, 72, 76, 79, 84, 88];
+  for (let i = 0; i < introArp.length; i++) {
+    c.note(MENU_CH.PIANO, introArp[i]!, t + Math.round(i * beat * 0.5), Math.round(beat * 0.45), 70 + i * 4);
+  }
+  c.drum(DRUM.CRASH, t, 90);
+  // Bar 2: brass fanfare answer
+  c.note(MENU_CH.BRASS, 67, t + bar, beat, 90);
+  c.note(MENU_CH.BRASS, 72, t + bar + beat, beat, 95);
+  c.note(MENU_CH.BRASS, 76, t + bar + beat * 2, beat * 2, 100);
+  c.note(MENU_CH.HORN, 60, t + bar, bar, 85);
+  c.note(MENU_CH.CONTRABASS, 36, t + bar, bar, 90);
+  // Bar 3: ostinato preview + timpani build
+  for (let i = 0; i < 8; i++) {
+    c.note(MENU_CH.VIOLINS, [60, 64, 67, 64][i % 4]! + 12, t + 2 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.42), 60 + i * 4);
+  }
+  for (let i = 0; i < 4; i++) c.note(MENU_CH.TIMPANI, 36, t + 2 * bar + i * beat, Math.round(beat * 0.7), 70 + i * 8);
+  c.note(MENU_CH.CONTRABASS, 36, t + 2 * bar, bar, 90);
+  // Bar 4: snare crescendo + brass swell into A
+  for (let i = 0; i < 16; i++) c.drum(DRUM.SNARE, t + 3 * bar + Math.round(i * beat * 0.25), 50 + i * 4);
+  c.chord(MENU_CH.BRASS, [48, 52, 55, 60, 64], t + 3 * bar + beat * 3, beat, 105);
+  c.note(MENU_CH.TIMPANI, 36, t + 3 * bar + beat * 3, beat, 105);
+  c.drum(DRUM.CRASH, t + 3 * bar + beat * 3, 95);
+  c.note(MENU_CH.CONTRABASS, 36, t + 3 * bar, bar, 90);
+  t += 4 * bar;
+
+  // --------------------------------------------------------------------
+  // A (16 bars = two passes): full energetic ensemble
+  // --------------------------------------------------------------------
+  for (let pass = 0; pass < 2; pass++) {
+    for (let b = 0; b < 8; b++) {
+      const chord = A_PROG[b]!;
+      const tt = t + (pass * 8 + b) * bar;
+      // Pad
+      padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 75);
+      // Driving bass — root + fifth alternating on 8ths (boom-chick energy)
+      for (let i = 0; i < 8; i++) {
+        const note = i % 2 === 0 ? chord[0]! - 12 : chord[1]! - 12;
+        c.note(MENU_CH.CONTRABASS, note, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.45), i % 2 === 0 ? 100 : 80);
+      }
+      // Driving 8th-note string ostinato
+      for (let i = 0; i < 8; i++) {
+        const v = i % 2 === 0 ? 70 : 55;
+        const note = i % 2 === 0 ? chord[2]! : chord[3]!;
+        c.note(MENU_CH.VIOLINS, note + 12, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.42), v);
+      }
+      // Piano stabs on beat 1 + 3
+      c.chord(MENU_CH.PIANO, chord, tt, Math.round(beat * 0.4), 75);
+      c.chord(MENU_CH.PIANO, chord, tt + beat * 2, Math.round(beat * 0.4), 70);
+      // Brass on bar 1 of each phrase (every 4 bars)
+      if (b % 4 === 0) c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 90);
+      // Timpani on beat 1 of every other bar
+      if (b % 2 === 0) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, Math.round(beat * 0.6), 90);
+      // Drums — kick on 1 + 3, snare on 2 + 4
+      c.drum(DRUM.KICK, tt, 95);
+      c.drum(DRUM.KICK, tt + beat * 2, 90);
+      c.drum(DRUM.SNARE, tt + beat, 85);
+      c.drum(DRUM.SNARE, tt + beat * 3, 85);
+      // Hat 8ths
+      for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5), i % 2 === 0 ? 50 : 40);
+    }
+    // Theme — flute + violin (oct lower) on first pass; add horn + brass on second
+    c.phrase(MENU_CH.FLUTE, t + pass * 8 * bar, themeMain, 95);
+    c.phrase(MENU_CH.VIOLINS, t + pass * 8 * bar, themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
+    if (pass === 1) {
+      c.phrase(MENU_CH.HORN, t + 8 * bar, themeMain.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 90);
+      c.drum(DRUM.CRASH, t + 8 * bar, 90);
+    }
+  }
+  t += 16 * bar;
+
+  // --------------------------------------------------------------------
+  // B (8 bars): bridge — half-time, oboe + horn dialogue, building tension
+  // --------------------------------------------------------------------
   for (let b = 0; b < 8; b++) {
     const chord = B_PROG[b]!;
     const tt = t + b * bar;
     padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 75);
-    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 2.5, 50);
-    // Choir starts whispering halfway through
-    if (b >= 4) padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 55);
+    // Half-time bass
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, beat * 2, 95);
+    c.note(MENU_CH.CONTRABASS, chord[1]! - 12, tt + beat * 2, beat * 2, 90);
+    // Half-time drums
+    c.drum(DRUM.KICK, tt, 95);
+    c.drum(DRUM.SNARE, tt + beat * 2, 90);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.HAT_CLOSED, tt + i * beat, 40);
+    // Quiet pad below (let woodwinds breathe)
+    if (b >= 4) padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 55 + (b - 4) * 8);
+    // Timpani on bar starts
+    if (b % 2 === 0) c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, Math.round(beat * 0.5), 80);
   }
-  // Oboe call + horn answer (call-and-response)
-  const oboeCalls: Array<Array<[number | null, number]>> = [
-    [[74, 1], [77, 1], [76, 2]],   // Dm
-    [[null, 4]],
-    [[72, 1], [77, 1], [76, 2]],   // F
-    [[null, 4]],
-    [[72, 1], [76, 1], [79, 2]],   // C
-    [[null, 4]],
-    [[72, 1], [77, 1], [76, 2]],   // F
-    [[null, 4]],
+  // Oboe call + horn answer — climbing through the bridge
+  const oboeCall: Array<[number | null, number]> = [
+    [74, 1], [77, 1], [81, 2],         // Dm
+    [77, 1], [74, 1], [69, 2],         // F
+    [72, 1], [76, 1], [79, 2],         // C
+    [74, 1], [79, 1], [83, 2],         // G — push higher
+    [81, 1], [84, 1], [81, 2],         // Am — peak
+    [86, 0.5], [84, 0.5], [81, 1], [77, 2], // F
+    [83, 0.5], [86, 0.5], [83, 1], [79, 2], // G
+    [78, 0.5], [81, 0.5], [83, 1], [86, 2], // G7 leading to D — climax
   ];
-  const hornAnswers: Array<Array<[number | null, number]>> = [
-    [[null, 4]],
-    [[60, 1], [64, 1], [67, 2]],   // Am
-    [[null, 4]],
-    [[62, 1], [67, 1], [71, 2]],   // G
-    [[null, 4]],
-    [[57, 1], [60, 1], [64, 2]],   // Am
-    [[null, 4]],
-    [[62, 1], [67, 1], [71, 2]],   // G
-  ];
-  for (let b = 0; b < 8; b++) {
-    c.phrase(MENU_CH.OBOE, t + b * bar, oboeCalls[b]!, 75);
-    c.phrase(MENU_CH.HORN, t + b * bar, hornAnswers[b]!, 75);
+  c.phrase(MENU_CH.OBOE, t, oboeCall, 95);
+  // Flute echoes a third up, half a beat behind
+  c.phrase(MENU_CH.FLUTE, t + Math.round(beat * 0.5), oboeCall.slice(0, 14).map(([m, b]) => [m === null ? null : m + 4, b] as [number | null, number]), 75);
+  // Crescendo into A' — timpani roll + snare buzz over the last bar
+  for (let i = 0; i < 8; i++) {
+    c.note(MENU_CH.TIMPANI, 36, t + 7 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.4), 70 + i * 5);
+    c.drum(DRUM.SNARE, t + 7 * bar + Math.round(i * beat * 0.5) + Math.round(beat * 0.25), 60 + i * 6);
   }
-  // Crescendo into climax (last bar)
-  for (let i = 0; i < 4; i++) {
-    c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 3 + Math.round(i * beat * 0.25), Math.round(beat * 0.25), 75 + i * 8);
-  }
-  c.drum(DRUM.CRASH, t + 7 * bar + beat * 3, 75);
+  c.drum(DRUM.CRASH, t + 8 * bar, 110);
   t += 8 * bar;
 
-  // ---- A' Climax (8 bars): full orchestra, choir, brass --------
-  for (let b = 0; b < 8; b++) {
-    const chord = A_PROG[b % 4]!;
+  // --------------------------------------------------------------------
+  // A' (12 bars): MODULATED UP a whole step to D major. Climax.
+  // --------------------------------------------------------------------
+  for (let b = 0; b < 12; b++) {
+    const chord = A_PROG_HIGH[b % 8]!;
     const tt = t + b * bar;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 100);
-    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 85);
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 95);
     padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 80);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 95);
-    c.chord(MENU_CH.PIANO, chord, tt, beat, 75);
-    c.chord(MENU_CH.PIANO, chord, tt + beat * 2, beat, 70);
-    // Brass on beat 1
-    c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 80);
-    // Timpani every 2 beats
-    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 95);
-    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt + beat * 2, beat, 80);
+    // Pumping bass
+    for (let i = 0; i < 8; i++) {
+      const note = i % 2 === 0 ? chord[0]! - 12 : chord[1]! - 12;
+      c.note(MENU_CH.CONTRABASS, note, tt + Math.round(i * beat * 0.5), Math.round(beat * 0.45), i % 2 === 0 ? 105 : 85);
+    }
+    // 16th-note string ostinato
+    for (let i = 0; i < 16; i++) {
+      const v = i % 4 === 0 ? 75 : i % 2 === 0 ? 60 : 45;
+      const note = [chord[2]!, chord[3]!, chord[2]! + 7, chord[3]!][i % 4]!;
+      c.note(MENU_CH.VIOLINS, note + 12, tt + Math.round(i * beat * 0.25), Math.round(beat * 0.22), v);
+    }
+    // Brass stabs every 2 beats
+    c.chord(MENU_CH.BRASS, chord, tt, Math.round(beat * 0.5), 100);
+    c.chord(MENU_CH.BRASS, chord, tt + beat * 2, Math.round(beat * 0.5), 95);
+    // Piano stabs
+    c.chord(MENU_CH.PIANO, chord, tt, Math.round(beat * 0.4), 80);
+    c.chord(MENU_CH.PIANO, chord, tt + beat * 2, Math.round(beat * 0.4), 75);
+    // Timpani every bar
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, Math.round(beat * 0.6), 100);
+    // Drums — full kit
+    c.drum(DRUM.KICK, tt, 105);
+    c.drum(DRUM.KICK, tt + beat * 2, 100);
+    c.drum(DRUM.SNARE, tt + beat, 100);
+    c.drum(DRUM.SNARE, tt + beat * 3, 100);
+    for (let i = 0; i < 8; i++) {
+      const isOpen = i === 6;
+      c.drum(isOpen ? DRUM.HAT_OPEN : DRUM.HAT_CLOSED, tt + Math.round(i * beat * 0.5), isOpen ? 75 : i % 2 === 0 ? 55 : 45);
+    }
   }
-  // Triple-melody climax: piano + flute + violin + horn all on theme
-  c.phrase(MENU_CH.PIANO, t, pianoTheme, 90);
-  c.phrase(MENU_CH.PIANO, t + 4 * bar, pianoTheme, 90);
-  c.phrase(MENU_CH.FLUTE, t, fluteTheme, 95);
-  c.phrase(MENU_CH.FLUTE, t + 4 * bar, fluteTheme, 95);
-  // Violin doubles flute one octave lower
-  c.phrase(MENU_CH.VIOLINS, t, fluteTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
-  c.phrase(MENU_CH.VIOLINS, t + 4 * bar, fluteTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
-  // Horn plays piano line one octave lower
-  c.phrase(MENU_CH.HORN, t, pianoTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 85);
-  c.phrase(MENU_CH.HORN, t + 4 * bar, pianoTheme.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 85);
-  c.drum(DRUM.CRASH, t, 110);
-  t += 8 * bar;
+  // Triple-melody throughout — flute + violin + horn + piano
+  const themeHigh = themeMain.map(([m, b]) => [m === null ? null : m + 2, b] as [number | null, number]);
+  c.phrase(MENU_CH.FLUTE, t, themeHigh, 105);
+  c.phrase(MENU_CH.VIOLINS, t, themeHigh.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 95);
+  c.phrase(MENU_CH.HORN, t, themeHigh.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 100);
+  c.phrase(MENU_CH.BRASS, t, themeHigh.map(([m, b]) => [m === null ? null : m - 12, b] as [number | null, number]), 80);
+  c.phrase(MENU_CH.PIANO, t, themeHigh, 80);
+  // Second half: melody octave-up flute layer for sparkle
+  c.phrase(MENU_CH.FLUTE, t + 8 * bar, themeHigh.slice(0, 16).map(([m, b]) => [m === null ? null : m + 12, b] as [number | null, number]), 80);
+  c.drum(DRUM.CRASH, t, 100);
+  c.drum(DRUM.CRASH, t + 8 * bar, 100);
+  t += 12 * bar;
 
-  // ---- Outro (8 bars): wind down, solo piano returns ----------
-  // Bars 1-4: orchestra fades, piano persists
+  // --------------------------------------------------------------------
+  // CODA (8 bars): final triumphant cadence in D major
+  // --------------------------------------------------------------------
+  // Bars 1-4: I - IV - I - V (D - G - D - A)
+  const codaProg = [A_PROG_HIGH[0]!, A_PROG_HIGH[6]!.map((m) => m + 12), A_PROG_HIGH[0]!, A_PROG_HIGH[7]!];
   for (let b = 0; b < 4; b++) {
-    const chord = A_PROG[b]!;
+    const chord = codaProg[b]!;
     const tt = t + b * bar;
-    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 80 - b * 10);
-    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 60 - b * 10);
-    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 70);
-    // Piano arpeggio
-    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 70);
-    const arp = [chord[1]!, chord[2]!, chord[3]!, chord[2]!];
-    for (let i = 0; i < arp.length; i++) {
-      c.note(MENU_CH.PIANO, arp[i]!, tt + i * beat, Math.round(beat * 0.85), 60);
-    }
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 105);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2), tt, bar, 95);
+    padChord(c, MENU_CH.CHOIR, chord.slice(0, 3), tt, bar, 95);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 110);
+    c.chord(MENU_CH.BRASS, chord, tt, beat, 105);
+    c.chord(MENU_CH.BRASS, chord, tt + beat * 2, beat, 100);
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 105);
+    c.drum(DRUM.SNARE, tt + beat, 95);
+    c.drum(DRUM.SNARE, tt + beat * 3, 95);
+    c.drum(DRUM.CRASH, tt, 95);
+    if (b === 0 || b === 2) c.note(MENU_CH.HORN, chord[0]!, tt, bar, 100);
   }
-  // Bars 5-7: solo piano with sparse harp
-  for (let b = 4; b < 7; b++) {
-    const chord = A_PROG[b % 4]!;
-    const tt = t + b * bar;
-    c.note(MENU_CH.PIANO, chord[0]! - 12, tt, bar, 65);
-    c.chord(MENU_CH.PIANO, chord.slice(1), tt + beat, beat * 3, 55);
-    if (b === 5) {
-      const arp = [chord[0]! + 12, chord[2]! + 12, chord[3]! + 12, chord[2]! + 19];
-      for (let i = 0; i < arp.length; i++) {
-        c.note(MENU_CH.HARP, arp[i]!, tt + Math.round(i * beat), Math.round(beat * 0.85), 50);
-      }
-    }
+  // Bars 5-7: plagal lift (IV - I - I held)
+  const coda2 = [A_PROG_HIGH[6]!.map((m) => m + 12), A_PROG_HIGH[0]!, A_PROG_HIGH[0]!];
+  for (let b = 0; b < 3; b++) {
+    const chord = coda2[b]!;
+    const tt = t + (4 + b) * bar;
+    padChord(c, MENU_CH.STRINGS_LOW, chord, tt, bar, 110);
+    padChord(c, MENU_CH.VIOLINS, chord.slice(2).concat([chord[0]! + 24]), tt, bar, 100);
+    padChord(c, MENU_CH.CHOIR, chord, tt, bar, 100);
+    c.note(MENU_CH.CONTRABASS, chord[0]! - 12, tt, bar, 110);
+    c.chord(MENU_CH.BRASS, chord.concat([chord[0]! + 12]), tt, bar, 105);
+    c.chord(MENU_CH.HORN, chord, tt, bar, 95);
+    c.note(MENU_CH.TIMPANI, chord[0]! - 12, tt, beat, 110);
   }
-  // Bar 8: final C major chord — soft, sustained
-  c.chord(MENU_CH.PIANO, [48, 60, 64, 67, 72], t + 7 * bar, c.beats(6), 65);
-  padChord(c, MENU_CH.STRINGS_LOW, [48, 55, 60, 64], t + 7 * bar, c.beats(6), 60);
-  padChord(c, MENU_CH.CHOIR, [48, 55, 60], t + 7 * bar, c.beats(6), 50);
-  c.note(MENU_CH.CONTRABASS, 36, t + 7 * bar, c.beats(6), 70);
+  // Final bar (8): timpani roll + grand cymbal-and-tutti hit
+  for (let i = 0; i < 8; i++) c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + Math.round(i * beat * 0.25), Math.round(beat * 0.22), 70 + i * 5);
+  for (let i = 0; i < 8; i++) c.drum(DRUM.SNARE, t + 7 * bar + Math.round(i * beat * 0.25), 60 + i * 6);
+  // Final D-major tutti chord — held for the last half-bar
+  const finalChord = [38, 50, 54, 62, 66, 69, 74];
+  c.chord(MENU_CH.STRINGS_LOW, finalChord, t + 7 * bar + beat * 2, beat * 2, 115);
+  c.chord(MENU_CH.VIOLINS, finalChord.slice(3), t + 7 * bar + beat * 2, beat * 2, 110);
+  c.chord(MENU_CH.BRASS, finalChord, t + 7 * bar + beat * 2, beat * 2, 115);
+  c.chord(MENU_CH.CHOIR, finalChord.slice(0, 5), t + 7 * bar + beat * 2, beat * 2, 105);
+  c.chord(MENU_CH.HORN, [38, 50, 62], t + 7 * bar + beat * 2, beat * 2, 100);
+  c.note(MENU_CH.CONTRABASS, 26, t + 7 * bar + beat * 2, beat * 2, 115);
+  c.note(MENU_CH.TIMPANI, 38, t + 7 * bar + beat * 2, beat, 115);
+  c.drum(DRUM.CRASH, t + 7 * bar + beat * 2, 115);
 
   return c.build();
 }
+
 
 // ===========================================================================
 // Track registry
 // ===========================================================================
 export const TRACKS: Track[] = [
   // ---- Menu / title themes (StartScreen pool) ----
-  { id: "vibescraper-overture", title: "VibeScraper Overture", mood: "epic", bpm: 76, tags: ["title", "menu", "orchestral"], category: "menu", blurb: "Hauptthema — Streicher, Hörner, Pauke, ein Versprechen vom Bauen.", compose: composeVibescraperOverture },
-  { id: "skyline-daybreak", title: "Skyline Daybreak", mood: "title", bpm: 70, tags: ["title", "menu", "intimate"], category: "menu", blurb: "Soloklavier zur Morgendämmerung, dann hebt sich das ganze Orchester.", compose: composeSkylineDaybreak },
+  { id: "vibescraper-overture", title: "VibeScraper Overture", mood: "epic", bpm: 112, tags: ["title", "menu", "orchestral", "heroic"], category: "menu", blurb: "Heroisches Hauptthema — treibende Streicher, Brass-Fanfaren, Pauke. Modulation zum Höhepunkt.", compose: composeVibescraperOverture },
+  { id: "skyline-daybreak", title: "Skyline Daybreak", mood: "title", bpm: 102, tags: ["title", "menu", "adventurous", "uplifting"], category: "menu", blurb: "Aufbruchsstimmung — Klavier rennt, Brass setzt ein, das Orchester reißt mit. Stadt, die wachsen will.", compose: composeSkylineDaybreak },
   // ---- In-game tracks (GameScreen pool, adaptive) ----
   { id: "lobby-sunrise", title: "Lobby Sunrise", mood: "morning", bpm: 86, tags: ["morning", "weekday", "bright"], category: "game", blurb: "Erstes Licht, warme Foyerlampen, der Tag beginnt sanft.", compose: composeLobbySunrise },
   { id: "boulevard-brunch", title: "Boulevard Brunch", mood: "weekend", bpm: 96, tags: ["weekend", "day", "lounge"], category: "game", blurb: "Spätes Frühstück mit Rhodes-Akkorden und Brushed-Becken.", compose: composeBoulevardBrunch },

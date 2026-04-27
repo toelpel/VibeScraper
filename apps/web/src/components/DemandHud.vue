@@ -67,31 +67,38 @@ function priorityBadge(p: number): string {
 <style scoped>
 .demand-hud {
   position: absolute;
-  top: 64px;
-  right: 280px;
+  bottom: 64px;
+  right: calc(var(--right-rail-offset) + var(--edge));
   width: 280px;
   z-index: 5;
   pointer-events: auto;
-  font-family: var(--font-ui, "Inter", sans-serif);
+  font-family: var(--font-body);
+  transition: right 280ms var(--ease-out-fancy);
+  /* Head sits at the visual bottom; the list expands upward when opened. */
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 6px;
 }
 .demand-hud__head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   width: 100%;
-  background: rgba(10, 14, 28, 0.82);
-  border: 1px solid rgba(245, 196, 81, 0.22);
-  border-radius: 8px;
-  color: #f5f5f0;
+  background: var(--surf-1);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  color: var(--c-text);
   font-size: 11px;
   cursor: pointer;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--blur-soft));
+  -webkit-backdrop-filter: blur(var(--blur-soft));
+  box-shadow: var(--shadow-1);
   transition: all 150ms ease;
   text-align: left;
 }
 .demand-hud__head:hover {
-  border-color: rgba(245, 196, 81, 0.5);
+  border-color: var(--gold-line-strong);
 }
 .demand-hud__head-icon {
   font-size: 14px;
@@ -101,12 +108,12 @@ function priorityBadge(p: number): string {
   letter-spacing: 0.04em;
 }
 .demand-hud__head-count {
-  background: rgba(245, 196, 81, 0.22);
-  color: #f5c451;
-  padding: 1px 6px;
-  border-radius: 999px;
+  background: var(--gold-fill-strong);
+  color: var(--c-accent);
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
   font-size: 10px;
-  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-family: var(--font-mono);
 }
 .demand-hud__head-preview {
   font-size: 10px;
@@ -123,16 +130,18 @@ function priorityBadge(p: number): string {
 }
 .demand-hud__list {
   list-style: none;
-  margin: 6px 0 0;
+  margin: 0 0 6px;
   padding: 8px;
-  background: rgba(10, 14, 28, 0.92);
-  border: 1px solid rgba(245, 196, 81, 0.18);
-  border-radius: 8px;
-  backdrop-filter: blur(10px);
+  background: var(--surf-2);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  backdrop-filter: blur(var(--blur-strong));
+  -webkit-backdrop-filter: blur(var(--blur-strong));
+  box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 60vh;
+  max-height: 50vh;
   overflow-y: auto;
 }
 .demand-hud__card {

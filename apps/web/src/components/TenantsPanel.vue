@@ -1,4 +1,11 @@
 <script setup lang="ts">
+/**
+ * TenantsPanel — dropdown content showing residents/employees/guests.
+ *
+ * Visibility is owned by `ui.activeTopPanel === "tenants"` (toggled from
+ * ActionRail). The dropdown anchors itself top-right under the rail with a
+ * dynamic offset that clears the build menu (collapsed vs. expanded).
+ */
 import { ROOM_SPECS, totalEmployees, totalGuests, totalResidents, type Person } from "@vibescraper/shared";
 import { computed, ref } from "vue";
 import { useGameStore } from "../stores/game.js";
@@ -6,7 +13,6 @@ import { useUiStore } from "../stores/ui.js";
 
 const game = useGameStore();
 const ui = useUiStore();
-const open = ref(false);
 const filter = ref<"all" | "resident" | "employee" | "guest">("all");
 
 const persons = computed<Person[]>(() => game.state.persons ?? []);
@@ -15,12 +21,15 @@ const filteredPersons = computed(() =>
     ? persons.value
     : persons.value.filter((p) => p.role === filter.value),
 );
-const count = computed(() => persons.value.length);
 const summary = computed(() => ({
   residents: totalResidents(persons.value),
   employees: totalEmployees(persons.value),
   guests: totalGuests(persons.value),
 }));
+
+const rightOffset = computed(() =>
+  ui.buildMenuCollapsed ? "calc(var(--rail-w-collapsed) + var(--edge))" : "calc(var(--rail-w) + var(--edge))",
+);
 
 function locate(roomId: string | null) {
   if (!roomId) return null;
@@ -42,42 +51,46 @@ function roleBadgeClass(role: Person["role"]): string {
   return `tenants-panel__badge tenants-panel__badge--${role}`;
 }
 function happinessColor(score: number): string {
-  if (score >= 70) return "#9de6a8";
-  if (score >= 50) return "#f5c451";
-  if (score >= 30) return "#ff9d6a";
-  return "#e8615a";
+  if (score >= 70) return "var(--c-good)";
+  if (score >= 50) return "var(--c-accent)";
+  if (score >= 30) return "var(--c-warn)";
+  return "var(--c-danger)";
 }
 </script>
 
 <template>
-  <div class="tenants-panel">
-    <button class="tenants-panel__toggle" @click="open = !open">
-      <span class="tenants-panel__icon">⚹</span>
-      <span>Menschen</span>
-      <span class="tenants-panel__count">{{ count }}</span>
-    </button>
-    <div v-if="open" class="tenants-panel__dropdown">
-      <header>
+  <Transition name="rail-pop">
+    <div
+      v-if="ui.activeTopPanel === 'tenants'"
+      class="tenants-panel"
+      :style="{ right: rightOffset }"
+    >
+      <header class="tenants-panel__head">
         <small>Tower-Bevölkerung</small>
-        <button class="panel__close" @click="open = false">×</button>
+        <button class="tenants-panel__close" title="Schliessen (Esc)" @click="ui.closeTopPanel()">×</button>
       </header>
+
       <div class="tenants-panel__summary">
-        <span class="tenants-panel__chip tenants-panel__chip--resident" @click="filter = 'resident'">
-          🏠 {{ summary.residents }} Bewohner
-        </span>
-        <span class="tenants-panel__chip tenants-panel__chip--employee" @click="filter = 'employee'">
-          💼 {{ summary.employees }} Angestellt
-        </span>
-        <span class="tenants-panel__chip tenants-panel__chip--guest" @click="filter = 'guest'">
-          🛎 {{ summary.guests }} Gäste
-        </span>
-        <span v-if="filter !== 'all'" class="tenants-panel__chip tenants-panel__clear" @click="filter = 'all'">
-          ✕ alle
-        </span>
+        <button
+          class="tenants-panel__chip tenants-panel__chip--resident"
+          :class="{ 'tenants-panel__chip--on': filter === 'resident' }"
+          @click="filter = filter === 'resident' ? 'all' : 'resident'"
+        >🏠 {{ summary.residents }} <span>Bewohner</span></button>
+        <button
+          class="tenants-panel__chip tenants-panel__chip--employee"
+          :class="{ 'tenants-panel__chip--on': filter === 'employee' }"
+          @click="filter = filter === 'employee' ? 'all' : 'employee'"
+        >💼 {{ summary.employees }} <span>Angestellt</span></button>
+        <button
+          class="tenants-panel__chip tenants-panel__chip--guest"
+          :class="{ 'tenants-panel__chip--on': filter === 'guest' }"
+          @click="filter = filter === 'guest' ? 'all' : 'guest'"
+        >🛎 {{ summary.guests }} <span>Gäste</span></button>
       </div>
-      <ul v-if="filteredPersons.length > 0">
+
+      <ul v-if="filteredPersons.length > 0" class="tenants-panel__list">
         <li
-          v-for="p in filteredPersons.slice(0, 50)"
+          v-for="p in filteredPersons.slice(0, 60)"
           :key="p.id"
           class="tenants-panel__row"
           @click="selectPerson(p.id)"
@@ -110,47 +123,111 @@ function happinessColor(score: number): string {
         Noch niemand eingezogen.<br />Baue Condos, Hotels oder Büros.
       </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
+.tenants-panel {
+  position: absolute;
+  top: 64px;
+  width: 300px;
+  max-height: min(60vh, 460px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--surf-2);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  backdrop-filter: blur(var(--blur-strong));
+  -webkit-backdrop-filter: blur(var(--blur-strong));
+  box-shadow: var(--shadow-2);
+  z-index: 6;
+  font-variant-numeric: tabular-nums;
+}
+.tenants-panel__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.tenants-panel__head small {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: var(--c-accent);
+  font-weight: 600;
+}
+.tenants-panel__close {
+  background: none;
+  border: none;
+  color: var(--c-text-mute);
+  font-size: 18px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.tenants-panel__close:hover { color: var(--c-text); }
+
 .tenants-panel__summary {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 0 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  margin-bottom: 8px;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-soft);
 }
 .tenants-panel__chip {
-  font-size: 10px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--c-text);
   cursor: pointer;
-  letter-spacing: 0.04em;
-  transition: background 150ms ease;
+  transition: background 150ms ease, border-color 150ms ease, transform 140ms var(--ease-out-fancy);
+  font-variant-numeric: tabular-nums;
+}
+.tenants-panel__chip span {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--c-text-mute);
 }
 .tenants-panel__chip:hover {
-  background: rgba(245, 196, 81, 0.18);
+  background: rgba(245, 196, 81, 0.07);
+  border-color: var(--gold-line);
 }
-.tenants-panel__chip--resident { color: #ffd79a; }
-.tenants-panel__chip--employee { color: #cfe4ff; }
-.tenants-panel__chip--guest { color: #c4a8ff; }
-.tenants-panel__clear { color: var(--c-text-dim, #888); background: transparent; }
+.tenants-panel__chip--on {
+  background: var(--gold-fill);
+  border-color: var(--gold-line-strong);
+}
+.tenants-panel__chip--on span { color: var(--c-accent); }
 
+.tenants-panel__list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
 .tenants-panel__row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 0;
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
   cursor: pointer;
-  border-radius: 6px;
-  transition: background 150ms ease;
+  transition: background 140ms ease;
 }
-.tenants-panel__row:hover {
-  background: rgba(245, 196, 81, 0.06);
-}
+.tenants-panel__row:hover { background: rgba(245, 196, 81, 0.07); }
 .tenants-panel__avatar {
   width: 18px;
   height: 18px;
@@ -168,11 +245,13 @@ function happinessColor(score: number): string {
 .tenants-panel__name strong {
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tenants-panel__arch {
   font-size: 10px;
-  color: var(--c-text-dim, #888);
-  letter-spacing: 0.02em;
+  color: var(--c-text-mute);
 }
 .tenants-panel__badge {
   font-size: 9px;
@@ -186,8 +265,8 @@ function happinessColor(score: number): string {
 .tenants-panel__badge--guest { background: rgba(196, 168, 255, 0.22); color: #c4a8ff; }
 .tenants-panel__floor {
   font-size: 9px;
-  color: var(--c-text-dim, #888);
-  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  color: var(--c-text-mute);
+  font-family: var(--font-mono);
 }
 .tenants-panel__happy {
   width: 32px;
@@ -201,5 +280,21 @@ function happinessColor(score: number): string {
   display: block;
   height: 100%;
   border-radius: 2px;
+  transition: width 360ms var(--ease-out-fancy);
+}
+.tenants-panel__empty {
+  text-align: center;
+  padding: 28px 12px;
+  color: var(--c-text-mute);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.rail-pop-enter-active, .rail-pop-leave-active {
+  transition: opacity 200ms var(--ease-out-fancy), transform 220ms var(--ease-out-fancy);
+}
+.rail-pop-enter-from, .rail-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.99);
 }
 </style>

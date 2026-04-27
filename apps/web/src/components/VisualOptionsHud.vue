@@ -1,4 +1,14 @@
 <script setup lang="ts">
+/**
+ * VisualOptionsHud — bottom-center "world appearance" toolbar.
+ *
+ * One unified horizontal pill grouping every render toggle the player has:
+ *   • Ansicht: 3D mode
+ *   • Welt: Rivalen, Namen
+ *   • Detail: Tiefe, Schatten, Stimmung
+ * Dividers separate the groups visually so the row doesn't read as one
+ * undifferentiated wall of buttons.
+ */
 import { useUiStore } from "../stores/ui.js";
 
 const ui = useUiStore();
@@ -8,6 +18,7 @@ interface Toggle {
   label: string;
   icon: string;
   hint: string;
+  variant?: "purple" | "red";
 }
 
 interface ToggleGroup {
@@ -19,7 +30,7 @@ const groups: ToggleGroup[] = [
   {
     title: "Ansicht",
     items: [
-      { key: "mode3d", label: "3D", icon: "◇", hint: "Drehbarer 3D-Modus (Three.js) — Maus ziehen zum rotieren" },
+      { key: "mode3d", label: "3D", icon: "◇", hint: "Drehbarer 3D-Modus (Three.js) — Maus ziehen zum Rotieren", variant: "purple" },
     ],
   },
   {
@@ -34,26 +45,29 @@ const groups: ToggleGroup[] = [
     items: [
       { key: "depth", label: "Tiefe", icon: "▦", hint: "Iso-Tiefe + Innenraum-Details + Sonnenkante (nur 2D)" },
       { key: "shadows", label: "Schatten", icon: "◐", hint: "Geworfene Raum-Schatten je nach Sonnenstand (nur 2D)" },
-      { key: "mood", label: "Stimmung", icon: "♥", hint: "Stimmungs-Heatmap nach Bewohner-Zufriedenheit (M)" },
+      { key: "mood", label: "Stimmung", icon: "♥", hint: "Stimmungs-Heatmap nach Bewohner-Zufriedenheit (M)", variant: "red" },
     ],
   },
 ];
+
+function btnClass(t: Toggle) {
+  return {
+    "visual-opts__btn--on": ui.visualOptions[t.key],
+    [`visual-opts__btn--${t.variant ?? ""}`]: !!t.variant && ui.visualOptions[t.key],
+  };
+}
 </script>
 
 <template>
   <div class="visual-opts">
-    <div v-for="g in groups" :key="g.title" class="visual-opts__group">
-      <span class="visual-opts__group-title">{{ g.title }}</span>
-      <div class="visual-opts__group-items">
+    <template v-for="(g, gi) in groups" :key="g.title">
+      <div v-if="gi > 0" class="visual-opts__divider"></div>
+      <div class="visual-opts__group" :data-group="g.title">
         <button
           v-for="t in g.items"
           :key="t.key"
           class="visual-opts__btn"
-          :class="{
-            'visual-opts__btn--on': ui.visualOptions[t.key],
-            'visual-opts__btn--3d': t.key === 'mode3d' && ui.visualOptions.mode3d,
-            'visual-opts__btn--mood': t.key === 'mood' && ui.visualOptions.mood,
-          }"
+          :class="btnClass(t)"
           :title="t.hint"
           @click="ui.toggleVisualOption(t.key)"
         >
@@ -61,92 +75,86 @@ const groups: ToggleGroup[] = [
           <span class="visual-opts__label">{{ t.label }}</span>
         </button>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .visual-opts {
   position: absolute;
-  bottom: 92px;
-  left: 16px;
+  bottom: var(--edge);
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
-  flex-direction: row;
-  gap: 14px;
-  align-items: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--surf-1);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  backdrop-filter: blur(var(--blur-soft));
+  -webkit-backdrop-filter: blur(var(--blur-soft));
+  box-shadow: var(--shadow-1);
   z-index: 5;
   pointer-events: auto;
+  font-family: var(--font-body);
 }
 .visual-opts__group {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
-.visual-opts__group-title {
-  font-size: 9px;
-  letter-spacing: 0.18em;
-  font-weight: 600;
-  color: var(--c-text-dim, #8a8a90);
-  text-transform: uppercase;
-  padding-left: 4px;
-  opacity: 0.7;
-}
-.visual-opts__group-items {
-  display: flex;
-  flex-direction: row;
-  gap: 6px;
+.visual-opts__divider {
+  width: 1px;
+  height: 18px;
+  background: var(--line-soft);
+  margin: 0 4px;
 }
 .visual-opts__btn {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  background: rgba(10, 14, 28, 0.78);
-  border: 1px solid rgba(245, 196, 81, 0.16);
-  border-radius: 999px;
-  color: var(--c-text-dim, #b8b8b0);
+  padding: 6px 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--c-text-dim);
   font-size: 11px;
-  font-family: var(--font-ui, "Inter", sans-serif);
   letter-spacing: 0.04em;
   cursor: pointer;
-  backdrop-filter: blur(6px);
-  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: all 160ms var(--ease-out-fancy);
 }
 .visual-opts__btn:hover {
-  border-color: rgba(245, 196, 81, 0.38);
-  color: #f5f5f0;
+  background: var(--gold-fill);
+  border-color: var(--gold-line);
+  color: var(--c-text);
 }
 .visual-opts__btn--on {
-  background: rgba(38, 30, 12, 0.82);
-  border-color: rgba(245, 196, 81, 0.55);
-  color: #f5c451;
-  box-shadow: 0 0 12px rgba(245, 196, 81, 0.18) inset;
+  background: var(--gold-fill-strong);
+  border-color: var(--gold-line-strong);
+  color: var(--c-accent);
+  box-shadow: var(--gold-glow-soft);
 }
-.visual-opts__btn--3d {
-  background: rgba(40, 18, 56, 0.85);
-  border-color: rgba(180, 128, 255, 0.6);
+.visual-opts__btn--purple {
+  background: rgba(120, 80, 200, 0.18);
+  border-color: rgba(180, 128, 255, 0.55);
   color: #d6b4ff;
-  box-shadow: 0 0 18px rgba(180, 128, 255, 0.25) inset;
+  box-shadow: 0 0 14px -4px rgba(180, 128, 255, 0.45);
 }
-.visual-opts__btn--mood {
-  background: rgba(56, 24, 30, 0.85);
+.visual-opts__btn--red {
+  background: rgba(200, 80, 80, 0.18);
   border-color: rgba(255, 138, 138, 0.55);
   color: #ffb0a8;
-  box-shadow: 0 0 18px rgba(255, 122, 122, 0.22) inset;
-}
-.visual-opts__sep {
-  width: 1px;
-  height: 22px;
-  margin: 0 4px;
-  background: rgba(245, 196, 81, 0.22);
-  align-self: center;
+  box-shadow: 0 0 14px -4px rgba(255, 122, 122, 0.42);
 }
 .visual-opts__icon {
   font-size: 12px;
   width: 14px;
   text-align: center;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
 }
 .visual-opts__label {
-  flex: 1;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 </style>

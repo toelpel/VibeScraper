@@ -5,13 +5,51 @@
   --c-ground: #3a2a1a;
   --c-accent: #f5c451;
   --c-accent-warm: #ffb866;
+  --c-good: #9de6a8;
+  --c-warn: #ff9d6a;
   --c-text: #f5f5f0;
   --c-text-dim: #a8a8a0;
+  --c-text-mute: #7a7a78;
   --c-hud-bg: rgba(10, 14, 28, 0.78);
   --c-hud-border: rgba(245, 196, 81, 0.18);
   --c-surface: rgba(12, 16, 32, 0.72);
   --c-surface-strong: rgba(8, 10, 22, 0.88);
   --c-danger: #e8615a;
+
+  /* — Unified design tokens (2026 pass) —
+     Use these everywhere instead of magic numbers so HUD chips, panels and
+     dropdowns look like one family. Three radius tiers, three surface tiers,
+     three shadow tiers, three gold-line tiers. Anything outside these is a smell. */
+  --r-pill: 999px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+
+  --blur-soft: 10px;
+  --blur-strong: 16px;
+
+  --surf-1: rgba(10, 14, 28, 0.74);
+  --surf-2: rgba(10, 14, 28, 0.88);
+  --surf-3: rgba(8, 10, 22, 0.94);
+
+  --line-soft: rgba(255, 255, 255, 0.06);
+  --line-mid: rgba(255, 255, 255, 0.12);
+
+  --gold-line: rgba(245, 196, 81, 0.18);
+  --gold-line-strong: rgba(245, 196, 81, 0.45);
+  --gold-line-active: rgba(245, 196, 81, 0.7);
+  --gold-fill: rgba(245, 196, 81, 0.10);
+  --gold-fill-strong: rgba(245, 196, 81, 0.20);
+  --gold-glow-soft: 0 0 14px -4px rgba(245, 196, 81, 0.35);
+  --gold-glow-strong: 0 0 22px -4px rgba(245, 196, 81, 0.55);
+
+  --shadow-1: 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+  --shadow-2: 0 12px 28px -12px rgba(0, 0, 0, 0.55);
+  --shadow-3: 0 24px 48px -16px rgba(0, 0, 0, 0.65);
+
+  --edge: 16px;
+  --rail-w: 224px;       /* build-menu width incl. its right edge gap */
+  --rail-w-collapsed: 54px;
 
   --font-display: "Limelight", "Cinzel Decorative", serif;
   --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -20,7 +58,15 @@
   --ease-out-fancy: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-panel: 480ms;
 
+  /* Shared body so panels/buttons that use these vars look consistent. */
+  --right-rail-offset: var(--rail-w);
+
   font-family: var(--font-body);
+}
+
+/* When the build menu is collapsed it shrinks the right edge — toggled by BuildMenu. */
+.app-shell--build-collapsed {
+  --right-rail-offset: var(--rail-w-collapsed);
 }
 
 * {
@@ -69,96 +115,11 @@ button:focus-visible {
   display: block;
 }
 
-.hud {
-  position: absolute;
-  top: 16px;
-  left: 16px;
-  padding: 12px 16px;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 10px;
-  backdrop-filter: blur(8px);
-  font-variant-numeric: tabular-nums;
-  display: flex;
-  gap: 24px;
-  align-items: center;
-  user-select: none;
-}
-
-.hud__title {
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--c-accent);
-  text-transform: uppercase;
-  font-size: 12px;
-  font-family: var(--font-display);
-  letter-spacing: 0.14em;
-}
-
-.hud__stat {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-  padding-right: 20px;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-  font-variant-numeric: tabular-nums;
-}
-.hud__stat:last-of-type {
-  border-right: none;
-  padding-right: 12px;
-}
-.hud__stat strong {
-  font-size: 14px;
-}
-
-.hud__stat small {
-  opacity: 0.55;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-.hud__stat--good {
-  color: #9de6a8;
-}
-.hud__stat--bad {
-  color: var(--c-danger);
-}
-.hud__stat-row {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.hud__stat-grade {
-  font-size: 9px;
-  text-transform: lowercase;
-  letter-spacing: 0.04em;
-  opacity: 0.85;
-}
-.hud__stars {
-  letter-spacing: 0.04em;
-  font-size: 13px;
-}
-.hud__star--on {
-  color: var(--c-accent);
-  text-shadow: 0 0 6px rgba(245, 196, 81, 0.6);
-}
-.hud__star--off {
-  color: rgba(255, 255, 255, 0.18);
-}
-
-.hud__back {
-  color: var(--c-text-dim);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 4px 10px;
-  border-radius: 6px;
-  transition: background 180ms ease, color 180ms ease;
-}
-.hud__back:hover {
-  color: var(--c-text);
-  background: rgba(255, 255, 255, 0.06);
-}
+/* StatusBar, PulseBar, ActionRail, AudioPanel, TenantsPanel, QuestsPanel
+   own their styles in their respective .vue files using the design tokens
+   declared at the top of this file. The legacy .hud / .occupancy-hud /
+   .commute-hud / .vibe-indicator / .tenants-panel toggle / .quests-panel
+   toggle / .audio-toggle / .jukebox blocks have been removed. */
 
 /* ---------- Start screen ---------- */
 
@@ -736,165 +697,41 @@ button:focus-visible {
   opacity: 1;
 }
 
-/* ---------- Occupancy HUD ---------- */
-
-.occupancy-hud {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translate(calc(-50% + 240px), 0);
-  z-index: 4;
-  padding: 8px 14px;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 10px;
-  backdrop-filter: blur(8px);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 140px;
-  z-index: 5;
-  font-variant-numeric: tabular-nums;
-}
-.occupancy-hud small {
-  opacity: 0.55;
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
-}
-.occupancy-hud strong {
-  font-size: 13px;
-  font-family: var(--font-mono);
-}
-.occupancy-hud .sep {
-  opacity: 0.4;
-  margin: 0 3px;
-}
-.occupancy-hud__bar {
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.06);
-  overflow: hidden;
-  margin-top: 2px;
-}
-.occupancy-hud__bar span {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #9de6a8, #f5c451);
-  transition: width 420ms var(--ease-out-fancy);
-}
-
-/* ---------- Commute HUD ---------- */
-
-.commute-hud {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translate(calc(-50% + 390px), 0);
-  padding: 8px 14px;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 10px;
-  backdrop-filter: blur(8px);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 110px;
-  z-index: 4;
-  font-variant-numeric: tabular-nums;
-  cursor: help;
-}
-.commute-hud small {
-  opacity: 0.55;
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
-}
-.commute-hud strong {
-  font-size: 15px;
-  font-family: var(--font-mono);
-  letter-spacing: 0.04em;
-}
-
-/* ---------- Vibe Indicator ---------- */
-
-.vibe-indicator {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translate(-50%, 76px);
-  min-width: 200px;
-  padding: 10px 14px 12px;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 10px;
-  backdrop-filter: blur(8px);
-  z-index: 5;
-  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.45);
-}
-.vibe-indicator__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 6px;
-}
-.vibe-indicator__head small {
-  opacity: 0.55;
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
-}
-.vibe-indicator__head strong {
-  font-size: 14px;
-  letter-spacing: 0.06em;
-}
-.vibe-indicator__bar {
-  display: flex;
-  height: 4px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.06);
-}
-.vibe-indicator__bar span {
-  transition: flex 420ms var(--ease-out-fancy);
-  min-width: 1px;
-}
-.vibe-indicator__empty {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.04);
-}
+/* (Removed legacy OccupancyHud/CommuteHud/VibeIndicator styles —
+   replaced by the unified <PulseBar> component.) */
 
 /* ---------- Clock HUD ---------- */
 
 .clock-hud {
   position: absolute;
-  top: 16px;
+  top: var(--edge);
   left: 50%;
   transform: translateX(-50%);
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 12px;
-  backdrop-filter: blur(8px);
+  background: var(--surf-1);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  backdrop-filter: blur(var(--blur-soft));
+  -webkit-backdrop-filter: blur(var(--blur-soft));
   display: flex;
   align-items: stretch;
   gap: 0;
   padding: 6px;
   z-index: 5;
-  box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-1);
 }
 .clock-hud__date {
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 4px 14px;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  border-right: 1px solid var(--line-soft);
   font-variant-numeric: tabular-nums;
 }
 .clock-hud__day {
   font-size: 10px;
-  color: var(--c-text-dim);
+  color: var(--c-text-mute);
   text-transform: uppercase;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.16em;
 }
 .clock-hud__weekday {
   color: var(--c-text);
@@ -906,9 +743,10 @@ button:focus-visible {
 }
 .clock-hud__time {
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 16px;
   color: var(--c-accent);
   letter-spacing: 0.04em;
+  margin-top: 2px;
 }
 .clock-hud__speed {
   display: flex;
@@ -917,30 +755,31 @@ button:focus-visible {
 }
 .speed-btn {
   padding: 6px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   font-size: 11px;
   font-family: var(--font-mono);
   font-weight: 500;
   letter-spacing: 0.08em;
   color: var(--c-text-dim);
   background: rgba(255, 255, 255, 0.03);
-  transition: background 150ms ease, color 150ms ease;
+  transition: all 150ms ease;
 }
 .speed-btn:hover {
   color: var(--c-text);
   background: rgba(255, 255, 255, 0.07);
 }
 .speed-btn--active {
-  background: rgba(245, 196, 81, 0.18);
+  background: var(--gold-fill-strong);
   color: var(--c-accent);
+  box-shadow: var(--gold-glow-soft);
 }
 
 /* ---------- News ticker ---------- */
 
 .news-ticker {
   position: absolute;
-  left: 16px;
-  bottom: 16px;
+  left: var(--edge);
+  bottom: var(--edge);
   max-width: 420px;
   z-index: 5;
   pointer-events: none;
@@ -954,11 +793,12 @@ button:focus-visible {
   gap: 6px;
 }
 .news-ticker__item {
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  backdrop-filter: blur(6px);
+  background: var(--surf-1);
+  border: 1px solid var(--gold-line);
+  backdrop-filter: blur(var(--blur-soft));
+  -webkit-backdrop-filter: blur(var(--blur-soft));
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   color: var(--c-text-dim);
   display: flex;
@@ -966,10 +806,11 @@ button:focus-visible {
   align-items: center;
   line-height: 1.35;
   opacity: 0.95;
+  box-shadow: var(--shadow-1);
 }
 .news-ticker__item:first-of-type {
   color: var(--c-text);
-  border-color: rgba(245, 196, 81, 0.18);
+  border-color: var(--gold-line-strong);
 }
 .news-ticker__dot {
   width: 6px;
@@ -995,29 +836,8 @@ button:focus-visible {
   transform: translateX(-8px);
 }
 
-/* ---------- Help ---------- */
+/* ---------- Help dialog (modal triggered from ActionRail) ---------- */
 
-.help-btn {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  backdrop-filter: blur(6px);
-  color: var(--c-text-dim);
-  font-size: 16px;
-  font-weight: 600;
-  z-index: 7;
-  transition: color 150ms ease, border-color 150ms ease;
-  padding-bottom: 9px !important;
-}
-.help-btn:hover {
-  color: var(--c-accent);
-  border-color: rgba(245, 196, 81, 0.35);
-}
 .help-dialog {
   width: clamp(360px, 40vw, 460px);
 }
@@ -1038,7 +858,7 @@ button:focus-visible {
   font-size: 11px;
   padding: 3px 10px;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line-mid);
   border-bottom-width: 2px;
   border-radius: 5px;
   color: var(--c-accent);
@@ -1050,90 +870,13 @@ button:focus-visible {
   font-size: 13px;
 }
 
-/* ---------- Quests panel ---------- */
+/* ---------- Quests panel rows (the panel wrapper now lives in QuestsPanel.vue) ---------- */
 
-.quests-panel {
-  position: absolute;
-  top: 16px;
-  right: 400px;
-  z-index: 6;
-}
-.quests-panel__toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 999px;
-  font-size: 12px;
-  backdrop-filter: blur(8px);
-  transition: background 150ms ease, border-color 150ms ease;
-}
-.quests-panel__toggle:hover {
-  border-color: rgba(245, 196, 81, 0.3);
-  background: rgba(245, 196, 81, 0.08);
-}
-.quests-panel__icon {
-  color: var(--c-accent);
-  font-size: 13px;
-}
-.quests-panel__count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--c-text-dim);
-  background: rgba(255, 255, 255, 0.06);
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-.quests-panel__dropdown {
-  position: absolute;
-  top: 44px;
-  right: 0;
-  width: 320px;
-  max-height: 420px;
-  overflow-y: auto;
-  background: var(--c-surface-strong);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 12px;
-  padding: 12px;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 16px 32px -16px rgba(0, 0, 0, 0.55);
-  animation: dialog-in 260ms var(--ease-out-fancy);
-}
-.quests-panel__dropdown header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 2px 4px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  margin-bottom: 8px;
-}
-.quests-panel__dropdown header small {
-  font-size: 10px;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  color: var(--c-text-dim);
-}
-.quests-panel__dropdown ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.quests-panel__empty {
-  padding: 24px 8px;
-  text-align: center;
-  color: var(--c-text-dim);
-  font-size: 12px;
-}
 .quest-row {
   padding: 10px 12px;
   background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1196,122 +939,21 @@ button:focus-visible {
   list-style: none;
 }
 
-/* ---------- Tenants panel ---------- */
-
-.tenants-panel {
-  position: absolute;
-  top: 16px;
-  right: 272px;
-  z-index: 6;
-}
-.tenants-panel__toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  background: var(--c-hud-bg);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 999px;
-  font-size: 12px;
-  backdrop-filter: blur(8px);
-  transition: background 150ms ease, border-color 150ms ease;
-}
-.tenants-panel__toggle:hover {
-  border-color: rgba(245, 196, 81, 0.3);
-  background: rgba(245, 196, 81, 0.08);
-}
-.tenants-panel__icon {
-  color: var(--c-accent);
-  font-size: 14px;
-}
-.tenants-panel__count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--c-text-dim);
-  background: rgba(255, 255, 255, 0.06);
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-.tenants-panel__dropdown {
-  position: absolute;
-  top: 44px;
-  right: 0;
-  width: 260px;
-  max-height: 360px;
-  overflow-y: auto;
-  background: var(--c-surface-strong);
-  border: 1px solid var(--c-hud-border);
-  border-radius: 12px;
-  padding: 10px;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 16px 32px -16px rgba(0, 0, 0, 0.55);
-  animation: dialog-in 260ms var(--ease-out-fancy);
-}
-.tenants-panel__dropdown header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 2px 4px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  margin-bottom: 6px;
-}
-.tenants-panel__dropdown header small {
-  font-size: 10px;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  color: var(--c-text-dim);
-}
-.tenants-panel__dropdown ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.tenants-panel__row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 7px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 150ms ease;
-}
-.tenants-panel__row:hover {
-  background: rgba(245, 196, 81, 0.06);
-}
-.tenants-panel__arch {
-  color: var(--c-text-dim);
-  margin-left: 6px;
-  font-size: 11px;
-}
-.tenants-panel__floor {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--c-text-dim);
-}
-.tenants-panel__empty {
-  text-align: center;
-  padding: 20px 8px;
-  color: var(--c-text-dim);
-  font-size: 12px;
-  line-height: 1.5;
-}
+/* (Tenants panel styles now live in TenantsPanel.vue) */
 
 /* ---------- Events HUD ---------- */
 
 .events-hud {
   position: absolute;
-  bottom: 16px;
-  right: 280px;
+  bottom: var(--edge);
+  right: calc(var(--right-rail-offset) + var(--edge));
   display: flex;
   flex-direction: column;
   gap: 8px;
   z-index: 5;
   pointer-events: auto;
   max-width: 320px;
+  transition: right 280ms var(--ease-out-fancy);
 }
 .events-hud__chip {
   position: relative;
@@ -1611,13 +1253,14 @@ button:focus-visible {
 
 .toasts {
   position: absolute;
-  top: 120px;
-  right: 280px;
+  top: 140px;
+  right: calc(var(--right-rail-offset) + var(--edge));
   display: flex;
   flex-direction: column;
   gap: 10px;
   z-index: 15;
   pointer-events: none;
+  transition: right 280ms var(--ease-out-fancy);
 }
 .toast-card {
   pointer-events: auto;

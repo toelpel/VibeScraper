@@ -60,49 +60,59 @@ function vibeClass(vibe: string) {
 </template>
 
 <style scoped>
+/* Toggle lives at the bottom-LEFT, sitting just above the news ticker. The
+   expanded panel opens upward from the toggle. We keep this on the left so
+   the bottom-right column stays reserved for transient EventsHud/DemandHud. */
 .rivals-panel__toggle {
   position: absolute;
-  bottom: 60px;
-  left: 16px;
+  bottom: calc(var(--edge) + 76px);  /* clear the news ticker */
+  left: var(--edge);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: rgba(10, 14, 28, 0.78);
-  border: 1px solid rgba(245, 196, 81, 0.16);
-  border-radius: 999px;
-  color: var(--c-text-dim, #b8b8b0);
+  gap: 7px;
+  padding: 7px 12px;
+  background: var(--surf-1);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  color: var(--c-text-dim);
   font-size: 11px;
   letter-spacing: 0.04em;
   cursor: pointer;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(var(--blur-soft));
+  -webkit-backdrop-filter: blur(var(--blur-soft));
+  box-shadow: var(--shadow-1);
   z-index: 5;
-  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: all 180ms var(--ease-out-fancy);
 }
 .rivals-panel__toggle:hover {
-  border-color: rgba(245, 196, 81, 0.38);
-  color: #f5f5f0;
+  border-color: var(--gold-line-strong);
+  color: var(--c-text);
 }
 .rivals-panel__toggle--on {
-  background: rgba(38, 30, 12, 0.82);
-  border-color: rgba(245, 196, 81, 0.55);
-  color: #f5c451;
+  background: var(--gold-fill-strong);
+  border-color: var(--gold-line-strong);
+  color: var(--c-accent);
+  box-shadow: var(--gold-glow-soft);
 }
 
 .rivals-panel {
   position: absolute;
-  bottom: 100px;
-  left: 16px;
-  width: 260px;
+  bottom: calc(var(--edge) + 124px);
+  left: var(--edge);
+  width: 280px;
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
   padding: 14px 16px;
-  background: rgba(10, 14, 28, 0.92);
-  border: 1px solid rgba(245, 196, 81, 0.22);
-  border-radius: 10px;
-  backdrop-filter: blur(8px);
+  background: var(--surf-2);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--r-md);
+  backdrop-filter: blur(var(--blur-strong));
+  -webkit-backdrop-filter: blur(var(--blur-strong));
+  box-shadow: var(--shadow-2);
   z-index: 6;
   pointer-events: auto;
-  font-family: var(--font-ui, "Inter", sans-serif);
-  color: #f5f5f0;
+  font-family: var(--font-body);
+  color: var(--c-text);
 }
 .rivals-panel__header {
   display: flex;
