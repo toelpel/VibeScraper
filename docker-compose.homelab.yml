@@ -50,7 +50,14 @@ services:
       NODE_ENV: production
       API_HOST: 0.0.0.0
       API_PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-vibescraper}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vibescraper}
+      # API baut die URL selbst und kümmert sich um URL-Encoding des
+      # Passworts — so dürfen Sonderzeichen (@, :, /, ?, …) im
+      # POSTGRES_PASSWORD vorkommen ohne dass die Verbindung bricht.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-vibescraper}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-vibescraper}
     depends_on:
       postgres:
         condition: service_healthy

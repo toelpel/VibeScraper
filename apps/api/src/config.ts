@@ -22,8 +22,31 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   API_HOST: z.string().default("0.0.0.0"),
   API_PORT: z.coerce.number().int().positive().default(3000),
-  DATABASE_URL: z.string().url(),
+  DATABASE_URL: z.string().min(1).optional(),
+  POSTGRES_HOST: z.string().min(1).optional(),
+  POSTGRES_PORT: z.coerce.number().int().positive().default(5432),
+  POSTGRES_USER: z.string().min(1).optional(),
+  POSTGRES_PASSWORD: z.string().min(1).optional(),
+  POSTGRES_DB: z.string().min(1).optional(),
 });
 
-export const config = schema.parse(process.env);
+const parsed = schema.parse(process.env);
+
+function resolveDatabaseUrl(): string {
+  if (parsed.DATABASE_URL) return parsed.DATABASE_URL;
+  const { POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB } = parsed;
+  if (!POSTGRES_HOST || !POSTGRES_USER || !POSTGRES_PASSWORD || !POSTGRES_DB) {
+    throw new Error(
+      "Either DATABASE_URL or POSTGRES_HOST + POSTGRES_USER + POSTGRES_PASSWORD + POSTGRES_DB must be set",
+    );
+  }
+  const u = encodeURIComponent(POSTGRES_USER);
+  const p = encodeURIComponent(POSTGRES_PASSWORD);
+  return `postgres://${u}:${p}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}`;
+}
+
+export const config = {
+  ...parsed,
+  DATABASE_URL: resolveDatabaseUrl(),
+};
 export type Config = typeof config;
