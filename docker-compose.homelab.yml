@@ -62,7 +62,11 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O-", "http://localhost:3000/health"]
+      # 127.0.0.1 statt localhost: BusyBox-wget im Alpine-Image resolved
+      # localhost zu ::1 (IPv6), aber Fastify mit host=0.0.0.0 hört nur
+      # auf IPv4 — sonst würde der Healthcheck immer "Connection refused"
+      # zurückgeben und der Container endlos "unhealthy" bleiben.
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:3000/health"]
       interval: 15s
       timeout: 3s
       start_period: 30s

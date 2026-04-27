@@ -33,16 +33,20 @@ const schema = z.object({
 const parsed = schema.parse(process.env);
 
 function resolveDatabaseUrl(): string {
-  if (parsed.DATABASE_URL) return parsed.DATABASE_URL;
+  // Components win over DATABASE_URL — the API always URL-encodes the
+  // password itself, while a hand-built DATABASE_URL passed through env can
+  // contain unescaped special characters (`@`, `?`, `:`, `{`, …) and fail
+  // to parse. If you really want to override, unset POSTGRES_HOST etc.
   const { POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB } = parsed;
-  if (!POSTGRES_HOST || !POSTGRES_USER || !POSTGRES_PASSWORD || !POSTGRES_DB) {
-    throw new Error(
-      "Either DATABASE_URL or POSTGRES_HOST + POSTGRES_USER + POSTGRES_PASSWORD + POSTGRES_DB must be set",
-    );
+  if (POSTGRES_HOST && POSTGRES_USER && POSTGRES_PASSWORD && POSTGRES_DB) {
+    const u = encodeURIComponent(POSTGRES_USER);
+    const p = encodeURIComponent(POSTGRES_PASSWORD);
+    return `postgres://${u}:${p}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}`;
   }
-  const u = encodeURIComponent(POSTGRES_USER);
-  const p = encodeURIComponent(POSTGRES_PASSWORD);
-  return `postgres://${u}:${p}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}`;
+  if (parsed.DATABASE_URL) return parsed.DATABASE_URL;
+  throw new Error(
+    "Either POSTGRES_HOST + POSTGRES_USER + POSTGRES_PASSWORD + POSTGRES_DB or DATABASE_URL must be set",
+  );
 }
 
 export const config = {
