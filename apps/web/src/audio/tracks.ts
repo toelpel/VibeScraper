@@ -112,6 +112,32 @@ function pulsingBass(c: Composer, ch: number, startTick: number, progression: nu
   return startTick + bars * barTicks;
 }
 
+// ---------------------------------------------------------------------------
+// Diatonic-third harmonization. A fixed +4-semitone "echo" creates a major
+// third regardless of key, which clashes with chord changes (D# over Bm,
+// F over F#m, etc.). `thirdAbove` walks the scale to land on the next
+// scale-tone two steps up — sometimes +3 (minor third), sometimes +4
+// (major third), but always inside the key. Returns midi+0 fallback if
+// the input note is chromatic / not in scale.
+//
+// Pitch classes: 0=C, 1=C#/Db, 2=D, 3=D#/Eb, 4=E, 5=F, 6=F#, 7=G, 8=G#/Ab,
+// 9=A, 10=A#/Bb, 11=B.
+// ---------------------------------------------------------------------------
+const SCALE_D_MAJOR = [2, 4, 6, 7, 9, 11, 1];   // D E F# G A B C#
+const SCALE_C_MAJOR = [0, 2, 4, 5, 7, 9, 11];   // C D E F G A B
+
+function thirdAbove(midi: number, scale: ReadonlyArray<number>): number {
+  const pc = ((midi % 12) + 12) % 12;
+  const idx = scale.indexOf(pc);
+  if (idx < 0) return midi + 4; // chromatic note — fall back to a major third
+  const targetPc = scale[(idx + 2) % 7]!;
+  // Find the smallest octave that places the result strictly above `midi`.
+  const base = midi - pc;
+  let target = base + targetPc;
+  while (target <= midi) target += 12;
+  return target;
+}
+
 // ===========================================================================
 // 1. Lobby Sunrise — bright, optimistic morning piece
 // ===========================================================================
@@ -2157,7 +2183,7 @@ const MENU_CH = {
 // 17. VibeScraper Overture — heroic anthemic main title (D major, driving)
 // ===========================================================================
 function composeVibescraperOverture(): Uint8Array {
-  const c = new Composer(112);
+  const c = new Composer(120);
   c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 75, pan: 50, reverb: 80 });
   c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 95, pan: 64, reverb: 100 });
   c.setProgram(MENU_CH.CONTRABASS, GM.CONTRABASS).setChannel(MENU_CH.CONTRABASS, { vol: 100, pan: 64, reverb: 70 });
@@ -2319,13 +2345,20 @@ function composeVibescraperOverture(): Uint8Array {
     [74, 1], [76, 1], [79, 2],         // G
     [76, 1], [78, 1], [81, 2],         // A — push higher
     [83, 1], [86, 1], [83, 2],         // Bm — peak
-    [86, 0.5], [83, 0.5], [79, 1], [83, 2], // G high
-    [81, 0.5], [79, 0.5], [76, 1], [79, 2], // G
-    [78, 0.5], [81, 0.5], [83, 1], [85, 2], // A — leading-tone build
+    [86, 0.5], [83, 0.5], [79, 1], [83, 2], // G high — D B G B (chord tones)
+    [83, 0.5], [79, 0.5], [76, 1], [79, 2], // G — B G E G (was A G E G; A was a 9th on the beat)
+    [78, 0.5], [81, 0.5], [85, 1], [83, 2], // A — F# A C# B (was [83=B, 85=C#] which had B as 9th held)
   ];
   c.phrase(MENU_CH.OBOE, t, oboeBridge, 90);
-  // Flute echoes a third up, half a beat behind
-  c.phrase(MENU_CH.FLUTE, t + Math.round(beat * 0.5), oboeBridge.slice(0, 14).map(([m, b]) => [m === null ? null : m + 4, b] as [number | null, number]), 75);
+  // Flute echoes a diatonic third above (D-major), half a beat behind. A
+  // fixed +4 produces D# over Bm and F over F#m — both clash with chord
+  // thirds. The diatonic walker stays in key.
+  c.phrase(
+    MENU_CH.FLUTE,
+    t + Math.round(beat * 0.5),
+    oboeBridge.slice(0, 14).map(([m, b]) => [m === null ? null : thirdAbove(m, SCALE_D_MAJOR), b] as [number | null, number]),
+    75,
+  );
   // Choir whispers under the dialogue
   for (let b = 4; b < 8; b++) padChord(c, MENU_CH.CHOIR, B_PROG[b]!.slice(0, 3), t + b * bar, bar, 50 + (b - 4) * 8);
   // Big crescendo into A' — timpani roll + snare buzz
@@ -2441,7 +2474,7 @@ function composeVibescraperOverture(): Uint8Array {
 // 18. Skyline Daybreak — adventurous, building (C major, energetic)
 // ===========================================================================
 function composeSkylineDaybreak(): Uint8Array {
-  const c = new Composer(102);
+  const c = new Composer(110);
   c.setProgram(MENU_CH.PIANO, GM.PIANO).setChannel(MENU_CH.PIANO, { vol: 95, pan: 50, reverb: 80 });
   c.setProgram(MENU_CH.STRINGS_LOW, GM.STRINGS_2).setChannel(MENU_CH.STRINGS_LOW, { vol: 85, pan: 64, reverb: 100 });
   c.setProgram(MENU_CH.VIOLINS, GM.STRINGS_1).setChannel(MENU_CH.VIOLINS, { vol: 95, pan: 75, reverb: 100 });
@@ -2494,8 +2527,8 @@ function composeSkylineDaybreak(): Uint8Array {
     [72, 0.5], [76, 0.5], [83, 1], [79, 1], [76, 1],
     // G bar — climb
     [79, 0.5], [83, 0.5], [86, 1], [83, 2],
-    // F bar — high peak
-    [81, 0.5], [83, 0.5], [86, 1], [83, 1], [81, 1],
+    // F bar — high peak (was A B D B A; B is the augmented 4th of F → C is the 5th)
+    [81, 0.5], [84, 0.5], [86, 1], [84, 1], [81, 1],
     // G bar — turnaround
     [79, 1], [76, 1], [74, 2],
   ];
@@ -2606,11 +2639,18 @@ function composeSkylineDaybreak(): Uint8Array {
     [81, 1], [84, 1], [81, 2],         // Am — peak
     [86, 0.5], [84, 0.5], [81, 1], [77, 2], // F
     [83, 0.5], [86, 0.5], [83, 1], [79, 2], // G
-    [78, 0.5], [81, 0.5], [83, 1], [86, 2], // G7 leading to D — climax
+    [77, 0.5], [81, 0.5], [83, 1], [86, 2], // G7 leading to D — F A B D (was F# which clashed with G7's F)
   ];
   c.phrase(MENU_CH.OBOE, t, oboeCall, 95);
-  // Flute echoes a third up, half a beat behind
-  c.phrase(MENU_CH.FLUTE, t + Math.round(beat * 0.5), oboeCall.slice(0, 14).map(([m, b]) => [m === null ? null : m + 4, b] as [number | null, number]), 75);
+  // Flute echoes a diatonic third above (C-major), half a beat behind. A
+  // fixed +4 produces F# over Dm and C# over Am — both clash. The diatonic
+  // walker stays in key.
+  c.phrase(
+    MENU_CH.FLUTE,
+    t + Math.round(beat * 0.5),
+    oboeCall.slice(0, 14).map(([m, b]) => [m === null ? null : thirdAbove(m, SCALE_C_MAJOR), b] as [number | null, number]),
+    75,
+  );
   // Crescendo into A' — timpani roll + snare buzz over the last bar
   for (let i = 0; i < 8; i++) {
     c.note(MENU_CH.TIMPANI, 36, t + 7 * bar + Math.round(i * beat * 0.5), Math.round(beat * 0.4), 70 + i * 5);
@@ -2725,8 +2765,8 @@ function composeSkylineDaybreak(): Uint8Array {
 // ===========================================================================
 export const TRACKS: Track[] = [
   // ---- Menu / title themes (StartScreen pool) ----
-  { id: "vibescraper-overture", title: "VibeScraper Overture", mood: "epic", bpm: 112, tags: ["title", "menu", "orchestral", "heroic"], category: "menu", blurb: "Heroisches Hauptthema — treibende Streicher, Brass-Fanfaren, Pauke. Modulation zum Höhepunkt.", compose: composeVibescraperOverture },
-  { id: "skyline-daybreak", title: "Skyline Daybreak", mood: "title", bpm: 102, tags: ["title", "menu", "adventurous", "uplifting"], category: "menu", blurb: "Aufbruchsstimmung — Klavier rennt, Brass setzt ein, das Orchester reißt mit. Stadt, die wachsen will.", compose: composeSkylineDaybreak },
+  { id: "vibescraper-overture", title: "VibeScraper Overture", mood: "epic", bpm: 120, tags: ["title", "menu", "orchestral", "heroic"], category: "menu", blurb: "Heroisches Hauptthema — treibende Streicher, Brass-Fanfaren, Pauke. Modulation zum Höhepunkt.", compose: composeVibescraperOverture },
+  { id: "skyline-daybreak", title: "Skyline Daybreak", mood: "title", bpm: 110, tags: ["title", "menu", "adventurous", "uplifting"], category: "menu", blurb: "Aufbruchsstimmung — Klavier rennt, Brass setzt ein, das Orchester reißt mit. Stadt, die wachsen will.", compose: composeSkylineDaybreak },
   // ---- In-game tracks (GameScreen pool, adaptive) ----
   { id: "lobby-sunrise", title: "Lobby Sunrise", mood: "morning", bpm: 86, tags: ["morning", "weekday", "bright"], category: "game", blurb: "Erstes Licht, warme Foyerlampen, der Tag beginnt sanft.", compose: composeLobbySunrise },
   { id: "boulevard-brunch", title: "Boulevard Brunch", mood: "weekend", bpm: 96, tags: ["weekend", "day", "lounge"], category: "game", blurb: "Spätes Frühstück mit Rhodes-Akkorden und Brushed-Becken.", compose: composeBoulevardBrunch },

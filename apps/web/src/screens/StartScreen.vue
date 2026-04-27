@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
-import AudioToggle from "../components/AudioToggle.vue";
+import MenuAudioToggle from "../components/MenuAudioToggle.vue";
 import NewTowerDialog from "../components/NewTowerDialog.vue";
 import SavesPanel from "../components/SavesPanel.vue";
 import StartScreenBg from "../components/StartScreenBg.vue";
@@ -101,7 +101,7 @@ function onImport() {
 <template>
   <section class="start">
     <StartScreenBg />
-    <AudioToggle />
+    <MenuAudioToggle />
 
     <div class="start__logo">
       <h1>VIBESCRAPER</h1>
