@@ -1,5 +1,10 @@
 # Synergie-Ketten
 
+## Status
+**Shipped**. `packages/shared/src/synergies.ts` mit `SynergyChain`-Typen (Logistik / Tech / Hospitality / Entertainment / Transport / Wellness / Service / Noise), themen-gruppierten Regeln, `computeSynergies()` + `previewSynergies()`. Build-Menu hat Synergy-`⚡`-Badge + Hover-Tooltip; RoomDetail listet aktive Boni mit Quellen; DemandHud nutzt Synergie-Hinweise.
+
+---
+
 Räume verstärken sich durch räumliche Nähe — wie Cities-Skylines-Distrikte
 oder Project-Highrise-Adjazenz-Boni. Macht Layout-Entscheidungen
 strategisch interessant statt rein "Geld pro Slot maximieren".

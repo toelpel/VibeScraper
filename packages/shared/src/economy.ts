@@ -1,3 +1,4 @@
+import type { EventModifiers } from "./events.js";
 import type { RoomKind } from "./rooms.js";
 import type { RoomSynergy } from "./synergies.js";
 import type { TechModifiers } from "./tech-tree.js";
@@ -94,6 +95,7 @@ export function computeIncomeForTick(
   tick: number,
   synergies?: Map<string, RoomSynergy>,
   techMods?: TechModifiers,
+  eventMods?: EventModifiers,
 ): number {
   const hour = hourOfDay(tick);
   const weekend = isWeekend(tick);
@@ -106,7 +108,8 @@ export function computeIncomeForTick(
     const synMul = synergies && r.id ? synergies.get(r.id)?.rentMul ?? 1 : 1;
     const techRentMul = techMods ? rentMulFor(techMods, r.kind) : 1;
     const techMaintMul = techMods ? maintMulFor(techMods, r.kind) : 1;
-    total += baseRent * synMul * techRentMul - e.maintenance * techMaintMul;
+    const eventRentMul = eventMods?.roomMul.get(r.kind) ?? 1;
+    total += baseRent * synMul * techRentMul * eventRentMul - e.maintenance * techMaintMul;
   }
-  return Math.round(total);
+  return Math.round(total * (eventMods?.towerMul ?? 1));
 }

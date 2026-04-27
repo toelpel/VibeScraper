@@ -1,7 +1,7 @@
 # Plan: Tech-Tree mit Quest-Punkten
 
 ## Status
-Not started · priorisiert als **nächstes großes Feature** (Chris hat's als zentralen Unlock-Mechanismus identifiziert)
+**Shipped** (Phase 3.1, 2026-04). 60 Nodes in 6 Branches, SVG-DAG-Panel mit Hotkey `T`, Quest-/Star-TP-Vergabe, Tech-Effekte (`unlock-room`, `rent-mul`, `maint-mul`, `cost-mul`, `happiness-bonus`, `happiness-tower`, `pet-rate`) in Economy & Happiness. Save-Schema v2→v3 inkl. Catch-up-Migration. Code: `packages/shared/src/tech-tree.ts`, `apps/web/src/components/TechTreePanel.vue`.
 
 ## Goal
 Ersetze das binäre Star-Tier-Gating durch einen echten Tech-Tree. Spieler verdienen Tech-Punkte durch Quests und Star-Milestones, geben sie in einem DAG aus verzweigten Nodes aus — Nodes schalten Räume oder passive Benefits frei.

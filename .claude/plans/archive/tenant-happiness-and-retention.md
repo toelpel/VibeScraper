@@ -1,7 +1,9 @@
 # Plan: Tenant Happiness & Retention
 
 ## Status
-Not started · hohes Impact-Potential, macht die bestehenden Systeme (Vibe, Commute, Events) spielmechanisch *relevant*
+**Shipped** (Phase 2.8 + Phase 3). `packages/shared/src/happiness.ts` mit per-Person-Score (Pendelzeit ±25, Vibe ±12, Crowding -10, Pet +5, Best-Friend +8, Annehmlichkeiten +12, Tech-Boni). Move-out-Logik: <30 für 3 Sim-Tage → 50% Auszug-Chance pro Sync mit Reason-Tag. `computeHappinessReport()` liefert Per-Faktor-Breakdown für PersonDetail/RoomDetail. Mood-Overlay (siehe eigener Plan) macht es tower-weit lesbar.
+
+Nicht (mehr) geplant aus dem ursprünglichen Scope: Heatmap-Toggle wurde als eigener Mood-Overlay-Plan gebaut; explizite "ziehe-um-in-2-Tagen"-Warn-Toasts und Happiness-spezifische Quests wurden zugunsten der Stories-Pipeline (`stories.ts`) verworfen.
 
 ## Goal
 Tenants bekommen eine **Happiness-Score** (0–100), die sich aus ihren Lebensumständen im Tower speist. Unzufriedene Tenants **ziehen aus** — Räume werden leer, Income bricht ein. Das schließt den Loop zwischen visuellen Systemen (Vibe, Commute, Events) und Spiel-Konsequenzen.

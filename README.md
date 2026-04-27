@@ -2,7 +2,7 @@
 
 A modern browser homage to **SimTower** (Yoot Saito, 1994). Build, staff, and grow a skyscraper — from a lone lobby to a five-star megastructure with a cathedral on the roof.
 
-> Phase 2 shipped: animated elevator cabs + structural tower shell + floor slabs, click-to-inspect room detail pane with live economics, star progression toasts, quests panel with progress bars, named tenant characters surfaced in news, world events (blackouts, VIP visits, storms, viral moments) with in-world visuals + income multipliers, weather rain overlay, keyboard help modal (?), camera pan-to-room from panels, tenant dots animating inside rooms, Pendelzeit/commute metric driving elevator layout decisions, full German UI.
+> Phase 3.2 shipped: persistent named-tenant simulation with daily routines, real elevator routing (SCAN-scheduled cabs with animated doors and queue dots), procedural WebAudio score + SFX, fire events with evacuation, weekday/weekend cycle, per-person happiness model with move-out logic, Mood-Overlay heatmap (M), Three.js 3D mode with full furniture detail, Skyline-Rivalen, Synergie-Ketten, Demand-Hud, Tech-Tree (60 nodes / 6 branches, hotkey T), onboarding tutorial, full German UI.
 
 ## Prerequisites
 
@@ -104,6 +104,8 @@ See [CLAUDE.md](./CLAUDE.md) for the vision, stack rationale, and coding convent
 | Speed 1× / 3× / 9×            | 1 / 2 / 3                     |
 | Cancel build selection        | Esc                           |
 | Reset view                    | 0                             |
+| Tech-Tree                     | T                             |
+| Mood-Heatmap                  | M                             |
 | Keyboard help                 | ? or H                        |
 
 ## Roadmap
@@ -111,8 +113,11 @@ See [CLAUDE.md](./CLAUDE.md) for the vision, stack rationale, and coding convent
 - **Phase 0 — Scaffold** ✅
 - **Phase 1 — Start screen, build, sim loop, economy** ✅
 - **Phase 2 — Stars, crises, elevators, tenants, quests, commute** ✅
-- **Phase 3 — Real elevator routing, weekday cycles, fires, retention** _next_
-- **Phase 4 — Auth, deploy, multi-tower**
+- **Phase 2.5–2.8 — Faux-3D depth, Skyline-Rivalen, persistent persons, 3D mode, stories+happiness** ✅
+- **Phase 3 — Real elevator routing, weekday cycles, fire event, procedural audio, tutorial** ✅
+- **Phase 3.1 — Tech-Tree (60 nodes / 6 branches)** ✅
+- **Phase 3.2 — Person-driven sim (state machine, real elevator cabs, queues)** ✅
+- **Phase 4 — Open plans:** Object-Catalog expansion, full Seasons & Holidays, Rival-Events + Skyline-View, Underground floors, Cathedral wedding-win, Campaign mode, Photo-mode. See [`.claude/plans/`](./.claude/plans/) for detail.
 
 ## Skills used during development
 

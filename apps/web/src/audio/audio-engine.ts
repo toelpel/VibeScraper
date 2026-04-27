@@ -2,27 +2,30 @@
  * Procedural music engine for VibeScraper.
  *
  * No samples — everything is synthesized at runtime via WebAudio so the bundle
- * stays tiny. The engine selects from a library of ~16 procedurally-defined
- * tracks (`tracks.ts`), each ~2–3 minutes long, and crossfades between them.
+ * stays tiny. The engine plays composed, multi-section tracks from
+ * `tracks.ts` and crossfades between them. Each track is a real piece with
+ * intro / A / B / A' / outro sections; the engine just walks the section
+ * timeline bar-by-bar.
  *
- * Adaptive selection is driven by a context object that the game pushes via
- * `setContext()` — hour-of-day, weekend flag, vibe, stars, active event kinds.
- * The selection scorer combines hard rules (active fire → crisis-pulse) with
- * soft mood/vibe/time-of-day affinities.
+ * Adaptive selection is driven by a context object the game pushes via
+ * `setContext()` — hour-of-day, weekend flag, vibe, stars, active event
+ * kinds. The selection scorer combines hard rules (active fire/blackout/storm
+ * → crisis-pulse) with soft mood/vibe/time-of-day affinities.
  *
- * Layers:
- *   • Music — current track's arranged voices (pad/lead/bass/keys/drums)
- *   • Ambience — low-passed brown-noise city hum + occasional honk
- *   • SFX — short non-pitched feedback for place / fire-alarm / celebrate / click
- *
- * Each layer has its own GainNode so the player can crossfade between
- * "music" and "ambience only" via the existing toggle.
+ * No ambient layer, no SFX — this engine is music-only by design.
  */
 
 import type { Vibe } from "@vibescraper/shared";
-import { TRACKS, type Track, type TrackBusses } from "./tracks.js";
+import {
+  TRACKS,
+  type Track,
+  type TrackBusses,
+  resolveBar,
+  trackTotalBars,
+  makeBarRng,
+} from "./tracks.js";
 
-type Mode = "music" | "ambient" | "off";
+type Mode = "music" | "off";
 
 export interface AudioContextHints {
   hour: number; // 0..23
@@ -36,17 +39,18 @@ interface EngineState {
   ctx: AudioContext | null;
   masterGain: GainNode | null;
   musicGain: GainNode | null;
-  ambientGain: GainNode | null;
   schedulerHandle: ReturnType<typeof setInterval> | null;
 
-  // Per-track sub-bus so we can crossfade tracks independently.
+  /** Per-track sub-bus so we can crossfade tracks independently. */
   trackGain: GainNode | null;
   trackDrumGain: GainNode | null;
 
   currentTrack: Track | null;
   trackStartedAt: number; // ctx.currentTime
+  /** Bar index from the start of the track (0..totalBars-1). */
   trackBar: number;
   nextBarAt: number;
+  totalBars: number;
   /** Track ids played in the most recent past — used for recency penalty. */
   recentTrackIds: string[];
   /** True while a crossfade is in flight. */
@@ -63,7 +67,6 @@ const state: EngineState = {
   ctx: null,
   masterGain: null,
   musicGain: null,
-  ambientGain: null,
   schedulerHandle: null,
   trackGain: null,
   trackDrumGain: null,
@@ -71,6 +74,7 @@ const state: EngineState = {
   trackStartedAt: 0,
   trackBar: 0,
   nextBarAt: 0,
+  totalBars: 0,
   recentTrackIds: [],
   fading: false,
   context: {
@@ -111,7 +115,6 @@ const VIBE_TAGS: Record<Vibe, string> = {
 function scoreTrack(track: Track, ctx: AudioContextHints): number {
   let score = 1.0;
 
-  // Time of day
   const tod = timeOfDayBucket(ctx.hour);
   const moodTimeMap: Record<string, string[]> = {
     morning: ["morning", "ambient", "minimal", "pastoral"],
@@ -122,34 +125,29 @@ function scoreTrack(track: Track, ctx: AudioContextHints): number {
   if (moodTimeMap[tod]?.includes(track.mood)) score += 1.5;
   if (track.tags?.includes(tod)) score += 1.0;
 
-  // Weekend bias
   if (ctx.isWeekend) {
     if (track.mood === "weekend" || track.tags?.includes("weekend")) score += 1.6;
-    if (track.mood === "rush") score -= 0.8; // less rush on weekends
+    if (track.mood === "rush") score -= 0.8;
   } else {
     if (track.tags?.includes("weekday")) score += 0.4;
     if (track.mood === "weekend") score -= 0.6;
   }
 
-  // Vibe
   const vibeTag = VIBE_TAGS[ctx.vibe];
   if (vibeTag && track.tags?.includes(vibeTag)) score += 1.2;
 
-  // Stars 5 → bias cathedral-glow occasionally
   if (ctx.stars >= 5 && track.tags?.includes("stars:5")) score += 0.7;
 
-  // Recency penalty — strongly avoid the last 1-2 tracks.
+  // Strong recency penalty so we cycle through the library.
   const idx = state.recentTrackIds.indexOf(track.id);
-  if (idx === state.recentTrackIds.length - 1) score -= 5.0; // very last
+  if (idx === state.recentTrackIds.length - 1) score -= 5.0;
   else if (idx >= 0) score -= 1.5;
 
-  // Slight exploration randomness
   score += Math.random() * 0.4;
   return score;
 }
 
 function pickTrack(ctx: AudioContextHints): Track {
-  // Hard rule: any active emergency event picks crisis-pulse.
   for (const ev of ctx.eventKinds) {
     if (ev === "fire" || ev === "blackout" || ev === "storm") {
       const crisis = TRACKS.find((t) => t.id === "crisis-pulse");
@@ -177,10 +175,6 @@ function startTrack(track: Track): void {
   const musicGain = state.musicGain;
   if (!ctx || !musicGain) return;
 
-  // The previous trackGain (if any) keeps playing through its scheduled
-  // notes — we just stop scheduling new ones for it. Its envelope will
-  // be faded out by the caller.
-
   const tg = ctx.createGain();
   tg.gain.setValueAtTime(0.0001, ctx.currentTime);
   tg.gain.linearRampToValueAtTime(1, ctx.currentTime + CROSSFADE_SEC);
@@ -195,8 +189,10 @@ function startTrack(track: Track): void {
 
   state.currentTrack = track;
   state.trackBar = 0;
+  state.totalBars = trackTotalBars(track);
   state.trackStartedAt = ctx.currentTime + 0.05;
   state.nextBarAt = state.trackStartedAt;
+  state.fading = false;
   state.recentTrackIds.push(track.id);
   if (state.recentTrackIds.length > 4) state.recentTrackIds.shift();
   state.onTrackChange?.(track.title);
@@ -212,22 +208,13 @@ function fadeOutCurrentTrack(durSec = CROSSFADE_SEC): void {
   state.trackDrumGain.gain.cancelScheduledValues(now);
   state.trackDrumGain.gain.setValueAtTime(state.trackDrumGain.gain.value, now);
   state.trackDrumGain.gain.linearRampToValueAtTime(0.0001, now + durSec);
-  // Disconnect after the fade so they're GC'd.
   const oldTg = state.trackGain;
   const oldDg = state.trackDrumGain;
   state.trackGain = null;
   state.trackDrumGain = null;
   setTimeout(() => {
-    try {
-      oldTg.disconnect();
-    } catch {
-      /* noop */
-    }
-    try {
-      oldDg.disconnect();
-    } catch {
-      /* noop */
-    }
+    try { oldTg.disconnect(); } catch { /* noop */ }
+    try { oldDg.disconnect(); } catch { /* noop */ }
   }, (durSec + 0.5) * 1000);
 }
 
@@ -257,7 +244,6 @@ function schedulerTick(): void {
   const dg = state.trackDrumGain;
   const track = state.currentTrack;
   if (!tg || !dg || !track) {
-    // Boot first track if needed
     if (mode !== "off") {
       const next = pickTrack(state.context);
       startTrack(next);
@@ -268,18 +254,36 @@ function schedulerTick(): void {
   const lookaheadEnd = ctx.currentTime + 0.4;
   const secPerBeat = 60 / track.bpm;
   const secPerBar = secPerBeat * 4;
-  const trackEndsAt = state.trackStartedAt + track.durationSec;
+  const trackEndsAt = state.trackStartedAt + state.totalBars * secPerBar;
   const fadeBeginsAt = trackEndsAt - CROSSFADE_SEC;
 
-  // Schedule upcoming bars within lookahead.
   while (state.nextBarAt < lookaheadEnd) {
-    if (state.nextBarAt >= trackEndsAt) {
+    if (state.trackBar >= state.totalBars) {
       transitionToNextTrack();
-      // After transition, loop continues with new track context next iter.
       return;
     }
+    const resolved = resolveBar(track, state.trackBar);
+    if (!resolved) {
+      transitionToNextTrack();
+      return;
+    }
+    const { section, barInSection } = resolved;
+    const chordIndex = barInSection % section.progression.length;
+    const chord = section.progression[chordIndex]!;
     const busses: TrackBusses = { music: tg, drum: dg };
-    track.arrangeBar(ctx, busses, state.nextBarAt, state.trackBar, secPerBar);
+    section.render({
+      ctx,
+      busses,
+      startAt: state.nextBarAt,
+      secPerBar,
+      secPerBeat,
+      bar: barInSection,
+      totalBars: section.bars,
+      section: section.name,
+      chord,
+      chordIndex,
+      rand: makeBarRng(track.id, section.name, barInSection),
+    });
     state.nextBarAt += secPerBar;
     state.trackBar += 1;
   }
@@ -291,9 +295,6 @@ function schedulerTick(): void {
     ctx.currentTime < trackEndsAt
   ) {
     state.fading = true;
-    // Begin a slight crossfade on the existing track gain — but we don't
-    // start the next track yet; the bar-loop will trigger that when the
-    // budget elapses.
     const remaining = trackEndsAt - ctx.currentTime;
     tg.gain.cancelScheduledValues(ctx.currentTime);
     tg.gain.setValueAtTime(tg.gain.value, ctx.currentTime);
@@ -308,58 +309,6 @@ function schedulerTick(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Ambient layer (kept from original implementation)
-// ---------------------------------------------------------------------------
-function startAmbience(ctx: AudioContext, out: AudioNode): void {
-  const bufferSize = 4096;
-  // ScriptProcessorNode is deprecated but still works; AudioWorklet would be
-  // tidier but adds module-loading complexity for negligible benefit here.
-  const node = ctx.createScriptProcessor(bufferSize, 1, 1);
-  let lastOut = 0;
-  node.onaudioprocess = (e) => {
-    const output = e.outputBuffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.02 * white) / 1.02;
-      output[i] = lastOut * 3.5;
-    }
-  };
-  const filter = ctx.createBiquadFilter();
-  filter.type = "lowpass";
-  filter.frequency.value = 240;
-  filter.Q.value = 0.7;
-  node.connect(filter).connect(out);
-  // Keep a reference on the context so it isn't GC'd.
-  (ctx as unknown as { _stvAmbient?: AudioNode })._stvAmbient = node;
-}
-
-function scheduleHonk(ctx: AudioContext, out: AudioNode, at: number): void {
-  const osc = ctx.createOscillator();
-  osc.type = "square";
-  osc.frequency.setValueAtTime(440 + Math.random() * 120, at);
-  osc.frequency.linearRampToValueAtTime(220, at + 0.3);
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0, at);
-  gain.gain.linearRampToValueAtTime(0.012, at + 0.05);
-  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.4);
-  const filter = ctx.createBiquadFilter();
-  filter.type = "lowpass";
-  filter.frequency.value = 900;
-  osc.connect(filter).connect(gain).connect(out);
-  osc.start(at);
-  osc.stop(at + 0.5);
-}
-
-let lastHonkAt = 0;
-function maybeHonk(): void {
-  const ctx = state.ctx;
-  if (!ctx || !state.ambientGain) return;
-  if (ctx.currentTime - lastHonkAt < 8 + Math.random() * 12) return;
-  lastHonkAt = ctx.currentTime;
-  scheduleHonk(ctx, state.ambientGain, ctx.currentTime + 0.2);
-}
-
-// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 export interface AudioEngineHandle {
@@ -369,11 +318,6 @@ export interface AudioEngineHandle {
   skip: () => void;
   onTrackChange: (cb: (title: string | null) => void) => void;
   getCurrentTrackTitle: () => string | null;
-  /** Short SFX hooks — non-pitched feedback for events. */
-  playUiClick: () => void;
-  playPlace: () => void;
-  playFireAlarm: () => void;
-  playCelebrate: () => void;
   isStarted: () => boolean;
   destroy: () => void;
 }
@@ -403,18 +347,7 @@ export function startAudio(): AudioEngineHandle {
   musicGain.connect(masterGain);
   state.musicGain = musicGain;
 
-  const ambientGain = ctx.createGain();
-  ambientGain.gain.value = mode === "off" ? 0 : 0.55;
-  ambientGain.connect(masterGain);
-  state.ambientGain = ambientGain;
-
-  startAmbience(ctx, ambientGain);
-
-  // Start first track (scheduler tick will create per-track gains).
-  state.schedulerHandle = setInterval(() => {
-    schedulerTick();
-    if (Math.random() < 0.05) maybeHonk();
-  }, 180);
+  state.schedulerHandle = setInterval(schedulerTick, 180);
 
   return makeHandle();
 }
@@ -432,7 +365,6 @@ function makeHandle(): AudioEngineHandle {
     setMode(m) {
       mode = m;
       fadeGain(state.musicGain, m === "music" ? 1 : 0);
-      fadeGain(state.ambientGain, m === "off" ? 0 : 0.55);
     },
     setVolume(v) {
       volume = Math.max(0, Math.min(1, v));
@@ -446,89 +378,10 @@ function makeHandle(): AudioEngineHandle {
     },
     onTrackChange(cb) {
       state.onTrackChange = cb;
-      // Fire current title immediately so consumers init.
       cb(state.currentTrack?.title ?? null);
     },
     getCurrentTrackTitle() {
       return state.currentTrack?.title ?? null;
-    },
-    playUiClick() {
-      const ctx = state.ctx;
-      const out = state.masterGain;
-      if (!ctx || !out) return;
-      const t = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      osc.type = "square";
-      osc.frequency.setValueAtTime(880, t);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(0.04, t + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-      osc.connect(gain).connect(out);
-      osc.start(t);
-      osc.stop(t + 0.08);
-    },
-    playPlace() {
-      const ctx = state.ctx;
-      const out = state.masterGain;
-      if (!ctx || !out) return;
-      const t = ctx.currentTime;
-      for (const f of [261.63, 329.63, 392]) {
-        const osc = ctx.createOscillator();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(f, t);
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0, t);
-        gain.gain.linearRampToValueAtTime(0.05, t + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
-        osc.connect(gain).connect(out);
-        osc.start(t);
-        osc.stop(t + 0.5);
-      }
-    },
-    playFireAlarm() {
-      const ctx = state.ctx;
-      const out = state.masterGain;
-      if (!ctx || !out) return;
-      const t = ctx.currentTime;
-      for (let i = 0; i < 3; i++) {
-        const offset = i * 0.45;
-        for (const [freq, slot] of [
-          [880, 0],
-          [660, 0.18],
-        ] as const) {
-          const osc = ctx.createOscillator();
-          osc.type = "square";
-          osc.frequency.setValueAtTime(freq, t + offset + slot);
-          const gain = ctx.createGain();
-          gain.gain.setValueAtTime(0, t + offset + slot);
-          gain.gain.linearRampToValueAtTime(0.06, t + offset + slot + 0.01);
-          gain.gain.linearRampToValueAtTime(0, t + offset + slot + 0.16);
-          osc.connect(gain).connect(out);
-          osc.start(t + offset + slot);
-          osc.stop(t + offset + slot + 0.18);
-        }
-      }
-    },
-    playCelebrate() {
-      const ctx = state.ctx;
-      const out = state.masterGain;
-      if (!ctx || !out) return;
-      const t = ctx.currentTime;
-      const notes = [261.63, 329.63, 392, 523.25];
-      notes.forEach((f, i) => {
-        const at = t + i * 0.08;
-        const osc = ctx.createOscillator();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(f, at);
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0, at);
-        gain.gain.linearRampToValueAtTime(0.07, at + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
-        osc.connect(gain).connect(out);
-        osc.start(at);
-        osc.stop(at + 0.35);
-      });
     },
     isStarted() {
       return !!state.ctx;
@@ -540,7 +393,6 @@ function makeHandle(): AudioEngineHandle {
       state.ctx = null;
       state.masterGain = null;
       state.musicGain = null;
-      state.ambientGain = null;
       state.trackGain = null;
       state.trackDrumGain = null;
       state.currentTrack = null;

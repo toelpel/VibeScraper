@@ -1,6 +1,6 @@
 # Mood-Overlay (Stimmungs-Heatmap)
 
-**Status:** In progress (2026-04-27)
+**Status:** **Shipped** (2026-04). Hotkey `M` toggelt das Overlay, Persistenz in localStorage via `useUiStore.visualOptions.mood`, `redrawMoodOverlay()` in `game-scene.ts`, `roomMeanHappiness()` in `packages/shared/src/happiness.ts`. HelpModal listet `M`.
 **Umfang:** S — neuer Visual-Toggle, ein Render-Pass, ein UI-Knopf.
 
 ## Goal

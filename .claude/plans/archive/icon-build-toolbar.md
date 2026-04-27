@@ -1,6 +1,6 @@
 # Icon-only Build-Toolbar
 
-**Status:** In progress (2026-04-27)
+**Status:** **Shipped** (2026-04). `BuildMenu.vue` rendert ein CSS-Grid aus Icon-Tiles pro Kategorie mit Emoji-`ICON`-Map, Cost-Label, Synergy-`⚡`-Badge und Tech-Lock-`⚛`-Overlay. Tooltip + Active-State + Hover-Panel-Logik aus alter Liste übernommen.
 **Umfang:** M — visuelles Redesign von BuildMenu, neue Icon-Library.
 
 ## Goal

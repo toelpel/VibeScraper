@@ -1,5 +1,10 @@
 # 3D-Modus Architektur (opt-in, parallel zur 2D-Engine)
 
+## Status
+**Shipped** (Phase 2.6, 2026-04). Three.js lazy-geladen, Floor-Lock-Plane + OrbitControls, 3D-Möbel pro Raum-Kind, day/night Skybox + Sun-Arc, Visual-Options-Toggle. Code: `apps/web/src/three/tower-3d.ts`, `apps/web/src/three/room-3d-furniture.ts`, `apps/web/src/components/Mode3DCanvas.vue`.
+
+---
+
 Ziel: drehbarer 3D-Turm als Toggle. Pixi-Szene bleibt unangetastet und Default. Beide Renderer lesen denselben `GameState`.
 
 ## 1. Engine-Wahl: **Three.js r170+**

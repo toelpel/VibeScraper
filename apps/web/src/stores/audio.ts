@@ -5,7 +5,7 @@ import { startAudio, type AudioContextHints, type AudioEngineHandle } from "../a
 const STORAGE_KEY = "stv:audio";
 
 interface PersistedAudio {
-  mode: "music" | "ambient" | "off";
+  mode: "music" | "off";
   volume: number;
 }
 
@@ -14,8 +14,9 @@ function loadPersisted(): PersistedAudio {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { mode: "music", volume: 0.5 };
     const parsed = JSON.parse(raw);
+    // Old saves may carry `mode: "ambient"` — normalize to "music".
     return {
-      mode: parsed.mode === "ambient" || parsed.mode === "off" ? parsed.mode : "music",
+      mode: parsed.mode === "off" ? "off" : "music",
       volume: typeof parsed.volume === "number" ? Math.max(0, Math.min(1, parsed.volume)) : 0.5,
     };
   } catch {
@@ -25,7 +26,7 @@ function loadPersisted(): PersistedAudio {
 
 export const useAudioStore = defineStore("audio", () => {
   const persisted = loadPersisted();
-  const mode = ref<"music" | "ambient" | "off">(persisted.mode);
+  const mode = ref<"music" | "off">(persisted.mode);
   const volume = ref<number>(persisted.volume);
   const started = ref<boolean>(false);
   const currentTrackTitle = ref<string | null>(null);
@@ -45,7 +46,7 @@ export const useAudioStore = defineStore("audio", () => {
   /**
    * Bootstrap WebAudio. Must be invoked from within a real user-gesture
    * handler (click/keydown), otherwise browsers will leave the context
-   * suspended. Returns the engine handle so callers can chain SFX.
+   * suspended.
    */
   function ensureStarted() {
     if (handle) return handle;
@@ -59,7 +60,7 @@ export const useAudioStore = defineStore("audio", () => {
     return handle;
   }
 
-  function setMode(m: "music" | "ambient" | "off") {
+  function setMode(m: "music" | "off") {
     mode.value = m;
     handle?.setMode(m);
     persist();
@@ -71,10 +72,8 @@ export const useAudioStore = defineStore("audio", () => {
     persist();
   }
 
-  function cycleMode() {
-    if (mode.value === "music") setMode("ambient");
-    else if (mode.value === "ambient") setMode("off");
-    else setMode("music");
+  function toggleMute() {
+    setMode(mode.value === "music" ? "off" : "music");
   }
 
   function setContext(c: AudioContextHints) {
@@ -85,12 +84,6 @@ export const useAudioStore = defineStore("audio", () => {
     handle?.skip();
   }
 
-  function sfxClick() { handle?.playUiClick(); }
-  function sfxPlace() { handle?.playPlace(); }
-  function sfxFire() { handle?.playFireAlarm(); }
-  function sfxCelebrate() { handle?.playCelebrate(); }
-
-  // Persist on change as a safety net.
   watch([mode, volume], () => persist());
 
   return {
@@ -101,12 +94,8 @@ export const useAudioStore = defineStore("audio", () => {
     ensureStarted,
     setMode,
     setVolume,
-    cycleMode,
+    toggleMute,
     setContext,
     skipTrack,
-    sfxClick,
-    sfxPlace,
-    sfxFire,
-    sfxCelebrate,
   };
 });

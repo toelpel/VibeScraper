@@ -1,5 +1,10 @@
 # Demand-UI: "Was wollen meine Leute?"
 
+## Status
+**Shipped**. `packages/shared/src/demand.ts` exportiert `computeDemand(state)` mit den geplanten `DemandKind`-Typen (`missing-room-kind`, `overcrowded-room`, `high-commute`, `low-happiness-cohort`, `star-progression`, `synergy-opportunity`, `first-steps`). `apps/web/src/components/DemandHud.vue` zeigt priorisierte Karten; Klick auf Karte mit `suggestedRoomKind` öffnet das Build-Menu vorausgewählt.
+
+---
+
 Aktuell muss der Spieler aus dem Trial-and-Error herausfinden, ob seine
 Bewohner glücklich sind. Wir wollen einen klaren Demand-Stream, der zeigt:
 **welche Bedürfnisse sind offen, welche Investitionen würden den Tower

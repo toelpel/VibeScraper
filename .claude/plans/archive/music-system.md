@@ -1,7 +1,7 @@
 # Plan: Musik-System (80s/90s Sim-Game Vibe)
 
 ## Status
-Not started · Content-lastig (Audio-Assets müssen sourced werden)
+**Shipped** (Phase 3, mit anderem Ansatz). Statt MP3-Tracks: prozeduraler WebAudio-Synth in `apps/web/src/audio/audio-engine.ts` — Am-F-C-G-Pad-Loop @ 78 BPM, sparsame pentatonische Melodie, low-passed Brown-Noise-City-Hum, gelegentlicher Honk. SFX-Hooks für `place`/`celebrate`/`fire`/`click`. Pinia-Store `stores/audio.ts` mit Mute/Cycle-Modes via localStorage, `AudioToggle.vue` HUD top-right mit Volume-Slider. Erspart Asset-Pipeline + Lizenz-Issues; Content-Sourcing ist damit obsolet.
 
 ## Goal
 Ambiente-Musik im Stil von SimCity 2000 / Theme Hospital / SimTower / A-Train. Loops, automatische Crossfades, HUD-Toggle zum Muten, Lautstärke-Slider, persistente Einstellungen.

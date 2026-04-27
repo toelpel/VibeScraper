@@ -4,17 +4,8 @@ import { useAudioStore } from "../stores/audio.js";
 
 const audio = useAudioStore();
 
-const icon = computed(() => {
-  if (audio.mode === "music") return "♬";
-  if (audio.mode === "ambient") return "🌆";
-  return "🔇";
-});
-
-const label = computed(() => {
-  if (audio.mode === "music") return "Musik";
-  if (audio.mode === "ambient") return "Ambiente";
-  return "Aus";
-});
+const icon = computed(() => (audio.mode === "music" ? "♬" : "🔇"));
+const label = computed(() => (audio.mode === "music" ? "Musik" : "Aus"));
 
 const showTrack = computed(
   () => audio.mode === "music" && !!audio.currentTrackTitle,
@@ -23,7 +14,7 @@ const showTrack = computed(
 function onCycle() {
   // First click = user gesture → bootstrap WebAudio.
   audio.ensureStarted();
-  audio.cycleMode();
+  audio.toggleMute();
 }
 
 function onSkip() {
@@ -43,7 +34,7 @@ function onVolume(e: Event) {
     <button
       class="audio-toggle__btn"
       :class="{ 'audio-toggle__btn--off': audio.mode === 'off' }"
-      :title="`Audio: ${label} (Klick wechselt: Musik → Ambiente → Aus)`"
+      :title="`Audio: ${label} (Klick wechselt Musik an/aus)`"
       @click="onCycle"
     >
       <span class="audio-toggle__icon">{{ icon }}</span>

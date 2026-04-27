@@ -27,53 +27,13 @@ import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
 
-import { computeCommute, computeIncomeForTick, computeSynergies, computeTechModifiers, computeVibe, formatCommute, gradeLabel, hourOfDay, isWeekend } from "@vibescraper/shared";
+import { computeCommute, computeEventModifiers, computeIncomeForTick, computeSynergies, computeTechModifiers, computeVibe, formatCommute, gradeLabel, hourOfDay, isWeekend } from "@vibescraper/shared";
 
 const game = useGameStore();
 const session = useSessionStore();
 const clock = useClockStore();
 const ui = useUiStore();
 const audio = useAudioStore();
-
-// Watch for new active fire events; play the alarm SFX once per fire.
-const seenFireEventIds = new Set<string>();
-watch(
-  () => (game.state.events ?? []).filter((e) => e.kind === "fire").map((e) => e.id).join(","),
-  () => {
-    for (const e of game.state.events ?? []) {
-      if (e.kind !== "fire") continue;
-      if (seenFireEventIds.has(e.id)) continue;
-      seenFireEventIds.add(e.id);
-      audio.sfxFire();
-    }
-  },
-);
-
-// Celebration SFX whenever a quest/star is completed (effects store fires too).
-let lastStars = game.state.stars;
-watch(
-  () => game.state.stars,
-  (s) => {
-    if (s > lastStars) audio.sfxCelebrate();
-    lastStars = s;
-  },
-);
-let lastQuestCount = (game.state.completedQuests ?? []).length;
-watch(
-  () => (game.state.completedQuests ?? []).length,
-  (n) => {
-    if (n > lastQuestCount) audio.sfxCelebrate();
-    lastQuestCount = n;
-  },
-);
-let lastRoomCount = game.state.rooms.length;
-watch(
-  () => game.state.rooms.length,
-  (n) => {
-    if (n > lastRoomCount) audio.sfxPlace();
-    lastRoomCount = n;
-  },
-);
 
 // Push game state into the audio engine so the track scorer can adapt
 // (morning/day/evening/night, weekend, vibe, stars, active emergencies).
@@ -94,14 +54,24 @@ watch(
 const cashFormatted = computed(() => `$${game.state.cash.toLocaleString("en-US")}`);
 const synergies = computed(() => computeSynergies(game.state.rooms));
 const techMods = computed(() => computeTechModifiers(game.state.unlockedNodes ?? []));
+const eventMods = computed(() =>
+  computeEventModifiers(game.state.events ?? [], game.state.tick),
+);
+const incomeNet = computed(() =>
+  computeIncomeForTick(
+    game.state.rooms,
+    game.state.tick,
+    synergies.value,
+    techMods.value,
+    eventMods.value,
+  ),
+);
 const incomeFormatted = computed(() => {
-  const v = computeIncomeForTick(game.state.rooms, game.state.tick, synergies.value, techMods.value);
+  const v = incomeNet.value;
   const sign = v >= 0 ? "+" : "−";
   return `${sign}$${Math.abs(v).toLocaleString("en-US")}/min`;
 });
-const incomePositive = computed(
-  () => computeIncomeForTick(game.state.rooms, game.state.tick, synergies.value, techMods.value) >= 0,
-);
+const incomePositive = computed(() => incomeNet.value >= 0);
 const commuteStats = computed(() => computeCommute(game.state.rooms, game.state.persons));
 const commuteTooltip =
   "Durchschnittliche Pendelzeit (Zuhause → Arbeitsplatz).\n" +

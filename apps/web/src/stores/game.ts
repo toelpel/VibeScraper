@@ -1,12 +1,15 @@
 import {
-  activeIncomeMultiplier,
+  computeEventModifiers,
   computeIncomeForTick,
   computeSynergies,
   computeTechModifiers,
   createInitialState,
   evaluateProgression,
+  eventRollCadence,
   getTechNode,
+  isEventActive,
   isQuestComplete,
+  maxConcurrentEvents,
   maybeTriggerEvent,
   QUESTS,
   questTechReward,
@@ -59,9 +62,9 @@ export const useGameStore = defineStore("game", () => {
     if (state.tick % 10 === 0) {
       const synergies = computeSynergies(state.rooms);
       const techMods = computeTechModifiers(state.unlockedNodes ?? []);
-      const base = computeIncomeForTick(state.rooms, state.tick, synergies, techMods);
-      const mul = activeIncomeMultiplier(state.events ?? [], state.tick);
-      state.cash += Math.round(base * mul * 10);
+      const eventMods = computeEventModifiers(state.events ?? [], state.tick);
+      const base = computeIncomeForTick(state.rooms, state.tick, synergies, techMods, eventMods);
+      state.cash += Math.round(base * 10);
     }
     // Progression check every 30 sim-minutes.
     if (state.tick % 30 === 0) {
@@ -86,24 +89,33 @@ export const useGameStore = defineStore("game", () => {
     // (cash, commute). Structural changes (place/remove) trigger it immediately.
     if (state.tick % 20 === 0) evaluateQuests();
 
-    // World events roll every 90 sim-minutes. Prune expired ones.
-    if (state.tick % 90 === 0 && state.tick > 0) {
-      state.events = (state.events ?? []).filter(
-        (e) => state.tick < e.startTick + e.durationMin,
-      );
-      const fresh = maybeTriggerEvent(state.tick, state.rooms, state.stars);
-      if (fresh) {
-        state.events = [...(state.events ?? []), fresh];
-        const toasts = useToastStore();
-        toasts.push(
-          {
-            kind: fresh.incomeMul >= 1 ? "celebrate" : "warn",
-            title: fresh.title,
-            message: fresh.blurb,
-            icon: fresh.icon,
-          },
-          5000,
-        );
+    // World events roll on the shared cadence. Prune expired ones first so
+    // the active count is honest, then refuse the roll if we're already at
+    // the concurrent-event cap (events are flavor — not a constant siege).
+    if (state.tick % eventRollCadence() === 0 && state.tick > 0) {
+      state.events = (state.events ?? []).filter((e) => isEventActive(e, state.tick));
+      const activeCount = state.events.length;
+      if (activeCount < maxConcurrentEvents()) {
+        const fresh = maybeTriggerEvent(state.tick, state.rooms, state.stars, activeCount);
+        if (fresh) {
+          state.events = [...state.events, fresh];
+          const toasts = useToastStore();
+          const toastKind =
+            fresh.severity === "positive"
+              ? "celebrate"
+              : fresh.severity === "negative"
+                ? "warn"
+                : "info";
+          toasts.push(
+            {
+              kind: toastKind,
+              title: fresh.title,
+              message: fresh.blurb,
+              icon: fresh.icon,
+            },
+            5000,
+          );
+        }
       }
     }
 
