@@ -1,7 +1,16 @@
 # Sternenwechsel-Spürbarkeit (Fassaden-Effekte je Tier)
 
-**Status:** Not started
+**Status:** Shipped (2026-04-28, mit "Reworked Facade-FX" 2026-04-28)
 **Umfang:** M — neue Render-Layer pro Sternentier, animation-Hooks.
+
+## Shipped summary
+- `apps/web/src/pixi/facade-fx.ts` (~1150 Zeilen) implementiert alle Tier-Effekte:
+  - **3★ Marquee** mit gold-pulsierenden Glühbirnen oberhalb der Lobby
+  - **4★ Banner** auf Fahnenmasten neben der Lobby, vibe-getönt
+  - **5★ Crown-Glow** als animierter Halo um die Spitze, plus nächtliche Lichter-Sequenz
+- Tag/Nacht-aware Glow-Intensität.
+- Toggle in `VisualOptionsHud.vue` über `useUiStore.facadeFx`.
+- Aufgerufen aus `game-scene.ts`'s `redrawFrame`.
 
 ## Goal
 Jeder Sterne-Aufstieg ändert sichtbar die Tower-Fassade: 2★ neutral, 3★ Marquee-Beleuchtung an Lobby + Eingangsband, 4★ Fahnenmasten + animierte Banner, 5★ Kuppel-Glow um die ganze Spitze + langsame Lichter-Sequenz.

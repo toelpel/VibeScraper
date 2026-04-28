@@ -51,6 +51,17 @@ const weddingSchema = z
   })
   .passthrough();
 
+const memorySchema = z
+  .object({
+    id: z.string(),
+    tick: z.number().int(),
+    title: z.string(),
+    blurb: z.string().optional(),
+    image: z.string(),
+    pinned: z.boolean().optional(),
+  })
+  .passthrough();
+
 export const gameStateSchema = z.object({
   schemaVersion: z.number().int().positive(),
   seed: z.number(),
@@ -66,6 +77,7 @@ export const gameStateSchema = z.object({
   starTechRewardsClaimed: z.array(z.number().int()).optional(),
   wedding: weddingSchema.nullable().optional(),
   completedAt: z.number().int().nullable().optional(),
+  memories: z.array(memorySchema).optional(),
 });
 
 export class SaveMigrationError extends Error {
@@ -121,6 +133,18 @@ function migrateV3ToV4(data: GameState): GameState {
 }
 
 /**
+ * Migration v4 → v5: introduces the photo-mode memory album. Old saves had
+ * no album — the player's existing tower simply starts with an empty one.
+ */
+function migrateV4ToV5(data: GameState): GameState {
+  return {
+    ...data,
+    schemaVersion: 5,
+    memories: data.memories ?? [],
+  };
+}
+
+/**
  * Parse a raw unknown value into a validated GameState, running migrations
  * forward as schemas evolve.
  */
@@ -143,6 +167,9 @@ export function loadGameState(raw: unknown): GameState {
   }
   if (data.schemaVersion < 4) {
     data = migrateV3ToV4(data);
+  }
+  if (data.schemaVersion < 5) {
+    data = migrateV4ToV5(data);
   }
   return data;
 }

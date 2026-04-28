@@ -3,7 +3,6 @@
  * VisualOptionsHud — bottom-center "world appearance" toolbar.
  *
  * One unified horizontal pill grouping every render toggle the player has:
- *   • Ansicht: 3D mode
  *   • Welt: Rivalen, Namen
  *   • Detail: Tiefe, Schatten, Stimmung
  * Dividers separate the groups visually so the row doesn't read as one
@@ -14,11 +13,11 @@ import { useUiStore } from "../stores/ui.js";
 const ui = useUiStore();
 
 interface Toggle {
-  key: "rivals" | "shadows" | "depth" | "rivalLabels" | "mode3d" | "mood" | "facadeFx";
+  key: "rivals" | "shadows" | "depth" | "rivalLabels" | "mood" | "facadeFx" | "mascot" | "densityMode";
   label: string;
   icon: string;
   hint: string;
-  variant?: "purple" | "red" | "gold";
+  variant?: "red" | "gold" | "purple";
 }
 
 interface ToggleGroup {
@@ -30,23 +29,24 @@ const groups: ToggleGroup[] = [
   {
     title: "Ansicht",
     items: [
-      { key: "mode3d", label: "3D", icon: "◇", hint: "Drehbarer 3D-Modus (Three.js) — Maus ziehen zum Rotieren", variant: "purple" },
+      { key: "densityMode", label: "Dichte-LOD", icon: "≡", hint: "Beim weiten Auszoomen Räume als kompakte Kategorie-Balken zeichnen (versteckt die Mini-Karte automatisch)", variant: "purple" },
     ],
   },
   {
     title: "Welt",
     items: [
       { key: "rivals", label: "Rivalen", icon: "🏙", hint: "Nachbartürme im Hintergrund mit eigenem Wachstum" },
-      { key: "rivalLabels", label: "Namen", icon: "🏷", hint: "Namensschilder über Rivalen-Türmen (nur 2D)" },
+      { key: "rivalLabels", label: "Namen", icon: "🏷", hint: "Namensschilder über Rivalen-Türmen" },
     ],
   },
   {
     title: "Detail",
     items: [
-      { key: "depth", label: "Tiefe", icon: "▦", hint: "Iso-Tiefe + Innenraum-Details + Sonnenkante (nur 2D)" },
-      { key: "shadows", label: "Schatten", icon: "◐", hint: "Geworfene Raum-Schatten je nach Sonnenstand (nur 2D)" },
+      { key: "depth", label: "Tiefe", icon: "▦", hint: "Iso-Tiefe + Innenraum-Details + Sonnenkante" },
+      { key: "shadows", label: "Schatten", icon: "◐", hint: "Geworfene Raum-Schatten je nach Sonnenstand" },
       { key: "mood", label: "Stimmung", icon: "♥", hint: "Stimmungs-Heatmap nach Bewohner-Zufriedenheit (M)", variant: "red" },
       { key: "facadeFx", label: "Fassade", icon: "✧", hint: "Marquee, Banner und Vibe-spezifische Krone je nach Stern-Tier", variant: "gold" },
+      { key: "mascot", label: "Maskottchen", icon: "👷", hint: "Animierte:r Architekt:in unten rechts, reagiert auf Events" },
     ],
   },
 ];
@@ -135,12 +135,6 @@ function btnClass(t: Toggle) {
   color: var(--c-accent);
   box-shadow: var(--gold-glow-soft);
 }
-.visual-opts__btn--purple {
-  background: rgba(120, 80, 200, 0.18);
-  border-color: rgba(180, 128, 255, 0.55);
-  color: #d6b4ff;
-  box-shadow: 0 0 14px -4px rgba(180, 128, 255, 0.45);
-}
 .visual-opts__btn--red {
   background: rgba(200, 80, 80, 0.18);
   border-color: rgba(255, 138, 138, 0.55);
@@ -152,6 +146,12 @@ function btnClass(t: Toggle) {
   border-color: rgba(255, 220, 130, 0.6);
   color: #ffe6a0;
   box-shadow: 0 0 14px -4px rgba(245, 196, 81, 0.55);
+}
+.visual-opts__btn--purple {
+  background: rgba(168, 132, 232, 0.18);
+  border-color: rgba(196, 168, 232, 0.6);
+  color: #d6c4ff;
+  box-shadow: 0 0 14px -4px rgba(196, 168, 232, 0.55);
 }
 .visual-opts__icon {
   font-size: 12px;

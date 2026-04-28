@@ -1,7 +1,15 @@
 # Knallfarben-Tenant-Dots (Zoom-Out-Wuseln)
 
-**Status:** Not started
+**Status:** Shipped (2026-04-28)
 **Umfang:** S — LOD-Erweiterung der bestehenden PersonSim.
+
+## Shipped summary
+- `apps/web/src/pixi/person-sim.ts`: `drawAvatar` macht jetzt einen Zwei-Pass-LOD-Render (Dot-Pass + Detail-Pass) mit Crossfade über Zoom [0.65, 0.75].
+- `dotColorFor()` mappt PersonRole → Farbe: resident `#ff9a6a`, guest `#f5c451`, employee `#6aa0d0`.
+- Pet-Dot auf Beifang-Position rechts/links neben der Person, ab Zoom > 0.5 sichtbar.
+- `PersonSimOptions.getCameraZoom` neu; in `game-scene.ts` an `camera.zoom` gebunden.
+- Aufzugs-Riding und Animation laufen unverändert weiter (Bewegungsdaten bleiben gleich, nur die Sprite-Form wechselt).
+- Performance-Win bei starkem Zoom-Out: Dots sind 2 fills statt ~10 pro Person.
 
 ## Goal
 Bei Zoom < 0.7 werden alle Person-Avatare durch 2-3px-Punkte in Rolle-Farbe ersetzt: resident = warm-orange, guest = gelb, employee = blau. Damit wird das „Wuseln" auch im Übersichts-Modus lesbar — viele Bewegungspunkte, klar zuordenbar.

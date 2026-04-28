@@ -4,6 +4,30 @@ import type { RoomKind } from "./rooms.js";
 import { STARTING_TECH_POINTS } from "./tech-tree.js";
 import type { WeddingState } from "./wedding.js";
 
+/**
+ * A snapshot in the player's auto-album, added in schema v5. Photo Mode
+ * either generates these manually (shutter button) or the sim itself
+ * captures them at narrative beats — quest-complete, star-up, the first
+ * cathedral wedding. Image data is a downscaled base64 PNG (≤ 96 KB),
+ * the album is FIFO-capped so saves don't balloon.
+ */
+export interface MemoryEntry {
+  id: string;
+  /** Sim-tick when the snapshot was taken. */
+  tick: number;
+  /** Short headline shown under the thumbnail. */
+  title: string;
+  /** Optional flavor blurb for the lightbox. */
+  blurb?: string;
+  /** Base64 data URL — `data:image/png;base64,…`. Downscaled to ~640×360. */
+  image: string;
+  /**
+   * Pinned memories survive the FIFO cap. Star-ups + first cathedral
+   * wedding pin themselves so the highlight reel survives long runs.
+   */
+  pinned?: boolean;
+}
+
 export type TowerStars = 1 | 2 | 3 | 4 | 5;
 
 export interface PlacedRoom {
@@ -49,11 +73,19 @@ export interface GameState {
    * on saves. Added in schema v4.
    */
   completedAt?: number | null;
+  /**
+   * Player-curated and auto-captured snapshots. FIFO with pinned-protection;
+   * see {@link MEMORY_CAP}. Added in schema v5.
+   */
+  memories?: MemoryEntry[];
 }
+
+/** Soft cap on `state.memories` — the oldest non-pinned entry is dropped. */
+export const MEMORY_CAP = 24;
 
 export function createInitialState(seed: number = Date.now()): GameState {
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     seed,
     tick: 0,
     stars: 1,
@@ -69,5 +101,31 @@ export function createInitialState(seed: number = Date.now()): GameState {
     starTechRewardsClaimed: [1],
     wedding: null,
     completedAt: null,
+    memories: [],
   };
+}
+
+/**
+ * Append a memory to the album, FIFO-capped at {@link MEMORY_CAP}, with
+ * pinned memories surviving eviction. Mutates and returns the array — the
+ * caller is responsible for replacing the field on `state` so reactivity
+ * triggers downstream.
+ */
+export function pushMemory(
+  current: MemoryEntry[] | undefined,
+  entry: MemoryEntry,
+): MemoryEntry[] {
+  const next = [...(current ?? []), entry];
+  if (next.length <= MEMORY_CAP) return next;
+  // Drop oldest non-pinned. Walk from the front until we find one to evict.
+  for (let i = 0; i < next.length; i++) {
+    if (!next[i]!.pinned) {
+      next.splice(i, 1);
+      break;
+    }
+  }
+  // If everything is pinned (unlikely — auto-capture only pins ~3 events),
+  // drop the oldest pinned to honor the cap and keep the album bounded.
+  if (next.length > MEMORY_CAP) next.shift();
+  return next;
 }

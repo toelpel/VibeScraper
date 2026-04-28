@@ -47,6 +47,9 @@ const keys: Array<[string, string]> = [
   ["B", "Bau-Menü ein/aus"],
   ["T", "Tech-Tree öffnen / schliessen"],
   ["M", "Stimmungs-Heatmap an / aus"],
+  ["Shift + M", "Metropolis-View (Stadt-Panorama)"],
+  ["K", "Foto-Modus (Leertaste löst aus)"],
+  ["L", "Erinnerungen-Album"],
   ["Esc", "Menü schliessen / Bau abbrechen"],
   ["? oder H", "Diese Hilfe"],
 ];

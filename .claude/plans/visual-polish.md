@@ -1,7 +1,11 @@
 # Plan: Visual-Polish & Wuseln (2026-Look)
 
 ## Status
-Not started · hohes Impact-Potential, kreativ offen, Chris hat hier explizit Freibrief gegeben
+Partially shipped (Tier 1 ✅ · Tier 2 ✅ · Tier 3+4 noch offen)
+
+### Shipped pieces
+- **Tier 1** komplett: Tenant-Pfade via `person-sim.ts` (echte Bewegung Raum→Aufzug→Raum), Aufzugstüren animieren mit 320 ms open/close + 900 ms hold, Raum-Interieur per `room-renderer.ts` und `room-3d-furniture.ts` für 12+ hero-Raumtypen.
+- **Tier 2 — Bürgersteig & Fahrzeuge** (2026-04-28): `apps/web/src/pixi/street-life.ts`. Bis zu 7 Fußgänger und 3 Fahrzeuge gleichzeitig im World-Layer; Taxi (gold), regelmäßige Wagen, gelegentlich Notarzt mit Blaulicht. Headlight-Cone (additive Blend) und Taillights nur nachts. Vehicles fahren in zwei Spuren (rechts/links).
 
 ## Goal
 Den aktuellen Look vom "guter Phase-2-Stand" auf "unambig 2026-Indie-Game" heben. Die Welt soll sich *bewohnt und in Bewegung* anfühlen, nicht wie ein statisches Diorama.

@@ -34,6 +34,10 @@ const WEIGHTS: Record<RoomKind, Partial<Record<Vibe, number>>> = {
   cafe: { bohemian: 1.5, luxe: 0.5 },
   library: { bohemian: 1, eco: 0.5 },
   clinic: { corporate: 1, luxe: 0.5 },
+  "rooftop-bar": { luxe: 2.5, bohemian: 0.5 },
+  "yoga-studio": { eco: 1.5, bohemian: 1, luxe: 0.5 },
+  "podcast-studio": { bohemian: 1.5, corporate: 0.5 },
+  "art-gallery": { bohemian: 2, luxe: 1.5 },
 };
 
 export interface VibeReading {

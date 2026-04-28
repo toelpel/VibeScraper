@@ -1,7 +1,23 @@
 # Plan: Photo Mode & Memory Album
 
 ## Status
-Not started · Distinctive-Feature-Kandidat, relativ kontainiert
+**Shipped** (2026-04-28 · Iteration 1: K-Toggle + Erinnerungen-Album + Auto-Memory-Hooks + Save-Migration v4→v5)
+
+### Shipped pieces
+- `packages/shared/src/game-state.ts`: `MemoryEntry` Type, `memories?: MemoryEntry[]` auf GameState, `MEMORY_CAP = 24`, `pushMemory()` Helper mit FIFO-Eviction (pinned-protect).
+- `packages/shared/src/save-io.ts`: Schema bumpt v4→v5 inkl. `migrateV4ToV5` (initialisiert leere `memories: []`).
+- `packages/shared/src/constants.ts`: `SAVE_SCHEMA_VERSION = 5`.
+- `apps/web/src/lib/capture.ts` neu: `downscaleDataUrl` (480×270 JPEG, q 0.78 → ~50 KB), `stampFrame` (Art-Deco Stamp band: VIBESCRAPER-Brand links, Tower-Name + ★-Reihe + Vibe-Pill rechts, Datums-Zeile), `downloadDataUrl`, `formatStampDate`.
+- `apps/web/src/pixi/game-scene.ts`: `captureFrame()` API auf GameScene exposed (`app.renderer.extract.base64({target: app.stage, format: "png"})`).
+- `apps/web/src/stores/photo.ts` neu: Pinia store, `setCapture()` Bridge zur Pixi-Szene, `shutter()` (manueller Auslöser → Stamp + JPEG-Thumb in Album + PNG-Download), `autoMemory()` (silent capture für Game-Events), `lightboxId` für Album-Modal.
+- `apps/web/src/stores/ui.ts`: `photoModeActive` ref + `togglePhotoMode/exitPhotoMode`, `showAlbum` ref + `toggleAlbum/closeAlbum`.
+- `apps/web/src/components/PhotoMode.vue` neu: Cinematic-Bars top+bottom, Polaroid-Frame mit Eck-Ornamenten, zentrierter Shutter-Button (ring + dot), Tower-Name + Sterne + Vibe + Datum-Zeile als On-Screen-Stamp, Hint-Bar mit K/Space/Esc-Hints.
+- `apps/web/src/components/AlbumPanel.vue` neu: Grid-Layout mit auto-fill 220 px Thumbs, Pinned-Highlight, 16:9 cover, Lightbox-Modal mit Download/Löschen/Schliessen-Actions, Right-Click → Löschen (mit confirm).
+- `apps/web/src/styles/main.css`: `body.photo-mode-active` Klasse fadet alle `.app-shell > *` ausser Canvas/Photo-Mode-Overlay auf opacity 0 (380 ms Transition).
+- `apps/web/src/screens/GameScreen.vue`: Auto-Memory-Watch auf `state.stars` (pinned), `state.completedAt` (pinned wedding), `state.completedQuests.length` (unpinned). Globaler Key-Handler für L (Album toggle) und Skip-on-photo-active (PhotoMode hat eigenen Key-Listener für K/Space/Esc).
+- `apps/web/src/components/ActionRail.vue`: Neuer "Erinnerungen"-Button mit Memory-Count-Badge und L-Tooltip.
+- `apps/web/src/components/HelpModal.vue`: K/L-Shortcuts dokumentiert.
+- `apps/web/src/components/TowerCanvas.vue`: bridges `scene.captureFrame()` → `photo.setCapture()` on mount, `photo.setCapture(null)` on unmount.
 
 ## Goal
 Ein **Photo Mode** (Taste `K`) mit versteckter UI und freier Kamera, plus eine automatisch kuratierte **Erinnerungen-Album**, die das Spiel an Schlüsselmomenten selbst anlegt — ein Portfolio eurer Towers, das sich lesen lässt wie ein Fotoalbum.

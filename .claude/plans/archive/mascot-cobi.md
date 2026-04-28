@@ -1,7 +1,14 @@
 # Maskottchen-Pendant „CoBi"
 
-**Status:** Not started
-**Umfang:** S — neue HUD-Komponente, kleine Animations-Library.
+**Status:** Shipped (2026-04-28)
+**Umfang:** S — neue HUD-Komponente.
+
+## Shipped summary
+- Charakter heisst **Mira** — Architekt:in mit gelbem Helm + Klemmbrett, pure SVG.
+- `apps/web/src/components/MascotPanel.vue` — anchored bottom-right, ~86×96 px, klick öffnet HelpModal.
+- 5 Animation-States: `idle` (atmen + blinzeln), `cheer` (Sprung bei Konfetti), `panic` (zappeln + Helm-Wackeln bei Brand), `wink` (zwinkern bei Cash > $5M), `yawn` (gähnen nach 60 s Idle).
+- Sprechblase über Maskottchen mit kurzem Text ("Stark!", "★ 4!", "Brand! Ruhe bewahren.").
+- `ui.visualOptions.mascot` Toggle in `VisualOptionsHud.vue` (default an).
 
 ## Goal
 Ein kleines animiertes Maskottchen unten rechts auf dem Spielbildschirm — pure Charme-Schicht. Reagiert auf Events: bei Brand „verbrennt sich die Pfoten", bei Stern-Up „springt vor Freude", bei zu viel Cash „zwinkert", bei lange-Idle „gähnt".

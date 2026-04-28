@@ -65,6 +65,10 @@ export const ROOM_CATEGORY: Readonly<Record<RoomKind, RoomCategory>> = {
   metro: "transport",
   stairs: "transport",
   "elevator-shaft": "transport",
+  "rooftop-bar": "hospitality",
+  "yoga-studio": "culture",
+  "podcast-studio": "tech",
+  "art-gallery": "culture",
 };
 
 export type TechEffect =
@@ -359,6 +363,13 @@ export const TECH_NODES: readonly TechNode[] = [
     effects: [{ kind: "happiness-bonus", category: "hospitality", bonus: 12 }],
   },
   {
+    id: "hos-skybar", branch: "hospitality", tier: 4, icon: "🍸",
+    title: "Sky-Bar-Lizenz",
+    blurb: "Erschliesst die Rooftop-Bar — sundown drinks mit Aussicht.",
+    cost: 7, prereqs: ["hos-loyalty"],
+    effects: [{ kind: "unlock-room", room: "rooftop-bar" }],
+  },
+  {
     id: "hos-spa", branch: "hospitality", tier: 5, icon: "💆",
     title: "Spa & Wellness",
     blurb: "Saunalandschaft, Yoga-Deck: +6 Tower-Happiness.",
@@ -441,6 +452,13 @@ export const TECH_NODES: readonly TechNode[] = [
     effects: [{ kind: "happiness-bonus", category: "tech", bonus: 12 }],
   },
   {
+    id: "tech-podcast", branch: "tech", tier: 3, icon: "🎙️",
+    title: "Creator-Studio",
+    blurb: "Erschliesst Podcast-Studios — schalldicht, Sponsor-tauglich.",
+    cost: 4, prereqs: ["tech-cowork"],
+    effects: [{ kind: "unlock-room", room: "podcast-studio" }],
+  },
+  {
     id: "tech-empire", branch: "tech", tier: 6, icon: "🛰️",
     title: "Tech-Imperium",
     blurb: "Eigenes Data-Backbone, Drohnen-Pads: +25% Miete Tech, −10% Wartung Tower.",
@@ -486,6 +504,20 @@ export const TECH_NODES: readonly TechNode[] = [
     blurb: "Yoga, Pilates, Meditation: +8 Happiness in Kultur.",
     cost: 4, prereqs: ["cul-gym"],
     effects: [{ kind: "happiness-bonus", category: "culture", bonus: 8 }],
+  },
+  {
+    id: "cul-yoga", branch: "culture", tier: 2, icon: "🪷",
+    title: "Yoga & Mindfulness",
+    blurb: "Erschliesst Yoga-Studios — sanfte Energie, ruhige Etagen.",
+    cost: 3, prereqs: ["cul-garden"],
+    effects: [{ kind: "unlock-room", room: "yoga-studio" }],
+  },
+  {
+    id: "cul-gallery", branch: "culture", tier: 4, icon: "🖼️",
+    title: "Galerien-Quartier",
+    blurb: "Erschliesst Art-Galleries — Vernissagen, Kuratoren, Cachet.",
+    cost: 6, prereqs: ["cul-rent"],
+    effects: [{ kind: "unlock-room", room: "art-gallery" }],
   },
   {
     id: "cul-rent", branch: "culture", tier: 3, icon: "🎨",

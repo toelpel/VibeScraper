@@ -7,6 +7,16 @@ const game = useGameStore();
 const items = ref<NewsItem[]>([]);
 const MAX = 4;
 
+// Skyline-Rivalen events (poach / disaster / milestone) deserve a ticker
+// echo on top of the toast — they're city-scale flavor and we want them
+// to stay readable after the toast has faded.
+const seenEventIds = new Set<string>();
+function severityToKind(s: string | undefined): NewsItem["kind"] {
+  if (s === "negative") return "warn";
+  if (s === "positive") return "good";
+  return "info";
+}
+
 /**
  * Convert persisted persons into the lightweight NamedTenant shape the news
  * generator already understands. Residents and guests bound to a room give
@@ -43,6 +53,23 @@ watch(
     if (t > 0 && t % 55 === 0) {
       const story = generatePersonStory({ state: game.state, tick: t });
       if (story) items.value = [story, ...items.value].slice(0, MAX);
+    }
+    // Surface rival-driven events into the ticker. Each event appears once,
+    // independently of the standard cadence — the events array is the
+    // source-of-truth.
+    for (const e of game.state.events ?? []) {
+      if (e.kind !== "rival-poach" && e.kind !== "rival-disaster" && e.kind !== "rival-milestone") continue;
+      if (seenEventIds.has(e.id)) continue;
+      seenEventIds.add(e.id);
+      items.value = [
+        {
+          id: e.id,
+          tick: e.startTick,
+          text: `${e.icon} ${e.title} — ${e.blurb}`,
+          kind: severityToKind(e.severity),
+        },
+        ...items.value,
+      ].slice(0, MAX);
     }
   },
 );

@@ -21,7 +21,11 @@ export type RoomKind =
   | "gym"
   | "cafe"
   | "library"
-  | "clinic";
+  | "clinic"
+  | "rooftop-bar"
+  | "yoga-studio"
+  | "podcast-studio"
+  | "art-gallery";
 
 export interface RoomSpec {
   kind: RoomKind;
@@ -111,6 +115,34 @@ export const ROOM_SPECS: Readonly<Record<RoomKind, RoomSpec>> = {
     width: 2,
     height: 1,
     cost: 320_000,
+    minStars: 3,
+  },
+  "rooftop-bar": {
+    kind: "rooftop-bar",
+    width: 3,
+    height: 1,
+    cost: 750_000,
+    minStars: 3,
+  },
+  "yoga-studio": {
+    kind: "yoga-studio",
+    width: 3,
+    height: 1,
+    cost: 280_000,
+    minStars: 2,
+  },
+  "podcast-studio": {
+    kind: "podcast-studio",
+    width: 2,
+    height: 1,
+    cost: 300_000,
+    minStars: 2,
+  },
+  "art-gallery": {
+    kind: "art-gallery",
+    width: 3,
+    height: 1,
+    cost: 480_000,
     minStars: 3,
   },
 } as const;

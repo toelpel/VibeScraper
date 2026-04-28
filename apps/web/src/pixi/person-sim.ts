@@ -143,6 +143,27 @@ export interface PersonSimOptions {
     minY: number;
     maxY: number;
   } | null;
+  /**
+   * Optional current camera zoom. Below ~0.7 we render avatars as 2-3px
+   * role-colored dots ("zoom-out wuseln"), restoring the readable city-of-
+   * dots feel of the original SimTower. Smooth crossfade across [0.65, 0.75].
+   */
+  getCameraZoom?: () => number;
+}
+
+/** A snapshot of a single elevator-shaft chain's queue pressure. */
+export interface ShaftPressure {
+  /** Stable id (`cab.id`) of the shaft chain — same as the runtime cab id. */
+  id: string;
+  /** Grid x-cell of the shaft column. */
+  shaftX: number;
+  /** Lowest and highest floor the shaft reaches. */
+  lowFloor: number;
+  highFloor: number;
+  /** Total `waiting` persons across all floors of this chain right now. */
+  waiting: number;
+  /** Per-floor wait counts (sparse map; only floors with waiters appear). */
+  byFloor: Map<number, number>;
 }
 
 export interface PersonSimLayer {
@@ -152,6 +173,8 @@ export interface PersonSimLayer {
   syncPersons: () => void;
   /** Per-frame: advance state machines + animate cabs + render. */
   tick: (deltaMs: number, elapsedMs: number, simTick: number) => void;
+  /** Snapshot of current queue pressure per shaft — used by the stress-aura overlay. */
+  getShaftPressure: () => ShaftPressure[];
 }
 
 // --- Helpers ---
@@ -219,6 +242,10 @@ const PROFESSION_COLOR: Record<RoomKind, number> = {
   cafe: 0xffb878,
   library: 0xc8a878,
   clinic: 0xb8e0d4,
+  "rooftop-bar": 0xff8a8a,
+  "yoga-studio": 0xc4e0a8,
+  "podcast-studio": 0xa8a0e8,
+  "art-gallery": 0xffe0a8,
 };
 
 /** Activities → preferred destination room kinds (preference-rough order). */
@@ -1003,6 +1030,21 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     }
   }
 
+  /**
+   * Role-driven dot color (used in LOD-dot mode and as a soft fallback
+   * accent in detail mode). Wedding guests light up pink so the cathedral
+   * ceremony reads instantly during the win-condition moment.
+   */
+  function dotColorFor(rt: PersonRuntime): number {
+    const role = rt.data.role;
+    // The Person record doesn't yet expose a "wedding" sub-role explicitly,
+    // so we fall back to role; the Cathedral pulse already calls attention
+    // separately via the room-overlay halo.
+    if (role === "guest") return 0xf5c451;
+    if (role === "employee") return 0x6aa0d0;
+    return 0xff9a6a; // resident
+  }
+
   function drawAvatar(g: Graphics, rt: PersonRuntime, elapsedMs: number): void {
     const px = rt.x;
     const moving =
@@ -1027,38 +1069,56 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       alpha = 0.95;
     }
 
-    // Ground shadow — keeps figure grounded.
-    g.ellipse(px, py + 1.6, 2.1, 0.6).fill({ color: 0x000000, alpha: 0.34 * alpha });
-    // Pet (only when home wandering, no transit / waiting).
+    // LOD: at strong zoom-out, comic avatars become 2-3px role-colored dots.
+    // The crossfade band [0.65, 0.75] makes the transition feel like fog
+    // lifting rather than a pop. detailWeight=1 → pure detail; 0 → pure dot.
+    const zoom = opts.getCameraZoom ? opts.getCameraZoom() : 1;
+    const detailWeight = Math.max(0, Math.min(1, (zoom - 0.65) / 0.1));
+    const dotWeight = 1 - detailWeight;
+
+    if (dotWeight > 0) {
+      // Dot pass — tiny role-colored circle with a faint shadow underneath.
+      // Drawn first so it sits behind the detail sprite during crossfade.
+      const dotColor = dotColorFor(rt);
+      const dotR = 1.4 + (rt.state === "waiting" ? 0.3 : 0);
+      g.ellipse(px, py + 1.4, 1.6, 0.5).fill({ color: 0x000000, alpha: 0.28 * dotWeight * alpha });
+      g.circle(px, py - 0.6, dotR).fill({ color: dotColor, alpha: dotWeight * alpha });
+      // Pet dot — small companion right next to the person, only above ~0.5 zoom.
+      if (rt.hasPet && rt.state === "idle" && zoom > 0.5) {
+        const side = (hashStr(rt.id) % 2 === 0) ? -1 : 1;
+        g.circle(px + side * 2.6, py - 0.2, 0.95).fill({ color: rt.petColor, alpha: dotWeight * alpha });
+      }
+    }
+
+    if (detailWeight <= 0) return;
+
+    // Detail pass — full comic avatar. Multiplied alpha so it crossfades
+    // smoothly into the dot beneath.
+    const a = detailWeight * alpha;
+    g.ellipse(px, py + 1.6, 2.1, 0.6).fill({ color: 0x000000, alpha: 0.34 * a });
     if (rt.hasPet && rt.state === "idle") {
       const side = (hashStr(rt.id) % 2 === 0) ? -1 : 1;
       const petX = px + side * 3;
       const petY = py + 0.7;
-      g.ellipse(petX, petY + 0.7, 1.4, 0.4).fill({ color: 0x000000, alpha: 0.22 * alpha });
-      g.rect(petX - 1.2, petY - 0.6, 2.4, 1.5).fill({ color: rt.petColor, alpha });
-      g.circle(petX + side * 1.1, petY - 0.3, 0.85).fill({ color: rt.petColor, alpha });
+      g.ellipse(petX, petY + 0.7, 1.4, 0.4).fill({ color: 0x000000, alpha: 0.22 * a });
+      g.rect(petX - 1.2, petY - 0.6, 2.4, 1.5).fill({ color: rt.petColor, alpha: a });
+      g.circle(petX + side * 1.1, petY - 0.3, 0.85).fill({ color: rt.petColor, alpha: a });
       const tailWag = Math.sin(rt.bobPhase * 2) * 0.5;
-      g.rect(petX - side * 1.5, petY - 0.6 + tailWag, 0.7, 0.5).fill({ color: rt.petColor, alpha });
+      g.rect(petX - side * 1.5, petY - 0.6 + tailWag, 0.7, 0.5).fill({ color: rt.petColor, alpha: a });
     }
-    // Legs with stride
     const stride = moving ? Math.sin(rt.bobPhase * 1.5) * 0.8 : 0;
-    g.rect(px - 1.1 + stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha });
-    g.rect(px + 0.5 - stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha });
-    // Body — use the person's persistent color (clothing identity per Person).
-    g.rect(px - 1.3, py - 2.6, 2.6, 3.1).fill({ color: rt.data.color, alpha });
-    g.rect(px - 1.3, py - 2.6, 2.6, 0.5).fill({ color: 0x000000, alpha: 0.2 * alpha });
-    // Head
-    g.circle(px, py - 3.7, 1.55).fill({ color: rt.skin, alpha });
-    // Hair
-    g.rect(px - 1.4, py - 4.9, 2.8, 0.9).fill({ color: rt.hair, alpha });
-    // Activity badge while in transit.
+    g.rect(px - 1.1 + stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha: a });
+    g.rect(px + 0.5 - stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha: a });
+    g.rect(px - 1.3, py - 2.6, 2.6, 3.1).fill({ color: rt.data.color, alpha: a });
+    g.rect(px - 1.3, py - 2.6, 2.6, 0.5).fill({ color: 0x000000, alpha: 0.2 * a });
+    g.circle(px, py - 3.7, 1.55).fill({ color: rt.skin, alpha: a });
+    g.rect(px - 1.4, py - 4.9, 2.8, 0.9).fill({ color: rt.hair, alpha: a });
     if (rt.state === "walking_exit" || rt.state === "waiting" || rt.state === "boarding") {
-      g.circle(px, py - 6.4, 1.05).fill({ color: activityBadgeColor(rt.activity), alpha: alpha * 0.9 });
+      g.circle(px, py - 6.4, 1.05).fill({ color: activityBadgeColor(rt.activity), alpha: a * 0.9 });
     }
-    // "Z" sleep marker when at home and activity == sleep
     if (rt.activity === "sleep" && rt.state === "idle") {
       const z = Math.sin(rt.bobPhase * 0.8) * 0.6;
-      g.rect(px + 1.5, py - 6.5 + z, 1.4, 0.7).fill({ color: 0xc6d4ff, alpha: 0.7 * alpha });
+      g.rect(px + 1.5, py - 6.5 + z, 1.4, 0.7).fill({ color: 0xc6d4ff, alpha: 0.7 * a });
     }
   }
 
@@ -1088,8 +1148,41 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     render(elapsedMs);
   }
 
+  /**
+   * Snapshot the current queue pressure per shaft. Cheap: iterates persons
+   * once. Used by the stress-aura overlay drawn in game-scene.
+   */
+  function getShaftPressure(): ShaftPressure[] {
+    const byCab = new Map<string, ShaftPressure>();
+    for (const cab of cabs.values()) {
+      byCab.set(cab.id, {
+        id: cab.id,
+        shaftX: cab.shaftX,
+        lowFloor: cab.lowFloor,
+        highFloor: cab.highFloor,
+        waiting: 0,
+        byFloor: new Map(),
+      });
+    }
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "waiting") continue;
+      if (rt.shaftX === null) continue;
+      // A waiting person doesn't carry the cab id (it picks one when boarding),
+      // but its shaftX uniquely identifies the chain that contains its floor.
+      for (const cab of cabs.values()) {
+        if (cab.shaftX !== rt.shaftX) continue;
+        if (rt.floor < cab.lowFloor || rt.floor > cab.highFloor) continue;
+        const sp = byCab.get(cab.id)!;
+        sp.waiting++;
+        sp.byFloor.set(rt.floor, (sp.byFloor.get(rt.floor) ?? 0) + 1);
+        break;
+      }
+    }
+    return [...byCab.values()];
+  }
+
   // Initial population.
   syncRooms();
 
-  return { syncRooms, syncPersons, tick };
+  return { syncRooms, syncPersons, tick, getShaftPressure };
 }

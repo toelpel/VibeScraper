@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watch } from "vue";
 import ActionRail from "../components/ActionRail.vue";
+import AlbumPanel from "../components/AlbumPanel.vue";
 import AudioToggle from "../components/AudioToggle.vue";
 import BuildMenu from "../components/BuildMenu.vue";
 import ClockHud from "../components/ClockHud.vue";
 import EndgameModal from "../components/EndgameModal.vue";
 import EventsHud from "../components/EventsHud.vue";
 import HelpModal from "../components/HelpModal.vue";
-import Mode3DCanvas from "../components/Mode3DCanvas.vue";
+import MascotPanel from "../components/MascotPanel.vue";
+import MiniStackMap from "../components/MiniStackMap.vue";
 import NewsTicker from "../components/NewsTicker.vue";
 import PersonDetail from "../components/PersonDetail.vue";
+import PhotoMode from "../components/PhotoMode.vue";
 import PulseBar from "../components/PulseBar.vue";
 import QuestsPanel from "../components/QuestsPanel.vue";
 import RivalsPanel from "../components/RivalsPanel.vue";
@@ -23,19 +26,25 @@ import TutorialOverlay from "../components/TutorialOverlay.vue";
 import VisualOptionsHud from "../components/VisualOptionsHud.vue";
 import DemandHud from "../components/DemandHud.vue";
 import { useAudioStore } from "../stores/audio.js";
+import { usePhotoStore } from "../stores/photo.js";
 import { useUiStore } from "../stores/ui.js";
 import { api } from "../lib/api.js";
 import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
 
-import { computeVibe, hourOfDay, isWeekend } from "@vibescraper/shared";
+import { computeVibe, getHoliday, hourOfDay, isWeekend } from "@vibescraper/shared";
+import { useEffectsStore } from "../stores/effects.js";
+import { useToastStore } from "../stores/toasts.js";
 
 const game = useGameStore();
 const session = useSessionStore();
 const clock = useClockStore();
 const ui = useUiStore();
 const audio = useAudioStore();
+const fx = useEffectsStore();
+const toasts = useToastStore();
+const photo = usePhotoStore();
 
 // Push game state into the audio engine so the track scorer can adapt
 // (morning/day/evening/night, weekend, vibe, stars, active emergencies).
@@ -62,9 +71,73 @@ watch(
   (now, prev) => {
     if (now != null && prev == null) {
       ui.showEndgame();
+      // Auto-pin the wedding moment to the album.
+      void photo.autoMemory({
+        title: "Hochzeit · vollendet",
+        blurb: "Der Turm hat seine erste Hochzeit gefeiert.",
+        pinned: true,
+      });
     }
   },
   { immediate: false },
+);
+
+// Auto-memory: snap a moment when the star tier ticks up. Pinned because
+// these are run-defining beats.
+watch(
+  () => game.state.stars,
+  (now, prev) => {
+    if (now > prev) {
+      void photo.autoMemory({
+        title: `${now}★ erreicht`,
+        blurb: "Sterntier-Aufstieg",
+        pinned: true,
+      });
+    }
+  },
+);
+
+// Auto-memory: snap a moment for each completed quest. Not pinned —
+// quests are frequent enough that they shouldn't crowd the album.
+watch(
+  () => game.state.completedQuests?.length ?? 0,
+  (now, prev) => {
+    if (now > prev) {
+      const newest = game.state.completedQuests?.[now - 1];
+      if (newest) {
+        void photo.autoMemory({
+          title: `Quest · ${newest}`,
+          blurb: "Auftrag erfüllt",
+        });
+      }
+    }
+  },
+);
+
+// Holiday detection — fire a toast + (for fireworks-worthy days) a sky-show
+// the moment a calendar day starts. We sample at the start-of-day boundary
+// (tick % 1440 === 0) so the player gets one announcement per holiday.
+const lastHolidayId = { value: "" as string };
+watch(
+  () => game.state.tick,
+  (tick) => {
+    if (tick % 60 !== 0) return; // sample hourly to keep this cheap
+    const holiday = getHoliday(tick);
+    const id = holiday ? `${holiday.id}@${Math.floor(tick / 1440)}` : "";
+    if (id === lastHolidayId.value) return;
+    lastHolidayId.value = id;
+    if (holiday) {
+      toasts.push({
+        kind: "celebrate",
+        title: holiday.label,
+        message: holiday.blurb,
+        icon: holiday.emoji,
+      });
+      if (holiday.id === "year-end" || holiday.id === "new-year" || holiday.id === "midsummer") {
+        fx.celebrateBig(8000);
+      }
+    }
+  },
 );
 
 let autosaveTimer: ReturnType<typeof setInterval> | null = null;
@@ -77,12 +150,16 @@ function onGlobalKey(e: KeyboardEvent) {
   // Skip when typing in an input/textarea
   const t = e.target as HTMLElement | null;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+  // Photo mode is K-only — leave Space + Esc for PhotoMode's own handler so
+  // they only act on the photo overlay when it's active.
+  if (ui.photoModeActive) return;
   if (e.key === " ") {
     e.preventDefault();
     if (clock.speed === 0) clock.resume();
     else clock.pause();
   } else if (e.key === "Escape") {
-    if (ui.activeTopPanel) ui.closeTopPanel();
+    if (ui.showAlbum) ui.closeAlbum();
+    else if (ui.activeTopPanel) ui.closeTopPanel();
     else build.select(null);
   } else if (e.key === "1") clock.setSpeed(1);
   else if (e.key === "2") clock.setSpeed(3);
@@ -90,9 +167,14 @@ function onGlobalKey(e: KeyboardEvent) {
   else if (e.key === "t" || e.key === "T") {
     e.preventDefault();
     ui.toggleTechTree();
-  } else if (e.key === "m" || e.key === "M") {
+  } else if ((e.key === "m" || e.key === "M") && !e.shiftKey) {
+    // Bare M toggles mood-heatmap; Shift+M is handled inside the Pixi scene
+    // (Metropolis-View) and must not also toggle mood here.
     e.preventDefault();
     ui.toggleVisualOption("mood");
+  } else if (e.key === "l" || e.key === "L") {
+    e.preventDefault();
+    ui.toggleAlbum();
   }
 }
 
@@ -127,8 +209,7 @@ onUnmounted(() => {
 
 <template>
   <div :class="['app-shell', { 'app-shell--build-collapsed': ui.buildMenuCollapsed }]">
-    <Mode3DCanvas v-if="ui.visualOptions.mode3d" />
-    <TowerCanvas v-else />
+    <TowerCanvas />
 
     <!-- Top-left: tower identity + finances -->
     <StatusBar />
@@ -148,12 +229,18 @@ onUnmounted(() => {
     <!-- Right edge: build menu (always-visible rail or expanded panel) -->
     <BuildMenu />
 
+    <!-- Right edge: vertical mini-map for fast floor navigation -->
+    <MiniStackMap />
+
     <!-- Bottom area -->
     <NewsTicker />
     <EventsHud />
     <DemandHud />
     <VisualOptionsHud />
     <RivalsPanel />
+
+    <!-- Bottom-right mascot companion -->
+    <MascotPanel />
 
     <!-- Floating panels & modals -->
     <Toasts />
@@ -163,6 +250,10 @@ onUnmounted(() => {
     <TechTreePanel />
     <TutorialOverlay />
     <EndgameModal v-if="ui.endgameVisible" />
+
+    <!-- Photo Mode + auto-curated memory album -->
+    <PhotoMode />
+    <AlbumPanel />
   </div>
 </template>
 

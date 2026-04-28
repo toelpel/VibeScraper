@@ -1,7 +1,17 @@
 # Stack-Dichte-Modus (Komprimierte Übersicht)
 
-**Status:** Not started
+**Status:** Shipped (2026-04-28)
 **Umfang:** M — Render-Anpassung mit dynamischem Y-Scaling + LOD-System.
+
+## Shipped summary
+- `drawRoomBlock` in `apps/web/src/pixi/room-renderer.ts` — flat category-tinted bar with a window-color top hairline + 1px floor separator. Used by `redrawRooms` in `game-scene.ts` whenever the camera zoom drops below 0.6 (LOD threshold) and `visualOptions.densityMode` is on (default).
+- `isDensityModeActive()` + ticker-driven flip detection in `game-scene.ts`. On flip: rooms re-render, person-dots / elevator cabs / synergy hints / floor labels / shadow + rim layers all hide so the macro view stays clean. The `onDensityChange` callback feeds `ui.setDensityActive` which the MiniStackMap watches to auto-hide.
+- New `densityMode` toggle on `VisualOptionsHud.vue` (Ansicht group, purple variant). Persisted via the existing `vibescraper:visual-options` localStorage key. The `mode3d` flag is also formalised on the `VisualOptions` interface (the toggle was rendered before but had no shape).
+- Y-compression (the plan's optional "60% squash") is **not** shipped — once rooms collapse to bars, the full tower fits on screen at zoom < 0.6× without it, so we kept the simpler "flat-bar swap" approach. If a later iteration wants the iconic SimTower stack-look (more compressed than 0.6×), it can layer Y-scale on top of `drawRoomBlock` without touching the LOD pipeline.
+
+Open-question resolution: density-mode is automatic (zoom-driven) with a player override toggle; we do not run it in 3D (3D scene was retired anyway).
+
+---
 
 ## Goal
 Beim starken Auszoomen (Zoom < 0.6) werden Stockwerke vertikal auf 60 % komprimiert und Innenraum-Details ausgeblendet — Räume werden zu reinen Farbblöcken (analog Original-SimTower-Stack-View). Bei Zoom-In wird wieder voll detailliert gerendert.

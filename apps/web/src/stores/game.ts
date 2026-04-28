@@ -13,6 +13,7 @@ import {
   isQuestComplete,
   maxConcurrentEvents,
   maybeTriggerEvent,
+  maybeTriggerRivalEvent,
   QUESTS,
   questTechReward,
   researchNode,
@@ -108,28 +109,43 @@ export const useGameStore = defineStore("game", () => {
     // the concurrent-event cap (events are flavor — not a constant siege).
     if (state.tick % eventRollCadence() === 0 && state.tick > 0) {
       state.events = (state.events ?? []).filter((e) => isEventActive(e, state.tick));
-      const activeCount = state.events.length;
+      let activeCount = state.events.length;
+      const toasts = useToastStore();
+      const pushEvent = (fresh: import("@vibescraper/shared").WorldEvent) => {
+        state.events = [...(state.events ?? []), fresh];
+        const toastKind =
+          fresh.severity === "positive"
+            ? "celebrate"
+            : fresh.severity === "negative"
+              ? "warn"
+              : "info";
+        toasts.push(
+          {
+            kind: toastKind,
+            title: fresh.title,
+            message: fresh.blurb,
+            icon: fresh.icon,
+          },
+          5500,
+        );
+        activeCount += 1;
+      };
       if (activeCount < maxConcurrentEvents()) {
         const fresh = maybeTriggerEvent(state.tick, state.rooms, state.stars, activeCount);
-        if (fresh) {
-          state.events = [...state.events, fresh];
-          const toasts = useToastStore();
-          const toastKind =
-            fresh.severity === "positive"
-              ? "celebrate"
-              : fresh.severity === "negative"
-                ? "warn"
-                : "info";
-          toasts.push(
-            {
-              kind: toastKind,
-              title: fresh.title,
-              message: fresh.blurb,
-              icon: fresh.icon,
-            },
-            5000,
-          );
-        }
+        if (fresh) pushEvent(fresh);
+      }
+      // Rival-driven events share the same cadence + budget but live on a
+      // separate roll so they don't crowd out weather/heat/blackouts. We
+      // still respect the concurrent cap.
+      if (activeCount < maxConcurrentEvents()) {
+        const rivalFresh = maybeTriggerRivalEvent(
+          state.tick,
+          state.seed,
+          state.stars,
+          state.persons ?? [],
+          activeCount,
+        );
+        if (rivalFresh) pushEvent(rivalFresh);
       }
     }
 

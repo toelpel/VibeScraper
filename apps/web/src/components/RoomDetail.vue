@@ -57,6 +57,10 @@ const LABEL: Record<RoomKind, string> = {
   cafe: "Café",
   library: "Bibliothek",
   clinic: "Klinik",
+  "rooftop-bar": "Rooftop-Bar",
+  "yoga-studio": "Yoga-Studio",
+  "podcast-studio": "Podcast-Studio",
+  "art-gallery": "Art-Galerie",
 };
 
 const details = computed(() => {

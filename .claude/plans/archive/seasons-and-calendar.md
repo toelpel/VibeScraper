@@ -1,7 +1,24 @@
 # Plan: Seasons & Calendar
 
 ## Status
-Not started · hohes Impact-Potential, baut direkt auf Day/Night-Zyklus auf
+**Shipped** (2026-04-28) — Sim-Calendar + Saison-Visuals + Feiertage + Sky-Palette + saisonale Wetter + 3 saisonale Quests live.
+
+### Shipped pieces
+- `packages/shared/src/time.ts` erweitert: `Season`, `getSeason`, `monthOfYear`, `dayOfMonth`, `yearIndex`, `MONTH_LABELS_DE`, `SEASON_LABELS_DE`, `SEASON_ICONS`, `getHoliday`, `seasonRentMultiplier`. 12 Monate × 30 Tage = 360-Tag-Sim-Jahr.
+- `packages/shared/src/economy.ts` `computeIncomeForTick` wendet `seasonRentMultiplier` per Raumtyp an: Sommer favorisiert Rooftop/Cafe/Restaurant; Winter Cinema/Cafe/Library; Frühling/Herbst kleinere Swings.
+- `apps/web/src/pixi/season-particles.ts` neu: stage-fixed Schneeflocken (Winter, ~80 particles), fallendes Laub (Herbst, ~24, mit Rotation), Kirschblüten-Petalen (Spring, ~30, 5-Petal-Shape).
+- `ClockHud.vue` zeigt jetzt Monat + Tag + Saison-Icon und Holiday-Badge mit Pulse-Animation.
+- 7 kuratierte Feiertage (Neujahr, Blütentag, Mittsommer, Erntefest, Schattennacht, Lichterfest, Silvester); Toast bei Holiday-Start; Mittsommer/Silvester/Neujahr triggern automatisch Skyline-Feuerwerk via `fx.celebrateBig`.
+- **2026-04-28 Iteration 2**: `apps/web/src/pixi/game-scene.ts` `SEASON_SKY` Palette pro Saison (Spring: pale-rose-pink, Summer: warm-blue+amber, Autumn: blue-violet+copper (default), Winter: steel-blue+lavender). `retintForDay(phase, season)` interpoliert Top→Horizon-Bands aus den Saison-Anchors und tönt das Horizon-Glow entsprechend. Saison-Wechsel triggert Re-Tint sofort über `lastSeason`-Tracker.
+- **2026-04-28**: `packages/shared/src/events.ts` `seasonWeightBias(kind, season)` shapt Wetter-Probabilities: heatwave nur Sommer (×1.6, sonst 0), storm Herbst-heavy (×1.6) / Winter ×1.3, blackouts +25% in Sommer/Winter (Grid-Stress), flu-outbreak Winter ×1.6, food-festival Herbst ×1.4, weekend-tourism Sommer ×1.5, art-night Winter ×1.3.
+
+### Final pieces (2026-04-28 cont.)
+- **3 saisonale Quests** in `packages/shared/src/quests.ts` mit drei neuen `QuestCondition`-Varianten (`room-in-season`, `room-count-in-season`, `rooms-on-date`):
+  - `festive-rooftop` ($250k + 3 TP) — Rooftop-Bar im Sommer eröffnen.
+  - `winter-warmth` ($200k + 2 TP) — 2 Cafés im Winter halten.
+  - `shadow-night-peak` ($300k + 3 TP) — Kino + Party-Hall offen am 8/30 (Schattennacht).
+- `isQuestComplete` und `questProgress` lesen `getSeason(state.tick)` / `monthOfYear` / `dayOfMonth` ab — pure functions, keine Save-Migration nötig.
+- Save-Schema: keine Bumps nötig, alles aus `tick` abgeleitet.
 
 ## Goal
 Das Spielerlebnis bekommt einen **Jahres-Rhythmus**. Frühling / Sommer / Herbst / Winter cyclen sichtbar durch, jede Saison verändert Visuals, Economy und Events. Ergänzt mit Werktag/Wochenende-Unterscheidung und einigen **Feiertagen** als Mikro-Events.

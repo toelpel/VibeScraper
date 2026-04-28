@@ -42,6 +42,10 @@ const CATEGORY_OF: Record<RoomKind, Category> = {
   cafe: "commercial",
   library: "special",
   clinic: "service",
+  "rooftop-bar": "entertainment",
+  "yoga-studio": "service",
+  "podcast-studio": "commercial",
+  "art-gallery": "special",
 };
 
 const CATEGORY_TINT: Record<Category, number> = {
@@ -63,6 +67,10 @@ const BODY_VARIANT: Partial<Record<RoomKind, number>> = {
   "data-center": 0x0a1422,
   cinema: 0x14101e,
   "party-hall": 0x1c1024,
+  "rooftop-bar": 0x1a1024,
+  "yoga-studio": 0x16221a,
+  "podcast-studio": 0x0c0c14,
+  "art-gallery": 0x1c1c20,
 };
 
 const WINDOW_COLOR: Record<RoomKind, number> = {
@@ -89,6 +97,10 @@ const WINDOW_COLOR: Record<RoomKind, number> = {
   cafe: 0xffb878,
   library: 0xc8a878,
   clinic: 0xb8e0d4,
+  "rooftop-bar": 0xff8a8a,
+  "yoga-studio": 0xc4e0a8,
+  "podcast-studio": 0xa8a0e8,
+  "art-gallery": 0xffe0a8,
 };
 
 /**
@@ -195,6 +207,14 @@ export function drawRoom(g: Graphics, room: PlacedRoom, ctx?: RoomRenderContext)
     drawCathedralInterior(g, inner, winColor, variantSeed, ctx);
   } else if (room.kind === "ev-charger") {
     drawEvChargerInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "rooftop-bar") {
+    drawRooftopBarInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "yoga-studio") {
+    drawYogaStudioInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "podcast-studio") {
+    drawPodcastStudioInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "art-gallery") {
+    drawArtGalleryInterior(g, inner, winColor, variantSeed, ctx);
   } else {
     drawWindowGrid(g, inner, winColor, spec.width, spec.height, ctx);
   }
@@ -3195,4 +3215,438 @@ function drawEvChargerInterior(
     }
   }
   void winColor;
+}
+
+/**
+ * Rooftop-Bar — open-deck terrace silhouette with neon backbar, planter rail
+ * along the front edge, pendant string-lights above. The visual anchor is the
+ * curved bar with a row of bottles glowing behind it.
+ */
+function drawRooftopBarInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.6, 0.95);
+  // Deep wood-deck floor with plank lines
+  g.rect(inner.x + 1, inner.y + inner.h - 1.6, inner.w - 2, 1.4).fill({
+    color: 0x2a1a10, alpha: 0.95,
+  });
+  for (let p = 0; p < 6; p++) {
+    g.rect(inner.x + 1 + p * (inner.w - 2) / 6, inner.y + inner.h - 0.6, 0.35, 0.2).fill({
+      color: 0x4a2a16, alpha: 0.65,
+    });
+  }
+  // Back wall — soft warm wash + horizontal slats
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.2).fill({
+    color: 0x2a1a22, alpha: 0.55,
+  });
+
+  // Planter rail along the front edge (silhouette of foliage)
+  const railY = inner.y + inner.h - 2.4;
+  g.rect(inner.x + 1.5, railY, inner.w - 3, 0.55).fill({ color: 0x1a1208, alpha: 0.97 });
+  for (let p = 0; p < 8; p++) {
+    const px = inner.x + 2 + p * (inner.w - 4) / 8;
+    g.circle(px, railY - 0.2, 0.55 + ((seed >> p) & 3) * 0.08).fill({
+      color: p % 2 === 0 ? 0x4a8a4a : 0x6aa84a, alpha: 0.95,
+    });
+  }
+
+  // Backbar — glowing bottle wall
+  const bbY = inner.y + 1.2;
+  const bbX = inner.x + 1.8;
+  const bbW = inner.w - 3.6;
+  const bbH = 3.6;
+  g.rect(bbX, bbY, bbW, bbH).fill({ color: 0x1a0e16, alpha: 0.97 });
+  // Three glass shelves
+  for (let s = 0; s < 3; s++) {
+    const sy = bbY + 0.6 + s * (bbH / 3.4);
+    g.rect(bbX + 0.2, sy, bbW - 0.4, 0.18).fill({ color: 0x4a3a2a, alpha: 0.97 });
+    // Bottles — varying heights and pastel-spirit hues
+    const palette = [0xc8a0e8, 0xe8c84a, 0x9de6a8, 0xff8aa8, 0x7adfd0, 0xffd07a];
+    const bottleCount = Math.max(6, Math.floor((bbW - 1) / 0.55));
+    for (let b = 0; b < bottleCount; b++) {
+      const bx = bbX + 0.5 + b * ((bbW - 1) / bottleCount);
+      const bw = (bbW - 1) / bottleCount - 0.12;
+      const bh = (bbH / 3.4) * (0.55 + ((seed >> (s * 4 + b)) & 7) * 0.05);
+      const col = palette[((b + s * 2 + seed) >>> 0) % palette.length]!;
+      g.rect(bx, sy - bh, bw, bh).fill({ color: col, alpha: 0.92 });
+      // Highlight
+      g.rect(bx, sy - bh, 0.12, bh).fill({ color: lighten(col, 0.4), alpha: 0.85 });
+    }
+  }
+  // Neon BAR sign across the top of the backbar
+  if (lit > 0.4) {
+    const neonY = bbY + 0.3;
+    g.rect(bbX + bbW * 0.2, neonY, bbW * 0.6, 0.45).fill({
+      color: 0xff5a90, alpha: 0.95,
+    });
+    g.rect(bbX + bbW * 0.2 - 1, neonY - 0.6, bbW * 0.6 + 2, 1.6).fill({
+      color: 0xff5a90, alpha: 0.18,
+    });
+  }
+
+  // The bar counter — curved-front impression with brass strip
+  const barY = inner.y + inner.h - 4.8;
+  const barX = inner.x + 1.6;
+  const barW = inner.w - 3.2;
+  g.rect(barX, barY, barW, 2.5).fill({ color: 0x4a2a18, alpha: 0.97 });
+  g.rect(barX, barY, barW, 0.35).fill({ color: 0x6a3a22, alpha: 0.97 });
+  g.rect(barX, barY - 0.25, barW, 0.25).fill({ color: 0xc89a4a, alpha: 0.97 });
+  // Front slats
+  for (let s = 0; s < 4; s++) {
+    g.rect(barX + (s + 0.5) * (barW / 4) - 0.08, barY + 0.6, 0.16, 1.7).fill({
+      color: 0x1a1208, alpha: 0.65,
+    });
+  }
+  // Two stools in front of the bar
+  const stoolColor = 0x8a3a4a;
+  const stoolCount = inner.w > 16 ? 4 : 3;
+  for (let st = 0; st < stoolCount; st++) {
+    const sx = barX + 1 + st * ((barW - 2) / Math.max(1, stoolCount - 1));
+    g.rect(sx - 0.05, barY + 2.6, 0.12, 1).fill({ color: 0x2a2030, alpha: 0.97 });
+    g.circle(sx, barY + 2.5, 0.55).fill({ color: stoolColor, alpha: 0.97 });
+    g.circle(sx, barY + 2.4, 0.5).fill({ color: lighten(stoolColor, 0.2), alpha: 0.95 });
+  }
+
+  // Pendant string lights swag along the upper edge
+  if (lit > 0.3) {
+    for (let p = 0; p < 7; p++) {
+      const lx = inner.x + 1.5 + p * (inner.w - 3) / 6;
+      // Sag arc — simple parabolic dip
+      const t = p / 6;
+      const dip = Math.sin(t * Math.PI) * 0.7;
+      const ly = inner.y + 0.6 + dip;
+      g.circle(lx, ly, 0.32).fill({ color: 0xffd07a, alpha: 0.97 });
+      g.circle(lx, ly, 1.1).fill({ color: 0xffd07a, alpha: 0.18 });
+    }
+  }
+  void winColor;
+}
+
+/**
+ * Yoga-Studio — quiet bamboo-floor space. A row of mats with seated silhouettes,
+ * a low altar with a small candle, plants along the back wall.
+ */
+function drawYogaStudioInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.45, 0.85);
+  // Bamboo floor — pale wood
+  g.rect(inner.x + 1, inner.y + inner.h - 1.6, inner.w - 2, 1.4).fill({
+    color: 0xc8a878, alpha: 0.95,
+  });
+  for (let p = 0; p < 8; p++) {
+    g.rect(inner.x + 1 + p * (inner.w - 2) / 8, inner.y + inner.h - 0.5, 0.25, 0.15).fill({
+      color: 0x8a7050, alpha: 0.55,
+    });
+  }
+  // Soft sage back wall + paper-screen partition
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.2).fill({
+    color: 0x4a6a5a, alpha: 0.4,
+  });
+  // Vertical paper-screen lines (shoji-look)
+  for (let v = 0; v < 5; v++) {
+    g.rect(inner.x + 2 + v * (inner.w - 4) / 4, inner.y + 1, 0.1, inner.h - 4).fill({
+      color: 0x2a3a30, alpha: 0.7,
+    });
+  }
+  for (let h = 0; h < 3; h++) {
+    g.rect(inner.x + 2, inner.y + 1 + h * (inner.h - 4) / 2, inner.w - 4, 0.1).fill({
+      color: 0x2a3a30, alpha: 0.7,
+    });
+  }
+
+  // Row of yoga mats along the floor, alternating colors
+  const matY = inner.y + inner.h - 2.2;
+  const matCount = Math.max(3, Math.floor(inner.w / 4.5));
+  const matPalette = [0xff8aa0, 0xc4a8e8, 0x7adfd0, 0xffd07a, 0x9de6a8];
+  for (let m = 0; m < matCount; m++) {
+    const mx = inner.x + 1.5 + m * (inner.w - 3) / matCount;
+    const mw = (inner.w - 3) / matCount - 0.4;
+    const col = matPalette[((m + seed) >>> 0) % matPalette.length]!;
+    g.rect(mx, matY, mw, 0.4).fill({ color: col, alpha: 0.95 });
+    // Seated silhouette (figure-of-eight: head + body)
+    if (m % 2 === 0 || matCount < 5) {
+      const fx = mx + mw / 2;
+      const fy = matY - 1.5;
+      // Body (lotus posture) — wider triangle
+      g.rect(fx - 0.8, fy + 0.6, 1.6, 0.8).fill({ color: 0x2a3040, alpha: 0.95 });
+      g.rect(fx - 1.1, fy + 1.2, 2.2, 0.4).fill({ color: 0x2a3040, alpha: 0.9 });
+      // Head
+      g.circle(fx, fy, 0.55).fill({ color: 0xd6b48c, alpha: 0.97 });
+      // Hands resting on knees (small dots)
+      g.circle(fx - 0.95, fy + 1.1, 0.2).fill({ color: 0xd6b48c, alpha: 0.95 });
+      g.circle(fx + 0.95, fy + 1.1, 0.2).fill({ color: 0xd6b48c, alpha: 0.95 });
+    }
+  }
+
+  // Altar / low table at front-center with candle
+  const altX = inner.x + inner.w / 2 - 1.4;
+  const altY = inner.y + inner.h - 4.2;
+  g.rect(altX, altY, 2.8, 1).fill({ color: 0x4a3022, alpha: 0.97 });
+  g.rect(altX, altY, 2.8, 0.2).fill({ color: 0x6a4a30, alpha: 0.95 });
+  // Candle
+  g.rect(altX + 1.2, altY - 0.7, 0.4, 0.7).fill({ color: 0xfff5e0, alpha: 0.97 });
+  if (lit > 0.3) {
+    // Flame
+    g.circle(altX + 1.4, altY - 0.85, 0.25).fill({ color: 0xffd07a, alpha: 0.97 });
+    g.circle(altX + 1.4, altY - 0.85, 0.7).fill({ color: 0xffd07a, alpha: 0.3 });
+  }
+  // Lotus mandala on altar (3 small circles)
+  for (let l = 0; l < 3; l++) {
+    g.circle(altX + 0.5 + l * 0.6, altY + 0.5, 0.18).fill({
+      color: l === 1 ? 0xff8aa0 : 0xc4a8e8, alpha: 0.95,
+    });
+  }
+
+  // Plants in corners
+  for (let c = 0; c < 2; c++) {
+    const px = c === 0 ? inner.x + 1.6 : inner.x + inner.w - 2.2;
+    const py = inner.y + inner.h - 3;
+    g.rect(px, py, 1, 0.8).fill({ color: 0x4a2a18, alpha: 0.97 });
+    g.circle(px + 0.5, py - 0.3, 0.7).fill({ color: 0x4aa86a, alpha: 0.92 });
+    g.circle(px + 0.1, py - 0.6, 0.5).fill({ color: 0x6ac84a, alpha: 0.92 });
+    g.circle(px + 0.9, py - 0.55, 0.5).fill({ color: 0x6ac84a, alpha: 0.92 });
+  }
+  void winColor;
+}
+
+/**
+ * Podcast-Studio — schalldicht studio with two seated silhouettes around a
+ * mic, foam panels on the back wall, an "ON AIR" sign, monitor screen.
+ */
+function drawPodcastStudioInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.55, 0.92);
+  // Dark studio carpet
+  g.rect(inner.x + 1, inner.y + inner.h - 1.6, inner.w - 2, 1.4).fill({
+    color: 0x14101a, alpha: 0.97,
+  });
+  // Acoustic foam panels — diagonal pattern across back wall
+  const fX = inner.x + 1.2;
+  const fY = inner.y + 0.8;
+  const fW = inner.w - 2.4;
+  const fH = inner.h - 3;
+  g.rect(fX, fY, fW, fH).fill({ color: 0x2a2030, alpha: 0.95 });
+  const tileW = 1.4;
+  const tileH = 1.4;
+  for (let py = 0; py < Math.floor(fH / tileH); py++) {
+    for (let px = 0; px < Math.floor(fW / tileW); px++) {
+      const tx = fX + 0.1 + px * tileW;
+      const ty = fY + 0.1 + py * tileH;
+      // Pyramid foam: small rotated square gives the wedge impression
+      const odd = (px + py) % 2 === 0;
+      g.rect(tx, ty, tileW - 0.2, tileH - 0.2).fill({
+        color: odd ? 0x3a2a4a : 0x2a2030, alpha: 0.97,
+      });
+      // Inner shadow gives the wedge depth
+      g.rect(tx + 0.3, ty + 0.3, tileW - 0.8, tileH - 0.8).fill({
+        color: 0x1a1020, alpha: 0.6,
+      });
+    }
+  }
+
+  // ON AIR sign top-right
+  if (lit > 0.3) {
+    const oaX = inner.x + inner.w - 4.2;
+    const oaY = inner.y + 0.8;
+    g.rect(oaX, oaY, 3, 0.95).fill({ color: 0xd02030, alpha: 0.97 });
+    g.rect(oaX - 0.3, oaY - 0.3, 3.6, 1.55).fill({ color: 0xd02030, alpha: 0.22 });
+    // White "on air" bars
+    g.rect(oaX + 0.3, oaY + 0.3, 0.6, 0.35).fill({ color: 0xfff5e0, alpha: 0.97 });
+    g.rect(oaX + 1.05, oaY + 0.3, 0.5, 0.35).fill({ color: 0xfff5e0, alpha: 0.97 });
+    g.rect(oaX + 1.7, oaY + 0.3, 0.5, 0.35).fill({ color: 0xfff5e0, alpha: 0.97 });
+    g.rect(oaX + 2.35, oaY + 0.3, 0.4, 0.35).fill({ color: 0xfff5e0, alpha: 0.97 });
+  }
+
+  // Round table in foreground, two host silhouettes either side
+  const tabX = inner.x + inner.w / 2 - 2.4;
+  const tabY = inner.y + inner.h - 4.4;
+  const tabW = 4.8;
+  // Table top (oval)
+  g.rect(tabX, tabY, tabW, 1.4).fill({ color: 0x4a3022, alpha: 0.97 });
+  g.rect(tabX, tabY, tabW, 0.3).fill({ color: 0x6a4a30, alpha: 0.95 });
+  // Table leg shadow
+  g.rect(tabX + tabW / 2 - 0.3, tabY + 1.4, 0.6, 1.6).fill({ color: 0x1a1208, alpha: 0.95 });
+
+  // Two condenser mics on boom arms, one each side of the table
+  for (let i = 0; i < 2; i++) {
+    const mxBase = i === 0 ? tabX + 0.9 : tabX + tabW - 0.9;
+    // Boom (vertical + diagonal)
+    g.rect(mxBase - 0.05, tabY - 0.4, 0.1, 0.5).fill({ color: 0x2a2a30, alpha: 0.97 });
+    g.rect(mxBase - 0.05, tabY - 1.6, 0.1, 1.4).fill({ color: 0x2a2a30, alpha: 0.97 });
+    // Mic head — shock-mount circle + capsule
+    g.circle(mxBase, tabY - 1.9, 0.5).fill({ color: 0x6a6a78, alpha: 0.97 });
+    g.circle(mxBase, tabY - 1.9, 0.32).fill({ color: 0x1a1a20, alpha: 0.97 });
+    // Pop filter (small rectangle in front)
+    g.rect(mxBase - 0.55, tabY - 2.1, 0.12, 0.6).fill({ color: 0x1a1a20, alpha: 0.85 });
+
+    // Host silhouette behind mic
+    const sx = mxBase + (i === 0 ? -1.3 : 1.3);
+    const sy = tabY - 2.6;
+    // Body (shoulders)
+    g.rect(sx - 0.95, sy + 0.6, 1.9, 1.2).fill({ color: i === 0 ? 0x4a3a8a : 0x8a4a3a, alpha: 0.97 });
+    g.rect(sx - 1.2, sy + 1.4, 2.4, 0.3).fill({ color: i === 0 ? 0x4a3a8a : 0x8a4a3a, alpha: 0.95 });
+    // Head
+    g.circle(sx, sy, 0.62).fill({ color: 0xd6b48c, alpha: 0.97 });
+    // Headphones — band + cups
+    g.rect(sx - 0.7, sy - 0.55, 1.4, 0.18).fill({ color: 0x1a1a20, alpha: 0.97 });
+    g.rect(sx - 0.78, sy - 0.4, 0.2, 0.55).fill({ color: 0x1a1a20, alpha: 0.97 });
+    g.rect(sx + 0.58, sy - 0.4, 0.2, 0.55).fill({ color: 0x1a1a20, alpha: 0.97 });
+  }
+
+  // Monitor screen on the table (small) — waveform glow
+  const monX = tabX + tabW / 2 - 0.7;
+  const monY = tabY + 0.1;
+  g.rect(monX, monY, 1.4, 0.95).fill({ color: 0x0a0a14, alpha: 0.97 });
+  if (lit > 0.3) {
+    // Waveform pulse — small bars
+    for (let bw = 0; bw < 6; bw++) {
+      const wbx = monX + 0.15 + bw * 0.18;
+      const wbh = 0.3 + ((seed >> bw) & 3) * 0.15;
+      g.rect(wbx, monY + 0.5 - wbh / 2, 0.12, wbh).fill({
+        color: 0x9de6a8, alpha: 0.95,
+      });
+    }
+  }
+  void winColor;
+}
+
+/**
+ * Art-Gallery — pristine white-cube with three framed canvases on the back
+ * wall, a pedestal sculpture in the middle, two visitor silhouettes, track
+ * lighting overhead.
+ */
+function drawArtGalleryInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.5, 0.9);
+  // Polished light-grey concrete floor
+  g.rect(inner.x + 1, inner.y + inner.h - 1.6, inner.w - 2, 1.4).fill({
+    color: 0xa0a0a8, alpha: 0.95,
+  });
+  // White-cube back wall
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.2).fill({
+    color: 0xe8e6e0, alpha: 0.92,
+  });
+
+  // Track lighting bar across the top
+  const trackY = inner.y + 0.7;
+  g.rect(inner.x + 1.5, trackY, inner.w - 3, 0.18).fill({ color: 0x2a2a30, alpha: 0.97 });
+  // Three spotlight cans
+  const spots = 3;
+  for (let s = 0; s < spots; s++) {
+    const sx = inner.x + 2.5 + s * (inner.w - 5) / Math.max(1, spots - 1);
+    g.rect(sx - 0.25, trackY + 0.18, 0.5, 0.55).fill({ color: 0x1a1a20, alpha: 0.97 });
+    g.circle(sx, trackY + 0.85, 0.32).fill({ color: 0x4a4a55, alpha: 0.97 });
+    if (lit > 0.4) {
+      // Light cone
+      g.rect(sx - 1.4, trackY + 0.85, 2.8, inner.h - 4.5).fill({
+        color: 0xfff5e0, alpha: 0.18,
+      });
+    }
+  }
+
+  // Three framed canvases hung on the back wall
+  const artworkCount = Math.min(3, Math.floor(inner.w / 5));
+  const artPalette = [
+    [0xff5a8a, 0x4a78c8, 0xffd07a],   // pop / abstract
+    [0x2a3a4a, 0xc8a878, 0xff8a4a],   // earthy
+    [0x9de6a8, 0xc4a8e8, 0x4a8a6a],   // botanical
+    [0x1a1a24, 0xc89a4a, 0xffb0a8],   // chiaroscuro
+  ];
+  for (let a = 0; a < artworkCount; a++) {
+    const ax = inner.x + 2 + a * (inner.w - 4) / Math.max(1, artworkCount);
+    const aw = (inner.w - 4) / Math.max(1, artworkCount) - 0.8;
+    const ah = Math.min(inner.h - 5, 4.5);
+    const ay = inner.y + 1.6;
+    // Frame
+    g.rect(ax - 0.18, ay - 0.18, aw + 0.36, ah + 0.36).fill({ color: 0x1a1208, alpha: 0.97 });
+    g.rect(ax - 0.08, ay - 0.08, aw + 0.16, ah + 0.16).fill({ color: 0x6a4a30, alpha: 0.97 });
+    // Canvas — abstract composition
+    const palette = artPalette[((a + seed) >>> 0) % artPalette.length]!;
+    g.rect(ax, ay, aw, ah).fill({ color: palette[0]!, alpha: 0.95 });
+    // Two abstract bands
+    g.rect(ax, ay + ah * 0.2, aw, ah * 0.18).fill({ color: palette[1]!, alpha: 0.95 });
+    g.rect(ax + aw * 0.3, ay + ah * 0.55, aw * 0.5, ah * 0.18).fill({
+      color: palette[2]!, alpha: 0.92,
+    });
+    // Splash dot
+    g.circle(ax + aw * 0.7, ay + ah * 0.35, ah * 0.12).fill({
+      color: palette[2]!, alpha: 0.97,
+    });
+    // Wall placard underneath
+    g.rect(ax + 0.2, ay + ah + 0.4, aw - 0.4, 0.5).fill({ color: 0xc8c4bc, alpha: 0.95 });
+    g.rect(ax + 0.4, ay + ah + 0.55, aw * 0.4, 0.18).fill({ color: 0x4a4a4a, alpha: 0.85 });
+  }
+
+  // Central pedestal with sculpture
+  const pedX = inner.x + inner.w / 2 - 0.7;
+  const pedY = inner.y + inner.h - 4;
+  g.rect(pedX, pedY, 1.4, 2.4).fill({ color: 0xfff8f0, alpha: 0.97 });
+  g.rect(pedX, pedY, 1.4, 0.2).fill({ color: 0xc8c4bc, alpha: 0.97 });
+  // Abstract bronze sculpture (twisted-form impression: stacked offset rects)
+  g.rect(pedX + 0.3, pedY - 0.4, 0.8, 0.45).fill({ color: 0x8a5a30, alpha: 0.97 });
+  g.rect(pedX + 0.45, pedY - 0.85, 0.5, 0.5).fill({ color: 0xc89a4a, alpha: 0.97 });
+  g.rect(pedX + 0.55, pedY - 1.4, 0.3, 0.6).fill({ color: 0xa87a4a, alpha: 0.97 });
+  g.circle(pedX + 0.7, pedY - 1.55, 0.25).fill({ color: 0xc89a4a, alpha: 0.97 });
+
+  // Two visitor silhouettes — one contemplating an artwork, one walking
+  const visY = inner.y + inner.h - 2.3;
+  // Visitor 1 — turned toward a painting
+  const v1x = inner.x + 2.6;
+  g.rect(v1x - 0.55, visY + 0.4, 1.1, 1.6).fill({ color: 0x2a3040, alpha: 0.95 });
+  g.circle(v1x, visY, 0.5).fill({ color: 0xd6b48c, alpha: 0.97 });
+  // Visitor 2 — taking a photo
+  if (inner.w > 12) {
+    const v2x = inner.x + inner.w - 2.6;
+    g.rect(v2x - 0.55, visY + 0.4, 1.1, 1.6).fill({ color: 0x4a2a30, alpha: 0.95 });
+    g.circle(v2x, visY, 0.5).fill({ color: 0xd6b48c, alpha: 0.97 });
+    // Phone in hand
+    g.rect(v2x - 0.18, visY + 0.4, 0.35, 0.55).fill({ color: 0x1a1a20, alpha: 0.97 });
+  }
+  void winColor;
+}
+
+/**
+ * Stack-Density mode — render a room as a flat colored bar plus a 1px
+ * top-edge highlight. Used when the camera zooms out far enough that
+ * per-room interior detail becomes illegible.
+ *
+ * Drawn with the same world-coordinate frame as `drawRoom` so it can be a
+ * 1:1 swap inside the same world container.
+ */
+export function drawRoomBlock(g: Graphics, room: PlacedRoom) {
+  const spec = ROOM_SPECS[room.kind];
+  const category = CATEGORY_OF[room.kind];
+  const tint = CATEGORY_TINT[category];
+  const winColor = WINDOW_COLOR[room.kind];
+  const w = spec.width * CELL_PX;
+  const h = spec.height * FLOOR_PX;
+  const x = room.x * CELL_PX;
+  const y = -(room.floor + spec.height) * FLOOR_PX;
+
+  // Solid category-tinted body so floors read as a colored stack from afar.
+  g.rect(x, y, w, h).fill({ color: tint, alpha: 0.92 });
+  // Slight inner darken at the bottom so adjacent floors have a separator.
+  g.rect(x, y + h - 1, w, 1).fill({ color: 0x000000, alpha: 0.42 });
+  // Thin warm window-color hairline at the top — keeps the stack legible
+  // against the night sky and adds a hint of the room's identity.
+  g.rect(x, y, w, 1).fill({ color: winColor, alpha: 0.55 });
 }

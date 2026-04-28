@@ -1,7 +1,17 @@
 # Aufzugs-Schlangen-Stress-Visualisierung
 
-**Status:** Not started
+**Status:** Shipped (2026-04-28)
 **Umfang:** S — Erweiterung der bestehenden PersonSim-Render-Logik.
+
+## Shipped summary
+- `person-sim.ts` exportiert `getShaftPressure()` mit `id/shaftX/lowFloor/highFloor/waiting/byFloor`.
+- `game-scene.ts`'s `redrawElevatorStress()` zeichnet je Schacht eine Halo + Edge-Ring je nach Wartenden:
+  - 4–7: amber Soft-Halo
+  - 8–11: oranger Halo + pulsierender Ring
+  - 12+: roter Halo + animierte Schweißtropfen über der heaviest-loaded Floor
+- Sustained-Overload-Toast: ≥ 8 Wartende für ≥ 5 Sim-Min triggert einen Warntoast „Aufzugsstau"; 30-Sim-Min-Cooldown pro Schacht.
+- `onShaftCongestion` Callback in `GameSceneOptions` → TowerCanvas pushed Toast via `useToastStore`.
+- Aura sitzt im World-Layer hinter den Tenant-Sprites, damit die Gold-Dots der Wartenden lesbar bleiben.
 
 ## Goal
 Wenn an einem Aufzugsschacht mehr als 4 Personen warten, erscheint eine pulsierende rote Stress-Aura um den Schacht; ab 8 Wartenden zusätzlich ein Toast „Schlange am Aufzug Süd / Mitte / Nord". Damit wird das in Phase 3.2 implementierte SCAN-Routing visuell *spürbar*.

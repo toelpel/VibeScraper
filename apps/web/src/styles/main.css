@@ -105,6 +105,15 @@ button:focus-visible {
   height: 100%;
 }
 
+/* Photo Mode: fade out HUD chrome so the player sees the raw cinematic
+   frame. The .photo-mode overlay and the canvas itself are explicitly
+   excluded so the photo frame stays visible. */
+body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 380ms var(--ease-out-fancy);
+}
+
 /* ---------- Game screen ---------- */
 
 .tower-canvas {
@@ -747,6 +756,41 @@ button:focus-visible {
   color: var(--c-accent);
   letter-spacing: 0.04em;
   margin-top: 2px;
+}
+.clock-hud__season {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 14px;
+  border-right: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
+  gap: 2px;
+}
+.clock-hud__season-icon {
+  font-size: 12px;
+  filter: drop-shadow(0 0 6px currentColor);
+}
+.clock-hud__season-text {
+  font-size: 10px;
+  color: var(--c-text-mute);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+.clock-hud__season--spring { color: #f5b0d6; }
+.clock-hud__season--summer { color: #f5c451; }
+.clock-hud__season--autumn { color: #e08a4a; }
+.clock-hud__season--winter { color: #a0d0f5; }
+.clock-hud__holiday {
+  font-size: 10px;
+  color: var(--c-accent);
+  letter-spacing: 0.06em;
+  margin-top: 2px;
+  text-shadow: 0 0 6px rgba(245, 196, 81, 0.45);
+  animation: clock-holiday-pulse 2.4s ease-in-out infinite;
+}
+@keyframes clock-holiday-pulse {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.05); }
 }
 .clock-hud__speed {
   display: flex;

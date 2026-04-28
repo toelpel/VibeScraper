@@ -46,6 +46,8 @@ const ROOM_LABEL: Record<RoomKind, string> = {
   coworking: "Coworking", "data-center": "Datacenter",
   "ev-charger": "EV-Charger", warehouse: "Lager", gym: "Fitness",
   cafe: "Café", library: "Bibliothek", clinic: "Klinik",
+  "rooftop-bar": "Rooftop-Bar", "yoga-studio": "Yoga-Studio",
+  "podcast-studio": "Podcast-Studio", "art-gallery": "Art-Galerie",
 };
 
 const happinessLabel = computed(() => {

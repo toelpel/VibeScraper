@@ -3,6 +3,7 @@ import {
   FLOOR_PX,
   computeVibe,
   getRivals,
+  getSeason,
   previewSynergies,
   roomMeanHappiness,
   roomOccupancy,
@@ -10,6 +11,7 @@ import {
   type GameState,
   type RivalTower,
   type RoomKind,
+  type Season,
   type TowerStars,
   type Vibe,
 } from "@vibescraper/shared";
@@ -18,8 +20,10 @@ import { createEffects, type Effects } from "./effects.js";
 import { createFacadeFX, type FacadeFXLayer } from "./facade-fx.js";
 import { createFireworks, type FireworksLayer } from "./fireworks.js";
 import { createPersonSim, type PersonSimLayer } from "./person-sim.js";
-import { drawRoom, drawRoomShadow } from "./room-renderer.js";
+import { drawRoom, drawRoomBlock, drawRoomShadow } from "./room-renderer.js";
 import { createRivalsLayer, type RivalsLayer } from "./skyline-rivals.js";
+import { createStreetLife, type StreetLifeLayer } from "./street-life.js";
+import { createSeasonParticles, type SeasonParticleLayer } from "./season-particles.js";
 
 function rng(seed: number) {
   let s = seed | 0 || 1;
@@ -30,6 +34,60 @@ function rng(seed: number) {
     return ((s >>> 0) % 1_000_000) / 1_000_000;
   };
 }
+
+/**
+ * Per-season sky palette overrides. Each tuple holds 6 anchor channels:
+ * `[topR,topG,topB, horR,horG,horB]` for the night and day layers, plus a
+ * subtle horizon-glow tint shift. The defaults (autumn) match the original
+ * "neutral" palette that shipped before the season-aware sky.
+ */
+interface SeasonSky {
+  /** Top-of-sky night color (deep zenith). */
+  nightTop: readonly [number, number, number];
+  /** Horizon night color. */
+  nightHorizon: readonly [number, number, number];
+  /** Top-of-sky day color. */
+  dayTop: readonly [number, number, number];
+  /** Horizon day color. */
+  dayHorizon: readonly [number, number, number];
+  /** Warm-glow color along the horizon (dusk/dawn). */
+  glow: number;
+}
+
+const SEASON_SKY: Record<Season, SeasonSky> = {
+  // Spring: clear pale-rose nights, soft cyan-aqua days, warm pink glow.
+  spring: {
+    nightTop: [0x07, 0x0c, 0x22],
+    nightHorizon: [0x36, 0x2e, 0x52],
+    dayTop: [0x6a, 0xa0, 0xd8],
+    dayHorizon: [0xe2, 0xd4, 0xea],
+    glow: 0xf5b8c4,
+  },
+  // Summer: warm dusty-blue nights, brilliant golden days, deep amber glow.
+  summer: {
+    nightTop: [0x06, 0x10, 0x2a],
+    nightHorizon: [0x32, 0x33, 0x55],
+    dayTop: [0x4f, 0x9c, 0xe0],
+    dayHorizon: [0xe8, 0xd8, 0xa0],
+    glow: 0xff9a40,
+  },
+  // Autumn: classic blue-violet nights, hazy gold days, copper glow.
+  autumn: {
+    nightTop: [0x06, 0x09, 0x1c],
+    nightHorizon: [0x2c, 0x22, 0x48],
+    dayTop: [0x6a, 0x9a, 0xc8],
+    dayHorizon: [0xc8, 0xdc, 0xf0],
+    glow: 0xf5a050,
+  },
+  // Winter: cold steel-blue nights, near-monochrome icy days, lavender glow.
+  winter: {
+    nightTop: [0x04, 0x0a, 0x1e],
+    nightHorizon: [0x1c, 0x2a, 0x4a],
+    dayTop: [0x88, 0xb0, 0xd2],
+    dayHorizon: [0xdc, 0xe6, 0xee],
+    glow: 0xb8c0e0,
+  },
+};
 
 export interface ActiveEventFlags {
   blackout: boolean;
@@ -54,6 +112,15 @@ export interface VisualOptions {
   mood: boolean;
   /** Star-tier facade FX (marquee, banners, vibe-specific crown). */
   facadeFx: boolean;
+  /** Show the mascot avatar bottom-right (HUD-only — scene ignores). */
+  mascot?: boolean;
+  /** Reserved 3D-mode toggle (HUD-only — scene ignores). */
+  mode3d?: boolean;
+  /**
+   * Auto-switch the room renderer to a flat category-bar LOD when the
+   * camera zooms below 0.6×. Disable to keep full detail at any zoom.
+   */
+  densityMode: boolean;
 }
 
 export interface GameSceneOptions {
@@ -69,11 +136,43 @@ export interface GameSceneOptions {
   onDemolish: (floor: number, x: number) => boolean;
   onRoomClick: (floor: number, x: number) => void;
   onRivalsUpdate?: (rivals: RivalTower[]) => void;
+  /**
+   * Called whenever the camera viewport changes. Reports the floor range
+   * currently on screen so the MiniStackMap can draw its viewport indicator.
+   * Throttled internally to avoid hammering Vue reactivity each frame.
+   */
+  onCameraView?: (view: { minFloor: number; maxFloor: number }) => void;
+  /**
+   * Called whenever the stack-density LOD flips on/off (zoom-threshold
+   * crossed). The host uses this to hide the redundant MiniStackMap.
+   */
+  onDensityChange?: (active: boolean) => void;
+  /**
+   * Fired when an elevator shaft has been at >= 8 waiting persons for at
+   * least ~5 sim-minutes. Cool-down per shaft is enforced inside the scene
+   * so the host doesn't have to track timing. Optional — if absent, the
+   * stress aura still renders, only the toast is suppressed.
+   */
+  onShaftCongestion?: (info: {
+    shaftX: number;
+    waiting: number;
+    floorLabel: string;
+  }) => void;
+  /**
+   * Fired when metropolis-view (Shift+M) toggles. Hosts use it to mirror
+   * the activation in the UI store (e.g. dim HUD chrome, show the keybind
+   * hint).
+   */
+  onMetropolisChange?: (active: boolean) => void;
 }
 
 export interface GameScene {
   refreshRooms: () => void;
   focusWorld: (worldX: number, worldY: number) => void;
+  /** Pan only vertically to a target floor; keeps current x-pan. */
+  focusFloor: (floor: number) => void;
+  /** Toggle metropolis-view (Shift+M): zoom out + label all towers. */
+  toggleMetropolisView: () => void;
   /** Screen-space confetti burst — e.g. for quest completion. */
   burstConfetti: (sx: number, sy: number) => void;
   /** World-space floating text — e.g. "-$100,000" at a placement point. */
@@ -89,6 +188,12 @@ export interface GameScene {
    * a show is already running — the new one replaces the old.
    */
   startFireworks: (durationMs: number, vibe: Vibe) => void;
+  /**
+   * Returns a snapshot of the current Pixi canvas as a base64 PNG data URL.
+   * Used by Photo Mode and the auto-memory pipeline. The capture matches
+   * the renderer's current viewport size.
+   */
+  captureFrame: () => Promise<string>;
   destroy: () => void;
 }
 
@@ -161,6 +266,69 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const world = new Container();
   app.stage.addChild(world);
 
+  // --- Metropolis-View overlay (Shift+M) ---
+  // Lives in screen-space ABOVE world + rivals so labels read against the
+  // zoomed-out city. Hidden by default. Texts are recycled between rivals so
+  // we don't recreate them every frame; the player tower gets its own label.
+  const metropolisLayer = new Container();
+  metropolisLayer.visible = false;
+  // Fade-in vignette: draw a subtle gold-edge frame around the panorama so
+  // the temporary "snapshot" mode reads as a deliberate camera move.
+  const metropolisFrame = new Graphics();
+  const metropolisLabels = new Container();
+  const metropolisHint = new Text({
+    text: "METROPOLIS · Esc oder Shift+M zurück",
+    style: {
+      fontFamily: "Inter, sans-serif",
+      fontSize: 10,
+      fill: 0xf5c451,
+      letterSpacing: 3,
+      dropShadow: { color: 0x000000, blur: 4, distance: 1, alpha: 0.7 },
+    },
+  });
+  metropolisHint.anchor.set(0.5, 0);
+  metropolisLayer.addChild(metropolisFrame, metropolisLabels, metropolisHint);
+  app.stage.addChild(metropolisLayer);
+  /**
+   * Pool of reusable texts for rival labels. Index 0 is reserved for the
+   * player tower; rivals occupy indices 1..N. We hide unused entries instead
+   * of destroying them so toggling the view is cheap.
+   */
+  const metropolisLabelPool: Array<{ name: Text; sub: Text }> = [];
+  function ensureMetropolisLabel(idx: number): { name: Text; sub: Text } {
+    let entry = metropolisLabelPool[idx];
+    if (entry) return entry;
+    const name = new Text({
+      text: "",
+      style: {
+        fontFamily: "Inter, sans-serif",
+        fontSize: 13,
+        fill: 0xf5f5f0,
+        align: "center",
+        fontWeight: "600",
+        letterSpacing: 1.5,
+        dropShadow: { color: 0x000000, blur: 4, distance: 1, alpha: 0.7 },
+      },
+    });
+    name.anchor.set(0.5, 1);
+    const sub = new Text({
+      text: "",
+      style: {
+        fontFamily: "Inter, sans-serif",
+        fontSize: 11,
+        fill: 0xf5c451,
+        align: "center",
+        letterSpacing: 1.2,
+        dropShadow: { color: 0x000000, blur: 3, distance: 1, alpha: 0.6 },
+      },
+    });
+    sub.anchor.set(0.5, 1);
+    metropolisLabels.addChild(name, sub);
+    entry = { name, sub };
+    metropolisLabelPool[idx] = entry;
+    return entry;
+  }
+
   const groundWorld = new Graphics();
   // Street-level "city furniture" — trees, parked cars, streetlamps, hydrants,
   // benches. Lives in a dedicated Graphics so we can clear + repaint cheaply
@@ -182,6 +350,13 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // `elevators` Graphics holds the cab + shaft visuals driven by the same sim.
   const tenantDots = new Graphics();
   const elevators = new Graphics();
+  // Stress aura around overloaded elevator shafts. Drawn behind the tenant
+  // sprites so the queued gold-dots stay readable on top of the warning halo.
+  const elevatorStress = new Graphics();
+  // Sidewalk pedestrians + a sparse car flow — pure cosmetic ambient life.
+  const streetLife: StreetLifeLayer = createStreetLife();
+  // Seasonal weather particles — snow / leaves / blossoms. Stage-fixed.
+  const seasonParticles: SeasonParticleLayer = createSeasonParticles();
   let personSim: PersonSimLayer | null = null;
   const ghost = new Graphics();
   // Synergy preview during build mode: highlights involved rooms + connection lines.
@@ -201,12 +376,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // decoration in those cells (and `redrawStreetDecor()` also explicitly
   // skips occupied cells so they stay clean and avatars walking past don't
   // see floating tree-tops poking out).
-  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, rimLight, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
+  world.addChild(groundWorld, streetDecor, streetLife.container, grid, frame, roomShadows, rooms, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
 
   // Weather overlay is stage-fixed (falls across the screen regardless of pan)
   const weather = new Graphics();
   const heatOverlay = new Graphics();
-  app.stage.addChild(weather, heatOverlay);
+  app.stage.addChild(weather, heatOverlay, seasonParticles.container);
 
   // Effects layer (confetti, float text) lives at stage level — screen coords.
   const effects: Effects = createEffects(app, app.stage);
@@ -833,13 +1008,21 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const tick = opts.getClockTick();
     const stars = opts.getStars();
     const phase = dayPhase(tick);
-    for (const r of opts.state.rooms) {
-      const occ = roomOccupancy(r, tick, stars);
-      drawRoom(rooms, r, {
-        dayPhase: phase,
-        occupancy: occ.fill,
-        elapsed,
-      });
+    if (isDensityModeActive()) {
+      // Compact LOD: a single colored bar per room. No per-instance furniture,
+      // no occupancy lookups (the bar tint is purely category-driven).
+      for (const r of opts.state.rooms) {
+        drawRoomBlock(rooms, r);
+      }
+    } else {
+      for (const r of opts.state.rooms) {
+        const occ = roomOccupancy(r, tick, stars);
+        drawRoom(rooms, r, {
+          dayPhase: phase,
+          occupancy: occ.fill,
+          elapsed,
+        });
+      }
     }
     redrawFrame();
     redrawShadowsAndRim();
@@ -848,6 +1031,18 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     redrawStreetDecor();
     // Person sim depends on placed rooms — re-sync when layout changes.
     personSim?.syncRooms();
+  }
+
+  /**
+   * Density-Mode (Stack-LOD): when the camera zooms below this threshold,
+   * the per-room renderer collapses to flat category-colored bars so the
+   * full tower fits on screen and the player can read the macro structure.
+   * The user can disable this auto-switch via the Visual-Options HUD.
+   */
+  const DENSITY_ZOOM_THRESHOLD = 0.6;
+  let lastDensityActive = false;
+  function isDensityModeActive(): boolean {
+    return opts.getVisualOptions().densityMode && camera.zoom < DENSITY_ZOOM_THRESHOLD;
   }
 
   /**
@@ -860,6 +1055,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     roomShadows.clear();
     rimLight.clear();
     if (!visuals.shadows && !visuals.depth) return;
+    // Density-LOD mode swaps rooms for flat category bars; per-room shadows
+    // and rim-light would just clutter that view, so skip them entirely.
+    if (isDensityModeActive()) return;
     const phase = dayPhase(opts.getClockTick());
     // Sun horizontal position: minutes since midnight maps to angle. Noon is
     // overhead (sunDx≈0), morning sun is east (sunDx<0), evening west (sunDx>0).
@@ -1081,6 +1279,24 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
 
   // --- Keyboard pan / zoom ---
   function onKeyDown(e: KeyboardEvent) {
+    // Metropolis-View toggle. Shift+M activates the panorama; pressing it
+    // again or Esc returns to the stashed camera state. Skip if user is
+    // typing in an input.
+    const tgt = e.target as HTMLElement | null;
+    const inField = tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA");
+    if (!inField && e.shiftKey && (e.key === "M" || e.key === "m")) {
+      e.preventDefault();
+      toggleMetropolisView();
+      return;
+    }
+    if (!inField && e.key === "Escape" && metropolisActive) {
+      e.preventDefault();
+      toggleMetropolisView();
+      return;
+    }
+    // While metropolis-view is active, swallow regular pan/zoom — the player
+    // is in a "snapshot" mode and shouldn't be able to drift away.
+    if (metropolisActive) return;
     const step = 60;
     if (e.key === "ArrowLeft" || e.key === "a") camera.x += step;
     else if (e.key === "ArrowRight" || e.key === "d") camera.x -= step;
@@ -1096,6 +1312,43 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     applyCamera();
   }
   window.addEventListener("keydown", onKeyDown);
+
+  function toggleMetropolisView() {
+    if (!metropolisActive) {
+      // Enter: stash camera, set focus to "centered on player tower at the
+      // street horizon" so the easing target frames the city. The label pass
+      // happens in the ticker; the world's zoom is also lerped there.
+      metropolisStashedCamera = { x: camera.x, y: camera.y, zoom: camera.zoom };
+      metropolisActive = true;
+      metropolisLayer.visible = true;
+      // Center the player tower (worldX ≈ 0 is the left edge of cell 0;
+      // the typical tower spans ~30 cells, so the center is ~15 cells in).
+      // Use a y target near the ground so the panorama reads as a city sweep
+      // rather than a sky shot.
+      const playerCenterX = CELL_PX * 15;
+      focusTarget = { x: playerCenterX, y: -FLOOR_PX * 8 };
+      zoomTarget = METROPOLIS_ZOOM;
+      opts.onMetropolisChange?.(true);
+    } else {
+      // Exit: replay the stashed camera. We force the focus target to the
+      // stash's effective world-center so the easing transitions back fluidly.
+      const stash = metropolisStashedCamera;
+      metropolisActive = false;
+      metropolisLayer.visible = false;
+      if (stash) {
+        const w = app.renderer.width;
+        const h = app.renderer.height;
+        // Derive worldX/Y from the stash and use it as the easing target.
+        // We invert the focusTarget formula so the stash position is exactly
+        // recoverable: focusTarget = ((w/2 - cam.x)/zoom, (h*0.55 - cam.y)/zoom).
+        const stashWorldX = (w / 2 - stash.x) / Math.max(0.001, stash.zoom);
+        const stashWorldY = (h * 0.55 - stash.y) / Math.max(0.001, stash.zoom);
+        focusTarget = { x: stashWorldX, y: stashWorldY };
+        zoomTarget = stash.zoom;
+      }
+      opts.onMetropolisChange?.(false);
+    }
+  }
 
   // --- Ghost preview (build mode) ---
   function redrawGhost() {
@@ -1260,9 +1513,37 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
 
   let elapsed = 0;
   let lastDayPhase = -1;
+  let lastSeason: Season | null = null;
   let focusTarget: { x: number; y: number } | null = null;
   /** Briefly ring the selected room if the pan was skipped because it was in view. */
   let pulseMarker: { x: number; y: number; expires: number } | null = null;
+
+  // --- Metropolis-View ---
+  // Temporary "panorama" camera mode (Shift+M) — zooms out to ~0.3 and pans
+  // to frame the player tower + all rivals, with floating labels above each.
+  // Stores the camera state at activation so we can return to it on exit.
+  // The cinematic ease uses the same focusTarget mechanism the rest of the
+  // scene already trusts; we just additionally lerp the zoom toward
+  // METROPOLIS_ZOOM (no need for a separate animation system).
+  let metropolisActive = false;
+  let metropolisStashedCamera: { x: number; y: number; zoom: number } | null = null;
+  /**
+   * Optional zoom to ease toward, alongside `focusTarget`. Set when entering
+   * or leaving metropolis-view; cleared when within ~1% of the target.
+   */
+  let zoomTarget: number | null = null;
+  /** Target zoom while metropolis-view is active (0..1, lower = wider). */
+  const METROPOLIS_ZOOM = 0.3;
+  // MiniStackMap throttle book-keeping. We don't want to fire reactivity 60x/s.
+  let lastCameraReport = -1000;
+  let lastReportedMinFloor = Number.NaN;
+  let lastReportedMaxFloor = Number.NaN;
+  // Elevator-stress book-keeping: per-shaft sustained-overload start tick and
+  // last-warning tick (in sim-minutes from `getClockTick()`). The warning
+  // fires only after 5 sim-minutes of >= 8 waiters, with a 30 sim-minute
+  // cool-down so a long rush-hour doesn't spam the player.
+  const stressOverloadSinceTick = new Map<string, number>();
+  const stressLastWarnTick = new Map<string, number>();
 
   // --- Per-frame redraw caches ---
   // Mood overlay only depends on persons + rooms + toggle. Cache and only
@@ -1281,25 +1562,26 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // sims requested floors, not because of cosmetic bobbing. Drawing happens
   // inside `personSim.tick()` into the `elevators` Graphics.
 
-  function retintForDay(phase: number) {
+  function retintForDay(phase: number, season: Season = "autumn") {
     // Phase 0 = night (what we built), 1 = day. Tint stage by drawing over sky
     // with a day-blue overlay at alpha = phase.
     // We overlay on the sky graphics directly — redraw a translucent layer.
-    // For perf, only redraw when phase crossed a threshold (every 0.02).
+    // For perf, only redraw when phase or season crossed a threshold.
     sky.clear();
+    const palette = SEASON_SKY[season];
     // Night sky baseline
     const bands = 160;
     for (let i = 0; i < bands; i++) {
       const t = i / (bands - 1);
       const e = Math.pow(t, 0.8);
-      // Night colors
-      let rr = lerp(0x06, 0x2c, e);
-      let gg = lerp(0x09, 0x22, e);
-      let bb = lerp(0x1c, 0x48, e);
-      // Day colors
-      const dR = lerp(0x6a, 0xc8, e);
-      const dG = lerp(0x9a, 0xdc, e);
-      const dB = lerp(0xc8, 0xf0, e);
+      // Night colors per season (top → horizon).
+      let rr = lerp(palette.nightTop[0], palette.nightHorizon[0], e);
+      let gg = lerp(palette.nightTop[1], palette.nightHorizon[1], e);
+      let bb = lerp(palette.nightTop[2], palette.nightHorizon[2], e);
+      // Day colors per season (top → horizon).
+      const dR = lerp(palette.dayTop[0], palette.dayHorizon[0], e);
+      const dG = lerp(palette.dayTop[1], palette.dayHorizon[1], e);
+      const dB = lerp(palette.dayTop[2], palette.dayHorizon[2], e);
       rr = lerp(rr, dR, phase);
       gg = lerp(gg, dG, phase);
       bb = lerp(bb, dB, phase);
@@ -1368,13 +1650,13 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       sky.circle(sunX, sunY, moonR * 1.3).fill({ color: 0xfff0c0, alpha: 0.95 * sunAlpha });
     }
 
-    // Warm horizon glow — stronger at dawn/dusk
+    // Warm horizon glow — stronger at dawn/dusk; season-tinted.
     const duskBoost = 4 * phase * (1 - phase);
     for (let i = 0; i < 24; i++) {
       const t = i / 23;
       sky
         .rect(0, horizonScreenY - 40 * t, vw, 3)
-        .fill({ color: 0xf5a050, alpha: (0.04 + 0.08 * duskBoost) * (1 - t) });
+        .fill({ color: palette.glow, alpha: (0.04 + 0.08 * duskBoost) * (1 - t) });
     }
   }
 
@@ -1462,6 +1744,94 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   function redrawTenantDots() {
     if (!personSim) return;
     personSim.tick(app.ticker.deltaMS, elapsed, opts.getClockTick());
+  }
+
+  /**
+   * Stress aura around overloaded elevator shafts. The thresholds are tuned
+   * to read at the edge of the player's peripheral vision — a soft amber halo
+   * for "watch this", an angry red halo + pulsing ring for "you have a real
+   * bottleneck". Drawn into a dedicated Graphics that lives in world-space
+   * behind tenant sprites so the queued gold-dots stay readable on top.
+   */
+  function redrawElevatorStress() {
+    elevatorStress.clear();
+    if (!personSim) return;
+    const pressures = personSim.getShaftPressure();
+    const tick = opts.getClockTick();
+    for (const sp of pressures) {
+      if (sp.waiting < 4) {
+        // Clear sustained-overload tracking so we re-arm after the rush dies.
+        stressOverloadSinceTick.delete(sp.id);
+        continue;
+      }
+      const cx = sp.shaftX * CELL_PX + CELL_PX / 2;
+      const lowY = -sp.lowFloor * FLOOR_PX;
+      const highY = -(sp.highFloor + 1) * FLOOR_PX;
+      const top = Math.min(lowY, highY);
+      const height = Math.abs(lowY - highY);
+      // Color + intensity ramp: amber 4..7, red 8..11, alarm-red 12+.
+      let color = 0xffae5a;
+      let baseAlpha = 0.18;
+      if (sp.waiting >= 12) { color = 0xff5050; baseAlpha = 0.36; }
+      else if (sp.waiting >= 8) { color = 0xff7a3a; baseAlpha = 0.28; }
+      const pulse = sp.waiting >= 8
+        ? 0.5 + 0.5 * Math.sin(elapsed * 0.0048)
+        : 0.7 + 0.3 * Math.sin(elapsed * 0.003);
+      const alpha = baseAlpha * pulse;
+      // Fat soft halo (rounded rect spanning the shaft's vertical run).
+      const padX = 14;
+      elevatorStress
+        .roundRect(cx - CELL_PX / 2 - padX, top - 6, CELL_PX + 2 * padX, height + 12, 8)
+        .fill({ color, alpha: alpha * 0.5 });
+      elevatorStress
+        .roundRect(cx - CELL_PX / 2 - padX / 2, top - 3, CELL_PX + padX, height + 6, 6)
+        .fill({ color, alpha: alpha * 0.7 });
+      // Pulsing edge ring at >= 8 waiters — tight stroke around the shaft column.
+      if (sp.waiting >= 8) {
+        elevatorStress
+          .roundRect(cx - CELL_PX / 2 - 3, top, CELL_PX + 6, height, 4)
+          .stroke({ color, alpha: Math.min(0.95, alpha * 1.6), width: 1.5 });
+      }
+      // Sweat-drop icons over the most-loaded floor at >= 12 waiters.
+      if (sp.waiting >= 12) {
+        let worstFloor = sp.lowFloor;
+        let worstCount = 0;
+        for (const [f, c] of sp.byFloor) {
+          if (c > worstCount) { worstCount = c; worstFloor = f; }
+        }
+        const dropY = -worstFloor * FLOOR_PX - FLOOR_PX - 4;
+        const wob = Math.sin(elapsed * 0.006) * 1.5;
+        for (let i = 0; i < 3; i++) {
+          const dx = (i - 1) * 4;
+          elevatorStress
+            .ellipse(cx + dx + wob * (i % 2 ? -1 : 1), dropY - i, 1.6, 2.4)
+            .fill({ color: 0xc6e8ff, alpha: 0.85 });
+        }
+      }
+      // Sustained-overload toast: only at >= 8, after 5 sim-minutes, with
+      // 30 sim-minute cool-down per shaft.
+      if (sp.waiting >= 8) {
+        const since = stressOverloadSinceTick.get(sp.id);
+        if (since === undefined) {
+          stressOverloadSinceTick.set(sp.id, tick);
+        } else if (tick - since >= 5) {
+          const lastWarn = stressLastWarnTick.get(sp.id) ?? -Infinity;
+          if (tick - lastWarn >= 30) {
+            stressLastWarnTick.set(sp.id, tick);
+            const floorLabel = sp.byFloor.size === 1
+              ? `Etage ${[...sp.byFloor.keys()][0]! + 1}`
+              : `Schacht bei x=${sp.shaftX}`;
+            opts.onShaftCongestion?.({
+              shaftX: sp.shaftX,
+              waiting: sp.waiting,
+              floorLabel,
+            });
+          }
+        }
+      } else {
+        stressOverloadSinceTick.delete(sp.id);
+      }
+    }
   }
 
   /**
@@ -1695,6 +2065,32 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     redrawGhost();
     // PersonSim writes both the cab visuals and the avatars in one step.
     redrawTenantDots();
+    // Must run AFTER redrawTenantDots so we read the latest queue snapshot.
+    redrawElevatorStress();
+    // Cosmetic ambient life — sidewalk pedestrians + a sparse car flow.
+    {
+      const w = app.renderer.width;
+      const minX = (0 - camera.x) / camera.zoom;
+      const maxX = (w - camera.x) / camera.zoom;
+      streetLife.update({
+        deltaMs,
+        elapsed,
+        viewMinX: minX,
+        viewMaxX: maxX,
+        dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
+      });
+    }
+    // Seasonal weather particles — snow / leaves / blossoms based on the
+    // current sim-tick. setSeason() short-circuits when nothing changed.
+    {
+      const season = getSeason(opts.getClockTick());
+      seasonParticles.setSeason(season);
+      seasonParticles.update({
+        deltaMs,
+        viewportW: app.renderer.width,
+        viewportH: app.renderer.height,
+      });
+    }
     redrawEventOverlay();
     redrawMoodOverlay();
     redrawFire();
@@ -1722,6 +2118,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // render into the parallax mid-layer. Cheap recompute; full re-render of
     // their silhouettes runs only when something changed.
     const visuals = opts.getVisualOptions();
+    let metropolisRivals: RivalTower[] = [];
     if (visuals.rivals) {
       const rivals = getRivals(opts.state.seed, opts.getClockTick(), opts.getStars());
       rivalsLayer.container.visible = true;
@@ -1737,8 +2134,87 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         showLabels: visuals.rivalLabels,
       });
       opts.onRivalsUpdate?.(rivals);
+      metropolisRivals = rivals;
     } else {
       rivalsLayer.container.visible = false;
+    }
+
+    // Metropolis-View labels — small overlays above each tower in the
+    // panorama. Recomputed every frame because the camera is still easing,
+    // but it's cheap (≤ 5 anchors). Placement formulas mirror the rivals
+    // layer and the world-to-screen transform exactly so the labels stay
+    // glued to their towers throughout the zoom-out.
+    if (metropolisActive) {
+      const w = app.renderer.width;
+      // --- Frame ---
+      // Soft inner border tints the screen edges so the panorama reads as a
+      // distinct "snapshot" mode without obscuring the city.
+      metropolisFrame.clear();
+      const h = app.renderer.height;
+      metropolisFrame.rect(0, 0, w, h).stroke({ color: 0xf5c451, width: 2, alpha: 0.45 });
+      metropolisFrame.rect(0, 0, w, 4).fill({ color: 0xf5c451, alpha: 0.15 });
+      metropolisFrame.rect(0, h - 4, w, 4).fill({ color: 0xf5c451, alpha: 0.15 });
+      metropolisHint.x = w / 2;
+      metropolisHint.y = 18;
+      metropolisHint.visible = true;
+
+      // --- Player tower label ---
+      // The world's anchor for the tower is roughly cell-15 horizontally;
+      // we compute the screen position via the same camera transform applied
+      // to the world container.
+      const playerWorldX = CELL_PX * 15;
+      const playerScreenX = playerWorldX * camera.zoom + camera.x;
+      // Vertical anchor: float just above the player tower's roof. Tower
+      // height = highest occupied floor + 1 (use rooms list).
+      let topFloor = 0;
+      for (const r of opts.state.rooms) {
+        if (r.floor + 1 > topFloor) topFloor = r.floor + 1;
+      }
+      const playerTopWorldY = -(topFloor + 1) * FLOOR_PX;
+      const playerScreenY = playerTopWorldY * camera.zoom + camera.y;
+      const playerLabel = ensureMetropolisLabel(0);
+      playerLabel.name.text = "Dein Turm";
+      playerLabel.sub.text = "★".repeat(opts.getStars());
+      playerLabel.name.x = playerScreenX;
+      playerLabel.name.y = playerScreenY - 18;
+      playerLabel.sub.x = playerScreenX;
+      playerLabel.sub.y = playerScreenY - 4;
+      playerLabel.name.visible = true;
+      playerLabel.sub.visible = true;
+
+      // --- Rival labels ---
+      // Mirror the placement math from `createRivalsLayer.update()` so the
+      // label sits dead center above each silhouette.
+      const RIVAL_FLOOR_PX = 8;
+      for (let i = 0; i < metropolisRivals.length; i++) {
+        const rival = metropolisRivals[i]!;
+        const baseY = horizonScreenY + 36 + (camera.y - horizonScreenY) * 0.97;
+        const towerH = rival.floors * RIVAL_FLOOR_PX;
+        const anchorPx = rival.anchorX * w;
+        const x = anchorPx + ((camera.x * 0.18) % w) - w * 0.5 + rival.width / 2;
+        const y = baseY - towerH - (rival.growth > 0.78 ? 36 : rival.growth > 0.55 ? 26 : 12);
+        const label = ensureMetropolisLabel(i + 1);
+        const stars = rival.growth >= 0.85 ? 5
+          : rival.growth >= 0.65 ? 4
+          : rival.growth >= 0.40 ? 3
+          : rival.growth >= 0.18 ? 2
+          : 1;
+        label.name.text = rival.name;
+        label.sub.text = "★".repeat(stars);
+        label.name.x = x;
+        label.name.y = y - 12;
+        label.sub.x = x;
+        label.sub.y = y + 2;
+        label.name.visible = true;
+        label.sub.visible = true;
+      }
+      // Hide unused pool entries (e.g. when rivals visual-toggle is off mid-view).
+      for (let i = metropolisRivals.length + 1; i < metropolisLabelPool.length; i++) {
+        const entry = metropolisLabelPool[i];
+        if (!entry) continue;
+        entry.name.visible = false;
+        entry.sub.visible = false;
+      }
     }
 
     // Ephemeral pulse ring on its own layer — cleared every frame so the
@@ -1760,17 +2236,29 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       }
     }
 
-    // Smoothly ease camera toward focusTarget if set.
-    if (focusTarget) {
+    // Smoothly ease camera toward focusTarget if set. When `zoomTarget` is
+    // also set (metropolis-view), ease it on the same curve so position and
+    // scale arrive together rather than racing.
+    if (focusTarget || zoomTarget !== null) {
       const w = app.renderer.width;
       const h = app.renderer.height;
-      const desiredX = w / 2 - focusTarget.x * camera.zoom;
-      const desiredY = h * 0.55 - focusTarget.y * camera.zoom;
-      const dx = desiredX - camera.x;
-      const dy = desiredY - camera.y;
-      camera.x += dx * 0.08;
-      camera.y += dy * 0.08;
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) focusTarget = null;
+      if (zoomTarget !== null) {
+        const dz = zoomTarget - camera.zoom;
+        camera.zoom += dz * 0.08;
+        if (Math.abs(dz) < 0.005) {
+          camera.zoom = zoomTarget;
+          zoomTarget = null;
+        }
+      }
+      if (focusTarget) {
+        const desiredX = w / 2 - focusTarget.x * camera.zoom;
+        const desiredY = h * 0.55 - focusTarget.y * camera.zoom;
+        const dx = desiredX - camera.x;
+        const dy = desiredY - camera.y;
+        camera.x += dx * 0.08;
+        camera.y += dy * 0.08;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && zoomTarget === null) focusTarget = null;
+      }
       clampCamera();
       applyCamera();
     }
@@ -1804,13 +2292,35 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // graphics ops per day). 0.06 cuts that ~4× while still feeling smooth
     // because the sky/sun motion is also gradient-interpolated.
     const phase = dayPhase(opts.getClockTick());
-    if (Math.abs(phase - lastDayPhase) > 0.06) {
+    const currentSeason = getSeason(opts.getClockTick());
+    const seasonChanged = currentSeason !== lastSeason;
+    if (Math.abs(phase - lastDayPhase) > 0.06 || seasonChanged) {
       lastDayPhase = phase;
-      retintForDay(phase);
+      lastSeason = currentSeason;
+      retintForDay(phase, currentSeason);
       setSkylineMood(phase);
       // Interior lit-state and shadow direction depend on dayPhase, so refresh
       // both when the sun moves a meaningful amount.
       redrawRooms();
+    }
+
+    // Stack-Density-LOD: redraw rooms whenever we cross the zoom threshold
+    // in either direction so the bar↔detail swap is immediate. Also hide
+    // the person-dot and elevator-cab layers in density mode — they'd be
+    // sub-pixel anyway and confuse the macro view.
+    {
+      const densityNow = isDensityModeActive();
+      if (densityNow !== lastDensityActive) {
+        lastDensityActive = densityNow;
+        tenantDots.visible = !densityNow;
+        elevators.visible = !densityNow;
+        elevatorStress.visible = !densityNow;
+        synergyHints.visible = !densityNow;
+        synergyLabels.visible = !densityNow;
+        floorLabels.visible = !densityNow;
+        redrawRooms();
+        opts.onDensityChange?.(densityNow);
+      }
     }
 
     // Animate background windows (flicker) — only lit at night. During the
@@ -1850,6 +2360,29 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       nearWindowsGfx.clear();
       skylineWindowsClearedAtDay = true;
     }
+
+    // Camera viewport report for the MiniStackMap. Convert the visible
+    // screen-space rectangle into floor-space using the inverse of
+    // `screenY = worldY * zoom + camera.y` and `worldY = -floor * FLOOR_PX`.
+    // Throttle to ~10Hz: the mini-map only needs coarse updates and Vue
+    // reactivity is wasted on per-frame churn.
+    if (opts.onCameraView) {
+      const now = elapsed;
+      if (now - lastCameraReport > 100) {
+        lastCameraReport = now;
+        const h = app.renderer.height;
+        // floorAtScreenY = (camera.y - screenY) / (zoom * FLOOR_PX)
+        const topFloor = camera.y / (camera.zoom * FLOOR_PX);
+        const bottomFloor = (camera.y - h) / (camera.zoom * FLOOR_PX);
+        const minF = Math.min(topFloor, bottomFloor);
+        const maxF = Math.max(topFloor, bottomFloor);
+        if (Math.abs(minF - lastReportedMinFloor) > 0.05 || Math.abs(maxF - lastReportedMaxFloor) > 0.05) {
+          lastReportedMinFloor = minF;
+          lastReportedMaxFloor = maxF;
+          opts.onCameraView({ minFloor: minF, maxFloor: maxF });
+        }
+      }
+    }
   };
   app.ticker.add(tickerFn);
 
@@ -1870,6 +2403,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       const maxY = (h - camera.y) / camera.zoom;
       return { minX, maxX, minY, maxY };
     },
+    getCameraZoom: () => camera.zoom,
   });
   redrawRooms();
   applyCamera();
@@ -1909,6 +2443,15 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         horizonY: horizonScreenY,
       });
     },
+    captureFrame: async () => {
+      // Force a render pass before extracting so any in-flight ticker work
+      // (e.g. just-placed rooms, just-fired effects) is visible in the snap.
+      app.renderer.render(app.stage);
+      return await app.renderer.extract.base64({
+        target: app.stage,
+        format: "png",
+      });
+    },
     focusWorld: (worldX: number, worldY: number) => {
       // Only pan if the target is actually off-screen. Avoid a theatrical
       // lurch when the thing is already visible.
@@ -1926,6 +2469,18 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       if (!inView) focusTarget = { x: worldX, y: worldY };
       else pulseMarker = { x: worldX, y: worldY, expires: elapsed + 900 };
     },
+    focusFloor: (floor: number) => {
+      // Vertical-only pan: keep the camera's current x-translation and only
+      // move y. We do this by deriving the worldX that the camera is
+      // currently centered on (worldX = (w/2 - camera.x) / camera.zoom)
+      // and using it as the focus target. That way clicking a floor in the
+      // MiniStackMap doesn't yank the player back to the tower's center
+      // when they were panned aside to inspect something.
+      const w = app.renderer.width;
+      const currentWorldX = (w / 2 - camera.x) / camera.zoom;
+      focusTarget = { x: currentWorldX, y: -(floor + 0.5) * FLOOR_PX };
+    },
+    toggleMetropolisView,
     destroy: () => {
       observer.disconnect();
       app.ticker.remove(tickerFn);
@@ -1934,6 +2489,8 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       rivalsLayer.destroy();
       facadeFx.destroy();
       fireworks.destroy();
+      streetLife.destroy();
+      seasonParticles.destroy();
       app.canvas.remove();
       app.destroy(false, { children: true });
     },

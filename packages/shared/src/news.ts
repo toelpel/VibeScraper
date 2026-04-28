@@ -107,6 +107,27 @@ const TEMPLATES: Record<RoomKind, string[]> = {
     "Klinik: Floor {floor} meldet Grippewelle abgeklungen.",
     "Klinik: {tenant} bekommt Auffrischungs-Impfung.",
   ],
+  "rooftop-bar": [
+    "Rooftop-Bar: Sundown-Set zieht Schlange bis Aufzug Floor {floor}.",
+    "Rooftop-Bar: Signature-Cocktail um {time} ausverkauft.",
+    "Rooftop-Bar: {tenant} chillt mit Aussicht — Selfie-Spot des Abends.",
+    "Rooftop-Bar: DJ-Wechsel um {time} — Tanzfläche füllt sich.",
+  ],
+  "yoga-studio": [
+    "Yoga: Sonnengruß-Klasse um {time} ausgebucht.",
+    "Yoga: {tenant} bleibt 20 Min länger in Savasana.",
+    "Yoga: Workshop „Yin & Klang“ auf Floor {floor} startet bald.",
+  ],
+  "podcast-studio": [
+    "Podcast: Take 7 — die Lacher hallen bis ins Treppenhaus.",
+    "Podcast: {tenant} lädt Stargast ein, NDA hin oder her.",
+    "Podcast: Folge {floor} live — Kopfhörer aufgesetzt.",
+  ],
+  "art-gallery": [
+    "Galerie: Vernissage auf Floor {floor} — Champagner schon halb leer.",
+    "Galerie: {tenant} kauft das umstrittene Hauptwerk.",
+    "Galerie: Kuratoren-Talk um {time} füllt den Raum.",
+  ],
 };
 
 function seeded(text: string, seed: number): string {

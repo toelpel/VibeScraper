@@ -1,5 +1,8 @@
 import type { PlacedRoom, TowerStars } from "./game-state.js";
+import type { Person } from "./persons.js";
+import { getRivals, type RivalTower } from "./rivals.js";
 import type { RoomKind } from "./rooms.js";
+import { getSeason, type Season } from "./time.js";
 
 /**
  * World events are short-lived, atmospheric happenings that flavor the run
@@ -25,7 +28,14 @@ export type EventKind =
   | "tax-audit"
   | "celebrity-wedding"
   | "weekend-tourism"
-  | "coffee-craze";
+  | "coffee-craze"
+  // --- Skyline-Rivalen-driven events ---
+  /** A named tenant is being courted by a rival tower (flavor toast). */
+  | "rival-poach"
+  /** A rival just had a fire/blackout — refugees boost player demand. */
+  | "rival-disaster"
+  /** A rival hit a star milestone — news-ticker only, no income effect. */
+  | "rival-milestone";
 
 export type EventSeverity = "positive" | "negative" | "neutral";
 
@@ -285,6 +295,45 @@ function isWeekendTick(tick: number): boolean {
   return day === 5 || day === 6;
 }
 
+/**
+ * Per-season weight multiplier for each event kind. Keeps storms autumn-heavy,
+ * heatwaves summer-only, blackouts a touch more likely under heat/cold stress,
+ * and lets festive boosts (food, weekend tourism) ride the right seasons.
+ * Returns 1 by default — values < 0.05 effectively block an event for that
+ * season.
+ */
+function seasonWeightBias(kind: EventKind, season: Season): number {
+  if (kind === "heatwave") {
+    return season === "summer" ? 1.6 : season === "spring" ? 0.5 : 0;
+  }
+  if (kind === "storm") {
+    if (season === "autumn") return 1.6;
+    if (season === "winter") return 1.3;
+    if (season === "spring") return 1.2;
+    return 0.6; // summer storms exist but rarer
+  }
+  if (kind === "blackout") {
+    // Cold snaps + heat waves both stress the grid.
+    return season === "winter" || season === "summer" ? 1.25 : 0.85;
+  }
+  if (kind === "flu-outbreak") {
+    return season === "winter" ? 1.6 : season === "autumn" ? 1.2 : 0.4;
+  }
+  if (kind === "food-festival") {
+    return season === "autumn" ? 1.4 : season === "summer" ? 1.2 : 1.0;
+  }
+  if (kind === "weekend-tourism") {
+    return season === "summer" ? 1.5 : season === "spring" ? 1.2 : 1.0;
+  }
+  if (kind === "art-night") {
+    return season === "winter" ? 1.3 : season === "autumn" ? 1.15 : 1.0;
+  }
+  if (kind === "viral-moment") {
+    return season === "summer" ? 1.2 : 1.0;
+  }
+  return 1;
+}
+
 /** Returns whether the template is eligible for this tick + tower state. */
 function isEligible(t: EventTemplate, tick: number, rooms: PlacedRoom[], stars: TowerStars): boolean {
   if (t.minStars && stars < t.minStars) return false;
@@ -349,19 +398,22 @@ export function maybeTriggerEvent(
   const rng = mulberry32(tick ^ 0xbabef00d);
   if (rng() > baseChance) return null;
 
-  const eligible = CATALOG.filter((t) => isEligible(t, tick, rooms, stars));
+  const season = getSeason(tick);
+  const eligible = CATALOG.filter((t) => isEligible(t, tick, rooms, stars))
+    .map((t) => ({ tpl: t, w: (t.weight ?? 1) * seasonWeightBias(t.kind, season) }))
+    .filter((e) => e.w > 0.001);
   if (eligible.length === 0) return null;
-  const totalWeight = eligible.reduce((s, t) => s + (t.weight ?? 1), 0);
+  const totalWeight = eligible.reduce((s, e) => s + e.w, 0);
   let pick = rng() * totalWeight;
   let template: EventTemplate | undefined;
-  for (const t of eligible) {
-    pick -= t.weight ?? 1;
+  for (const e of eligible) {
+    pick -= e.w;
     if (pick <= 0) {
-      template = t;
+      template = e.tpl;
       break;
     }
   }
-  if (!template) template = eligible[eligible.length - 1];
+  if (!template) template = eligible[eligible.length - 1]?.tpl;
   if (!template) return null;
 
   // Pick affected room for room-anchored events.
@@ -398,6 +450,150 @@ export function maybeTriggerEvent(
     startTick: tick,
     ...(affectedRoomId ? { affectedRoomId } : {}),
   };
+}
+
+/**
+ * Map a rival's normalized growth (0..1) to an integer star tier 1..5.
+ * Mirrors the player's progression curve so rivals "feel" comparable.
+ * Mid growth ≈ 3★, growth 0.85+ ≈ 5★ — late game the city catches up.
+ */
+function rivalStarsFromGrowth(growth: number): TowerStars {
+  if (growth >= 0.85) return 5;
+  if (growth >= 0.65) return 4;
+  if (growth >= 0.40) return 3;
+  if (growth >= 0.18) return 2;
+  return 1;
+}
+
+/**
+ * Detect whether any rival's star tier ticked up between the previous event
+ * roll (`tick - cadence`) and now. Returns the first milestone-crossing rival
+ * (we surface one per cadence — multiple rivals stairstepping together would
+ * spam the news ticker).
+ */
+function findRivalMilestone(
+  rivals: RivalTower[],
+  prevRivals: RivalTower[],
+): { rival: RivalTower; stars: TowerStars } | null {
+  if (rivals.length === 0 || prevRivals.length === 0) return null;
+  const byId = new Map(prevRivals.map((r) => [r.id, r]));
+  for (const r of rivals) {
+    const prev = byId.get(r.id);
+    if (!prev) continue;
+    const nowStars = rivalStarsFromGrowth(r.growth);
+    const prevStars = rivalStarsFromGrowth(prev.growth);
+    if (nowStars > prevStars && nowStars >= 2) {
+      return { rival: r, stars: nowStars };
+    }
+  }
+  return null;
+}
+
+/**
+ * Roll a rival-driven event. Called from the same cadence as `maybeTriggerEvent`.
+ * Rivals are derived deterministically from (seed, tick, playerStars), so we
+ * can compare "now" to the previous roll cadence to detect star milestones.
+ *
+ * Three flavors:
+ *  - `rival-milestone`: a rival crossed a star threshold (deterministic, fires
+ *    once per crossing, no income effect — ticker flavor only).
+ *  - `rival-poach`: stochastic, scales with mean rival growth and the player's
+ *    star tier. Names a real Person from the player's roster as the courted
+ *    tenant. v1: flavor only — no actual move-out (deferred to a follow-up).
+ *  - `rival-disaster`: stochastic, low chance, late-game biased. Refugees
+ *    boost the player's tower-wide income for 30 sim-min (towerMul 1.18).
+ *
+ * Probabilities: each non-milestone roll adds up to ~12% — events should feel
+ * like punctuation, not a constant siege. Milestones fire only when one
+ * actually happened, so they don't compete with the random budget.
+ */
+export function maybeTriggerRivalEvent(
+  tick: number,
+  seed: number,
+  playerStars: TowerStars,
+  persons: Person[],
+  activeCount = 0,
+): WorldEvent | null {
+  if (tick % ROLL_CADENCE_MIN !== 0 || tick === 0) return null;
+  if (activeCount >= MAX_CONCURRENT_EVENTS) return null;
+  if (!Number.isFinite(seed)) return null;
+
+  const rivals = getRivals(seed, tick, playerStars);
+  const prevRivals = getRivals(seed, Math.max(0, tick - ROLL_CADENCE_MIN), playerStars);
+  if (rivals.length === 0) return null;
+
+  // Milestone: deterministic — surface as soon as it happens.
+  const milestone = findRivalMilestone(rivals, prevRivals);
+  if (milestone) {
+    const r = milestone.rival;
+    const starGlyph = "★".repeat(milestone.stars);
+    return {
+      id: `evt-${tick}-rival-milestone`,
+      kind: "rival-milestone",
+      startTick: tick,
+      durationMin: 60,
+      title: `${r.name} erreicht ${milestone.stars}★`,
+      blurb: `${r.name} steigt auf ${starGlyph} auf — die Skyline rückt näher.`,
+      icon: "🏙",
+      incomeMul: 1.0,
+      severity: "neutral",
+    };
+  }
+
+  // Stochastic rolls (poach + disaster) need a tower-coupled gating.
+  // Mean growth proxies "how mature is the city" — at city-start nothing
+  // happens, late-game both fire reliably.
+  const meanGrowth = rivals.reduce((s, r) => s + r.growth, 0) / rivals.length;
+  if (meanGrowth < 0.18) return null;
+
+  const rng = mulberry32((tick ^ seed ^ 0xc0ffee01) >>> 0);
+
+  // Disaster: rare, satisfying — tower-wide +18% for 30 min. Late-game biased
+  // (chance scales with meanGrowth and player stars).
+  const disasterChance = Math.min(0.06, meanGrowth * 0.05 + playerStars * 0.005);
+  if (rng() < disasterChance) {
+    const stricken = rivals[Math.floor(rng() * rivals.length)]!;
+    return {
+      id: `evt-${tick}-rival-disaster`,
+      kind: "rival-disaster",
+      startTick: tick,
+      durationMin: 30,
+      title: `Notlage bei ${stricken.name}`,
+      blurb: `Brand drüben in ${stricken.name}. Refugees strömen — kurzfristig +Zuzug.`,
+      icon: "🚨",
+      incomeMul: 1.18,
+      severity: "positive",
+    };
+  }
+
+  // Poach: medium chance, requires a poach-worthy tenant (resident or
+  // employee bound to a room). Flavor-only in v1.
+  if (playerStars >= 2 && persons.length > 0) {
+    const poachChance = Math.min(0.07, meanGrowth * 0.06 + playerStars * 0.005);
+    if (rng() < poachChance) {
+      // Prefer residents (move-out story is more emotional than employee turnover).
+      const candidates = persons.filter((p) =>
+        (p.role === "resident" || p.role === "employee") && (p.homeRoomId || p.workRoomId),
+      );
+      if (candidates.length > 0) {
+        const target = candidates[Math.floor(rng() * candidates.length)]!;
+        const courter = rivals[Math.floor(rng() * rivals.length)]!;
+        return {
+          id: `evt-${tick}-rival-poach`,
+          kind: "rival-poach",
+          startTick: tick,
+          durationMin: 240,
+          title: "Abwerb-Versuch",
+          blurb: `${courter.name} umwirbt ${target.name} — bleib charmant, sonst ist sie/er weg.`,
+          icon: "💌",
+          incomeMul: 1.0,
+          severity: "neutral",
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -491,6 +687,10 @@ function roomKindLabel(kind: RoomKind): string {
     cafe: "Cafés",
     library: "Bibliothek",
     clinic: "Klinik",
+    "rooftop-bar": "Rooftop-Bars",
+    "yoga-studio": "Yoga",
+    "podcast-studio": "Podcast",
+    "art-gallery": "Galerie",
   };
   return m[kind] ?? kind;
 }

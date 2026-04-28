@@ -128,6 +128,26 @@ const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string 
     desc: "Medizinische Versorgung, Bewohner-Plus",
     category: "Service",
   },
+  "rooftop-bar": {
+    label: "Rooftop-Bar",
+    desc: "Sky-Bar mit Aussicht — abends rappelvoll",
+    category: "Entertainment",
+  },
+  "yoga-studio": {
+    label: "Yoga-Studio",
+    desc: "Sanfte Energie, ruhige Etagen",
+    category: "Amenities",
+  },
+  "podcast-studio": {
+    label: "Podcast-Studio",
+    desc: "Schalldicht, Sponsor-tauglich",
+    category: "Gewerbe",
+  },
+  "art-gallery": {
+    label: "Art-Galerie",
+    desc: "Vernissagen, Kuratoren, Cachet",
+    category: "Amenities",
+  },
 };
 
 /**
@@ -159,6 +179,10 @@ const ICON: Record<RoomKind, string> = {
   "elevator-shaft": "🛗",
   metro: "🚇",
   cathedral: "⛪",
+  "rooftop-bar": "🍸",
+  "yoga-studio": "🪷",
+  "podcast-studio": "🎙",
+  "art-gallery": "🖼",
 };
 
 const SHORT: Record<RoomKind, string> = {
@@ -185,6 +209,10 @@ const SHORT: Record<RoomKind, string> = {
   cafe: "Café",
   library: "Bibliothek",
   clinic: "Klinik",
+  "rooftop-bar": "Sky-Bar",
+  "yoga-studio": "Yoga",
+  "podcast-studio": "Podcast",
+  "art-gallery": "Galerie",
 };
 
 const byCategory = computed(() => {

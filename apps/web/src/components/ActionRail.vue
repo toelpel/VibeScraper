@@ -22,6 +22,8 @@ const ui = useUiStore();
 const audio = useAudioStore();
 const game = useGameStore();
 
+const memoryCount = computed(() => (game.state.memories ?? []).length);
+
 import { isQuestComplete, QUESTS } from "@vibescraper/shared";
 
 // Pre-compute small badge values shown on the icons.
@@ -126,6 +128,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           class="action-rail__pulse"
           :class="{ 'action-rail__pulse--loading': audio.loading }"
         ></span>
+      </button>
+    </Tooltip>
+
+    <!-- Erinnerungen -->
+    <Tooltip placement="bottom" key-hint="L">
+      <template #content>
+        <strong>Erinnerungen</strong>
+        <p>Foto-Album mit auto-generierten Schnappschüssen (Sterne, Hochzeiten, Quests) und manuellen Aufnahmen aus dem Foto-Modus (<kbd>K</kbd>).</p>
+      </template>
+      <button
+        class="action-rail__btn"
+        :class="{ 'action-rail__btn--active': ui.showAlbum }"
+        @click="ui.toggleAlbum()"
+      >
+        <span class="action-rail__icon">◰</span>
+        <span class="action-rail__label">Erinnerungen</span>
+        <span v-if="memoryCount > 0" class="action-rail__badge">{{ memoryCount }}</span>
       </button>
     </Tooltip>
 

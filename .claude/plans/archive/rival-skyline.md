@@ -1,7 +1,13 @@
 # Plan: Rival Skyline — AI-gesteuerte Nachbar-Tower
 
 ## Status
-Not started · Late-Game-Feature, braucht gute Balance; visuell stark
+**Shipped** (2026-04-28) — Rivals + Panel + Events + Metropolis-View live.
+
+### Shipped pieces
+- **Datenmodell + Growth-Sim** — `packages/shared/src/rivals.ts`: `RivalTower`, `getRivals(seed, tick, playerStars)` deterministisch, `RIVAL_NAMES` kuratiert (7 Namen), `VIBE_TINT` mit per-Vibe-Farbpalette. Renderer in `apps/web/src/pixi/skyline-rivals.ts`: per-Vibe-Window-Color-Temperatures (corporate/luxe/eco/gritty/bohemian), gestaffelte Crown-Geometrie, Scaffold + Crane-Swing während mid-growth, Top-Glow-Akzent.
+- **Skyline-Rivalen-Panel** — `apps/web/src/components/RivalsPanel.vue`: bottom-left toggle, sortierte Liste mit Vibe-Dot, Growth-Bar, Etagen + %.
+- **Rival-driven Events** (2026-04-28) — `packages/shared/src/events.ts` `EventKind` um `rival-poach` / `rival-disaster` / `rival-milestone` erweitert. `maybeTriggerRivalEvent(tick, seed, playerStars, persons, activeCount)` läuft auf der gleichen 240-min-Cadence wie reguläre Events: deterministischer Milestone-Check (Star-Schwelle bei growth 0.18/0.40/0.65/0.85), stochastischer Disaster (rare, +18% towerMul für 30 sim-min, late-game biased), stochastischer Poach (named Person als flavour, 240 sim-min Toast). Im `apps/web/src/stores/game.ts` ticker als zweiter Roll nach `maybeTriggerEvent` integriert (gleiches activeCount-Budget). `NewsTicker.vue` echo't rival-Events in den Ticker.
+- **Metropolis-View** (2026-04-28) — `apps/web/src/pixi/game-scene.ts`: Shift+M zoomed temporär auf 0.3 raus, stash't den Camera-State, easet via existing focusTarget-Mechanik + neuer `zoomTarget`-Ease. Screen-space `metropolisLayer` mit Pixi.Text-Labels (Tower-Name + Star-Glyph) über jedem Rival + dem Spieler-Turm; goldener Frame + "METROPOLIS · Esc oder Shift+M zurück"-Hint oben. Pan/Zoom-Keys werden während aktiver View geschluckt. Esc oder Shift+M kehren zur stashed Camera zurück. `useUiStore.metropolisView` mirrort den Flag für künftige HUD-Dimm-Logik. `GameScene.toggleMetropolisView()` exposed für externe Trigger. Help-Modal mit Shift+M-Eintrag.
 
 ## Goal
 Die parallax Skyline im Hintergrund wird **lebendig**: 2–3 KI-Tower wachsen über die Zeit mit, haben eigenen Charakter, konkurrieren um Tenants, und können via einem zoomed-out **Skyline-View** inspiziert werden. Spät im Spiel wird die Stadt zur **Bühne eines Vertikal-Kampfes**.

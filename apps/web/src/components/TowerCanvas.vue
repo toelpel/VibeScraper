@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { CELL_PX, FLOOR_PX, computeVibe, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
+// Used by the MiniStackMap focus watcher below.
 import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useBuildStore } from "../stores/build.js";
 import { useEffectsStore } from "../stores/effects.js";
 import { useGameStore } from "../stores/game.js";
+import { usePhotoStore } from "../stores/photo.js";
+import { useToastStore } from "../stores/toasts.js";
 import { useUiStore } from "../stores/ui.js";
 import { createGameScene, type GameScene } from "../pixi/game-scene.js";
 
@@ -11,7 +14,9 @@ const hostRef = useTemplateRef<HTMLDivElement>("host");
 const game = useGameStore();
 const build = useBuildStore();
 const ui = useUiStore();
+const toasts = useToastStore();
 const fx = useEffectsStore();
+const photo = usePhotoStore();
 let scene: GameScene | null = null;
 
 function roomAtCell(floor: number, x: number) {
@@ -69,8 +74,22 @@ onMounted(async () => {
       rivalLabels: ui.visualOptions.rivalLabels,
       mood: ui.visualOptions.mood,
       facadeFx: ui.visualOptions.facadeFx,
+      mascot: ui.visualOptions.mascot,
+      mode3d: ui.visualOptions.mode3d,
+      densityMode: ui.visualOptions.densityMode,
     }),
     onRivalsUpdate: (rivals) => ui.setRivals(rivals),
+    onCameraView: (view) => ui.setCameraView(view),
+    onDensityChange: (active) => ui.setDensityActive(active),
+    onMetropolisChange: (active) => ui.setMetropolisView(active),
+    onShaftCongestion: ({ waiting, floorLabel }) => {
+      toasts.push({
+        kind: "warn",
+        title: "Aufzugsstau",
+        message: `${waiting} Personen warten · ${floorLabel}. Mehr Schächte oder eine Express-Linie könnten helfen.`,
+        icon: "🛗",
+      });
+    },
     onHover: (floor, x) => build.setHover(floor, x),
     onPlace: (floor, x) => {
       const kind = build.selected;
@@ -111,9 +130,13 @@ onMounted(async () => {
       ui.selectRoom(room ? room.id : null);
     },
   });
+  // Bridge the Pixi capture API to the photo store so any UI can take a
+  // snapshot without reaching into the scene.
+  photo.setCapture(() => scene!.captureFrame());
 });
 
 onUnmounted(() => {
+  photo.setCapture(null);
   scene?.destroy();
   scene = null;
 });
@@ -162,6 +185,16 @@ watch(
     const centerX = room.x * CELL_PX + (spec.width * CELL_PX) / 2;
     const centerY = -(room.floor + spec.height / 2) * FLOOR_PX;
     scene.focusWorld(centerX, centerY);
+  },
+);
+
+// MiniStackMap clicked a floor — pan vertically without changing horizontal
+// framing.
+watch(
+  () => ui.floorFocusTicket,
+  () => {
+    if (!scene) return;
+    scene.focusFloor(ui.requestedFloor);
   },
 );
 </script>

@@ -1,7 +1,24 @@
 # Plan: Object-Katalog-Expansion
 
 ## Status
-Not started · gut parallelisierbar (Subagent-Kandidat), wenig Risiko
+Partially shipped (7/15) · weiter parallelisierbar
+
+## Shipped batches
+- **Batch 1 (Phase 2.8 / 2026-04-27):** `cafe`, `library`, `clinic`
+- **Batch 2 (2026-04-28):** `rooftop-bar`, `yoga-studio`, `podcast-studio`, `art-gallery` — alle vier Räume vollständig integriert: `ROOM_SPECS`, `ROOM_ECONOMY` (mit `weekendMul` und `seasonRentMultiplier`), `WEIGHTS`, `CAPACITY`, `VISITOR_KINDS`, `news`-Templates, `ROOM_CATEGORY`, `WINDOW_COLOR`, `BODY_VARIANT`, `PROFESSION_COLOR` (person-sim), bespoke 2D-Interior-Renderer (Backbar mit Bottle-Wall + Pendant-Strings für Sky-Bar; Yoga-Matten-Reihe + Altar-Kerze + Shoji-Wand für Yoga; ON-AIR-Sign + Schaumstoff-Wedges + Boom-Mics + Hosts mit Headphones für Podcast; White-Cube + Track-Lighting + drei gerahmte Werke + Pedestal-Sculpture für Galerie), Tech-Tree-Unlock-Nodes (`hos-skybar` Tier 4, `cul-yoga` Tier 2, `cul-gallery` Tier 4, `tech-podcast` Tier 3), `MiniStackMap`-Kategorisierung, `RoomDetail`/`PersonDetail`-Labels, BuildMenu-Tile (DISPLAY/ICON/SHORT).
+
+## Note (kept open)
+Plan stays open with `art-gallery` added on top of the 15-room scope (so the
+"15" is now 11 remaining + 1 added = ~ same effort). The remaining batches
+should still travel together via the `/add-room` skill.
+
+## Verbleibend (~8 Räume)
+**Wellness/Health** — `spa`, `pharmacy`
+**Food** — `ramen-shop`, `sushi-counter`, `food-hall`
+**Tech/Creative** — `esports-arena`, `makerspace`
+**Community/Living** — `daycare`, `coop-grocery`
+
+---
 
 ## Goal
 Den placeable-Object-Katalog von aktuell 18 Räumen auf ~40 erweitern. Mehr Charakter, mehr Replayability, mehr Vibe-Ausdrucksmöglichkeiten.

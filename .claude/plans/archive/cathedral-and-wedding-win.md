@@ -1,7 +1,13 @@
 # Cathedral + Hochzeits-Win-Condition
 
-**Status:** Not started
+**Status:** Shipped (2026-04-28)
 **Umfang:** M — neuer Endgame-Raum, neuer Quest-Typ, Endgame-Sequenz.
+
+## Shipped summary
+- `packages/shared/src/wedding.ts` — `WeddingState`, `findHostCathedral`, `canScheduleWedding`, `scheduleWedding`, `summarizeTower`. Konstanten WEDDING_LEAD_TIME_MIN / WEDDING_DURATION_MIN / WEDDING_GUEST_COUNT / WEDDING_PAYOUT.
+- Cathedral-Raumtyp in `rooms.ts`; in BuildMenu, RoomDetail, PersonDetail, TechTreePanel, TowerCanvas referenziert.
+- `apps/web/src/components/EndgameModal.vue` — Krone-Crest, Stat-Grid, "Weiterbauen"-CTA. Save trägt `completedAt`-Stempel.
+- Erste Hochzeit ist Win-Condition; folgende sind wiederholbar.
 
 ## Goal
 Originalgetreue 5★-End-Mechanik: Spieler bauen eine Cathedral an die Spitze ihres Towers; nach erfolgreich abgehaltener „Hochzeit" (skriptiertes Event) ist der Tower offiziell „vollendet" — mit Endgame-Bildschirm, Statistik-Übersicht und Save-Stempel.

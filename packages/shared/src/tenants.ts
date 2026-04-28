@@ -44,6 +44,10 @@ const CAPACITY: Record<RoomKind, number> = {
   cafe: 18,
   library: 16,
   clinic: 12,
+  "rooftop-bar": 36,
+  "yoga-studio": 18,
+  "podcast-studio": 4,
+  "art-gallery": 22,
 };
 
 function hashSeed(id: string): number {
@@ -90,6 +94,9 @@ const VISITOR_KINDS: ReadonlySet<RoomKind> = new Set([
   "cathedral",
   "metro",
   "rooftop-garden",
+  "rooftop-bar",
+  "yoga-studio",
+  "art-gallery",
 ]);
 
 export function totalOccupancy(

@@ -1,7 +1,16 @@
 # Mini-Stack-Map (Late-Game-Navigation)
 
-**Status:** Not started
-**Umfang:** S — neue HUD-Komponente, kleines Pixi-Mini-Canvas.
+**Status:** Shipped (2026-04-28)
+**Umfang:** S — neue HUD-Komponente.
+
+## Shipped summary
+- `apps/web/src/components/MiniStackMap.vue` — Vue + DOM-Strip (kein zweites Pixi-Canvas), 26×540 px, rechts mittig.
+- Per-Floor-Streifen eingefärbt nach dominanter Raumkategorie (residential/work/leisure/service/transport/wellness/iconic).
+- Modus-Toggle KAT/MOOD: Mood-Modus färbt Floors nach mittlerer Bewohner-Happiness (rot/gold/grün).
+- Klick + Drag entlang der Karte → `ui.requestFloorFocus(floor)` → `scene.focusFloor(...)` (vertikal-only).
+- Live-Viewport-Indikator: `useUiStore.cameraView` wird von `game-scene.ts`'s tickerFn ~10×/s gepusht (`onCameraView` callback).
+- Hidden im 3D-Modus und unter 6 Floors (Map dann redundant).
+- Slidet seitlich, wenn der Build-Menu kollabiert ist.
 
 ## Goal
 Ein 1px-pro-Stockwerk schmaler vertikaler Streifen unten rechts (oder oben rechts), der den ganzen Tower zeigt: jede Etage als 1-2px-Linie, eingefärbt nach dominanter Raumkategorie oder Mood (toggleable). Klick auf eine Floor-Linie zentriert die Kamera dorthin.

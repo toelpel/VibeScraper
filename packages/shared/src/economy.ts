@@ -3,7 +3,7 @@ import type { RoomKind } from "./rooms.js";
 import type { RoomSynergy } from "./synergies.js";
 import type { TechModifiers } from "./tech-tree.js";
 import { maintMulFor, rentMulFor } from "./tech-tree.js";
-import { hourOfDay, isWeekend } from "./time.js";
+import { getSeason, hourOfDay, isWeekend, seasonRentMultiplier } from "./time.js";
 
 /**
  * Per-room-kind economic profile:
@@ -62,6 +62,15 @@ export const ROOM_ECONOMY: Record<RoomKind, RoomEconomy> = {
   cafe: { rent: 24, maintenance: 4, activeHours: [7, 19], weekendMul: 1.15 },
   library: { rent: 14, maintenance: 4, activeHours: [9, 21], weekendMul: 1.1 },
   clinic: { rent: 28, maintenance: 6, activeHours: [8, 20], weekendMul: 0.4 },
+  // Rooftop-bar: late-night sky-bar — booms after 18:00 and on weekends.
+  "rooftop-bar": { rent: 78, maintenance: 14, activeHours: [17, 30], weekendMul: 1.55 },
+  // Yoga: morning + evening slots, weekend retreat surge.
+  "yoga-studio": { rent: 22, maintenance: 4, activeHours: [6, 22], weekendMul: 1.3 },
+  // Podcast: long active band, sponsor-driven income, mostly week-stable.
+  "podcast-studio": { rent: 32, maintenance: 5, activeHours: [9, 23], weekendMul: 0.85 },
+  // Gallery: daytime + evening vernissage; quiet on Mondays in real life but
+  // we abstract to a mild weekend uplift via tourist visits.
+  "art-gallery": { rent: 36, maintenance: 7, activeHours: [10, 21], weekendMul: 1.25 },
 };
 
 /**
@@ -99,12 +108,14 @@ export function computeIncomeForTick(
 ): number {
   const hour = hourOfDay(tick);
   const weekend = isWeekend(tick);
+  const season = getSeason(tick);
   let total = 0;
   for (const r of rooms) {
     const e = ROOM_ECONOMY[r.kind];
     const active = isActive(r.kind, hour);
     const wMul = weekend ? e.weekendMul ?? 1 : 1;
-    const baseRent = e.rent * (active ? 1 : 0.1) * wMul;
+    const seasonMul = seasonRentMultiplier(r.kind, season);
+    const baseRent = e.rent * (active ? 1 : 0.1) * wMul * seasonMul;
     const synMul = synergies && r.id ? synergies.get(r.id)?.rentMul ?? 1 : 1;
     const techRentMul = techMods ? rentMulFor(techMods, r.kind) : 1;
     const techMaintMul = techMods ? maintMulFor(techMods, r.kind) : 1;
