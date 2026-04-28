@@ -124,7 +124,11 @@ const commuteTooltip =
 <style scoped>
 .pulse-bar {
   position: absolute;
-  top: 70px;
+  /* Sits below the ClockHud (~62 px tall incl. padding) and the floating
+     Holiday-Chip (which adds ~26 px when visible). Keeping a fixed offset
+     here is safe because the holiday pill is a centered chip; the pulse-bar
+     never collides with it horizontally. */
+  top: 92px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;

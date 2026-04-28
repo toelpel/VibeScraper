@@ -57,6 +57,8 @@ export interface StreetLifeLayer {
     viewMaxX: number;
     /** 0 (deep night) .. 1 (full day). */
     dayPhase: number;
+    /** When true, pedestrians + vehicles freeze (still rendered, just static). */
+    paused?: boolean;
   }) => void;
   destroy: () => void;
 }
@@ -64,16 +66,22 @@ export interface StreetLifeLayer {
 const MAX_WALKERS = 7;
 const MAX_VEHICLES = 3;
 
-/** Sidewalk band — y in WORLD space (positive = up). The road is at y=0. */
-const SIDEWALK_Y = -2; // pixel above the ground line so they walk on the kerb
-const ROAD_Y = 8;     // below the ground line (positive Y = "below ground" since up is negative in world)
-
 /**
- * NOTE on coordinate system: in the game world, floor 0 sits at y=0 and floors
- * stack upward (negative y). The ground extends downward (positive y). We
- * want pedestrians on a band JUST above the kerb — so use a small negative y
- * for them — and vehicles on the road BELOW (small positive y).
+ * Coordinate system: floor 0's slab line is at world y=0; positive y extends
+ * DOWNWARD into the dirt (basements live at positive y). The asphalt strip
+ * rendered by groundWorld occupies y ∈ [-4, 0] with a gold kerb line at y=-1.
+ *
+ * To keep ambient agents firmly above-ground (so they don't poke into the
+ * area reserved for future basement floors / metro), we anchor:
+ *   - Pedestrians: SIDEWALK_Y = -2, feet at y=0 (touch the kerb), body and
+ *     head reach up to y≈-7. They walk on the kerb.
+ *   - Vehicles: ROAD_Y = -7. Wheels (drawn at py+5) center on y=-2, which
+ *     puts them inside the asphalt strip; body top sits at y=-8 (~8 px
+ *     above the kerb). Reads as a car on the street, never as an
+ *     underground tram in the dirt below.
  */
+const SIDEWALK_Y = -3;
+const ROAD_Y = -7;
 
 const PEDESTRIAN_SPEED_PX_MS = 0.025; // ~ 1 cell / 1.3 s
 const CAR_SPEED_PX_MS = 0.18;          // ~ 1 cell / 180 ms — feels brisk
@@ -101,6 +109,11 @@ export function createStreetLife(): StreetLifeLayer {
 
   const walkers: Walker[] = [];
   const vehicles: Vehicle[] = [];
+  // Local clock for animated visuals (emergency flasher) — only advances
+  // when the sim isn't paused. Using app.ticker's `elapsed` directly would
+  // keep the blue-red strobe blinking on a paused screen, which is exactly
+  // the contradiction the player just reported about cars.
+  let visualClock = 0;
 
   function spawnWalker(viewMinX: number, viewMaxX: number): Walker {
     const goingRight = rand() < 0.5;
@@ -143,12 +156,16 @@ export function createStreetLife(): StreetLifeLayer {
     viewMinX: number;
     viewMaxX: number;
     dayPhase: number;
+    paused?: boolean;
   }): void {
-    const { deltaMs, elapsed, viewMinX, viewMaxX, dayPhase } = params;
-    const dt = Math.min(deltaMs, 100); // safety cap on tab-resume jumps
+    const { deltaMs, viewMinX, viewMaxX, dayPhase, paused = false } = params;
+    const dt = paused ? 0 : Math.min(deltaMs, 100); // safety cap on tab-resume jumps
+    visualClock += dt;
     const margin = 120;
 
     // --- Tend population ---
+    // Spawning still runs while paused so that loading a save (or pausing
+    // mid-game) doesn't show an empty street. The agents just stand frozen.
     while (walkers.length < MAX_WALKERS) walkers.push(spawnWalker(viewMinX, viewMaxX));
     while (vehicles.length < MAX_VEHICLES) vehicles.push(spawnVehicle(viewMinX, viewMaxX));
 
@@ -231,9 +248,10 @@ export function createStreetLife(): StreetLifeLayer {
         // Taillight
         lightsGfx.circle(tailX, py + 1, 1.0).fill({ color: v.taillight, alpha: 0.85 * nightFactor });
       }
-      // Emergency flasher (always visible, even in daytime)
+      // Emergency flasher (always visible, even in daytime). Driven by the
+      // pause-aware `visualClock` so a paused game shows a frozen strobe.
       if (v.emergency) {
-        const t = (elapsed * 0.005) % 1;
+        const t = (visualClock * 0.005) % 1;
         const blueFirst = t < 0.5;
         const flashColor = blueFirst ? 0x4a8cff : 0xff4a4a;
         lightsGfx.circle(px, py - 2.5, 1.6).fill({ color: flashColor, alpha: 0.95 });

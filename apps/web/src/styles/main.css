@@ -736,15 +736,10 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   border-right: 1px solid var(--line-soft);
   font-variant-numeric: tabular-nums;
 }
-.clock-hud__day {
-  font-size: 10px;
-  color: var(--c-text-mute);
-  text-transform: uppercase;
-  letter-spacing: 0.16em;
-}
 .clock-hud__weekday {
-  color: var(--c-text);
-  margin-left: 2px;
+  color: var(--c-text-mute);
+  margin-left: 4px;
+  letter-spacing: 0.12em;
 }
 .clock-hud__weekday--weekend {
   color: var(--c-accent);
@@ -757,40 +752,60 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   letter-spacing: 0.04em;
   margin-top: 2px;
 }
-.clock-hud__season {
+.clock-hud__row {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 4px 14px;
-  border-right: 1px solid var(--line-soft);
-  font-variant-numeric: tabular-nums;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
 }
 .clock-hud__season-icon {
-  font-size: 12px;
+  font-size: 13px;
   filter: drop-shadow(0 0 6px currentColor);
+  line-height: 1;
 }
-.clock-hud__season-text {
+.clock-hud__season-icon--spring { color: #f5b0d6; }
+.clock-hud__season-icon--summer { color: #f5c451; }
+.clock-hud__season-icon--autumn { color: #e08a4a; }
+.clock-hud__season-icon--winter { color: #a0d0f5; }
+.clock-hud__date-text {
   font-size: 10px;
-  color: var(--c-text-mute);
+  color: var(--c-text);
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
 }
-.clock-hud__season--spring { color: #f5b0d6; }
-.clock-hud__season--summer { color: #f5c451; }
-.clock-hud__season--autumn { color: #e08a4a; }
-.clock-hud__season--winter { color: #a0d0f5; }
-.clock-hud__holiday {
-  font-size: 10px;
+
+/* Holiday chip — floats centered below the clock, never grows the clock-hud
+   itself. Self-pulses to read as a ceremonial banner. */
+.clock-hud-holiday {
+  position: absolute;
+  top: calc(var(--edge) + 70px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background: var(--surf-2);
+  border: 1px solid var(--gold-line-strong);
+  border-radius: var(--r-pill);
   color: var(--c-accent);
-  letter-spacing: 0.06em;
-  margin-top: 2px;
-  text-shadow: 0 0 6px rgba(245, 196, 81, 0.45);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: var(--font-body);
+  box-shadow: var(--gold-glow-soft);
+  z-index: 6;
+  pointer-events: auto;
   animation: clock-holiday-pulse 2.4s ease-in-out infinite;
+  white-space: nowrap;
+}
+.clock-hud-holiday__emoji {
+  font-size: 13px;
+  filter: drop-shadow(0 0 8px rgba(245, 196, 81, 0.6));
 }
 @keyframes clock-holiday-pulse {
-  0%, 100% { transform: scale(1); }
-  50%      { transform: scale(1.05); }
+  0%, 100% { transform: translateX(-50%) scale(1); }
+  50%      { transform: translateX(-50%) scale(1.04); }
 }
 .clock-hud__speed {
   display: flex;

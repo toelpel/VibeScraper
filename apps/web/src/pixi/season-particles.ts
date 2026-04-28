@@ -29,7 +29,13 @@ export interface SeasonParticleLayer {
   container: Container;
   /** Reset to a new season — wipes existing particles, re-seeds bounds. */
   setSeason: (season: Season) => void;
-  update: (params: { deltaMs: number; viewportW: number; viewportH: number }) => void;
+  update: (params: {
+    deltaMs: number;
+    viewportW: number;
+    viewportH: number;
+    /** When true, particles freeze in place (no fall, no respawn). */
+    paused?: boolean;
+  }) => void;
   destroy: () => void;
 }
 
@@ -122,8 +128,9 @@ export function createSeasonParticles(): SeasonParticleLayer {
     return makeSnow(false);
   }
 
-  function update(params: { deltaMs: number; viewportW: number; viewportH: number }) {
-    const dt = Math.min(params.deltaMs, 100);
+  function update(params: { deltaMs: number; viewportW: number; viewportH: number; paused?: boolean }) {
+    const paused = params.paused === true;
+    const dt = paused ? 0 : Math.min(params.deltaMs, 100);
     if (params.viewportW !== lastViewW) {
       lastViewW = params.viewportW;
     }

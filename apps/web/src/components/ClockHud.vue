@@ -55,23 +55,15 @@ function setSpeed(s: SimSpeed) {
 
 <template>
   <div class="clock-hud">
-    <div class="clock-hud__date">
-      <span class="clock-hud__day">
-        Tag {{ clockDisplay.day }}
-        <span :class="['clock-hud__weekday', { 'clock-hud__weekday--weekend': clockDisplay.weekend }]">
-          · {{ clockDisplay.weekday }}
+    <div class="clock-hud__date" :title="`Tag ${clockDisplay.day} · ${clockDisplay.seasonLabel}`">
+      <span class="clock-hud__row">
+        <span :class="`clock-hud__season-icon clock-hud__season-icon--${clockDisplay.season}`">{{ clockDisplay.seasonIcon }}</span>
+        <span class="clock-hud__date-text">
+          {{ clockDisplay.monthLabel }} {{ clockDisplay.dom }}
+          <span :class="['clock-hud__weekday', { 'clock-hud__weekday--weekend': clockDisplay.weekend }]">· {{ clockDisplay.weekday }}</span>
         </span>
       </span>
       <span class="clock-hud__time">{{ clockDisplay.time }}</span>
-    </div>
-    <div class="clock-hud__season" :class="`clock-hud__season--${clockDisplay.season}`" :title="`${clockDisplay.monthLabel} · Tag ${clockDisplay.dom} · ${clockDisplay.seasonLabel}`">
-      <span class="clock-hud__season-icon">{{ clockDisplay.seasonIcon }}</span>
-      <span class="clock-hud__season-text">
-        {{ clockDisplay.monthLabel }} · {{ clockDisplay.dom }}
-      </span>
-      <span v-if="clockDisplay.holiday" class="clock-hud__holiday" :title="clockDisplay.holiday.blurb">
-        {{ clockDisplay.holiday.emoji }} {{ clockDisplay.holiday.label }}
-      </span>
     </div>
     <div class="clock-hud__speed">
       <button
@@ -83,5 +75,11 @@ function setSpeed(s: SimSpeed) {
         {{ s.label }}
       </button>
     </div>
+  </div>
+  <!-- Holiday badge floats below the clock so it never grows the main chip's
+       height (which would otherwise clip the PulseBar). -->
+  <div v-if="clockDisplay.holiday" class="clock-hud-holiday" :title="clockDisplay.holiday.blurb">
+    <span class="clock-hud-holiday__emoji">{{ clockDisplay.holiday.emoji }}</span>
+    <span class="clock-hud-holiday__label">{{ clockDisplay.holiday.label }}</span>
   </div>
 </template>

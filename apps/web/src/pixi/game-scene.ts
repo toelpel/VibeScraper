@@ -21,6 +21,7 @@ import { createFacadeFX, type FacadeFXLayer } from "./facade-fx.js";
 import { createFireworks, type FireworksLayer } from "./fireworks.js";
 import { createPersonSim, type PersonSimLayer } from "./person-sim.js";
 import { drawRoom, drawRoomBlock, drawRoomShadow } from "./room-renderer.js";
+import { createRoomSpriteRenderer, type RoomSpriteRenderer } from "./room-sprite-renderer.js";
 import { createRivalsLayer, type RivalsLayer } from "./skyline-rivals.js";
 import { createStreetLife, type StreetLifeLayer } from "./street-life.js";
 import { createSeasonParticles, type SeasonParticleLayer } from "./season-particles.js";
@@ -129,6 +130,8 @@ export interface GameSceneOptions {
   getSelectedKind: () => RoomKind | null;
   getClockTick: () => number;
   getStars: () => TowerStars;
+  /** True while the sim is paused (clock.speed === 0) — freezes ambient agents. */
+  getIsPaused?: () => boolean;
   getActiveEventFlags: () => ActiveEventFlags;
   getVisualOptions: () => VisualOptions;
   onHover: (floor: number | null, x: number | null) => void;
@@ -339,6 +342,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const frame = new Graphics();
   const roomShadows = new Graphics(); // cast shadows under each room (drawn before rooms)
   const rooms = new Graphics();
+  // Sprite-composed per-room interiors. Each room kind that has artwork in
+  // `assets/rooms/` gets a child Container here; the Graphics-based `rooms`
+  // layer above skips those kinds so we don't double-render. Kinds without
+  // artwork keep using the legacy vector renderer.
+  const roomSprites = new Container();
+  const spriteRenderer: RoomSpriteRenderer = createRoomSpriteRenderer({ parent: roomSprites });
   const rimLight = new Graphics(); // additive directional sun/moon highlight
   rimLight.blendMode = "add";
   const roomsOverlay = new Graphics(); // blackout / VIP-pulse — cached, redrawn on flag change
@@ -376,7 +385,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // decoration in those cells (and `redrawStreetDecor()` also explicitly
   // skips occupied cells so they stay clean and avatars walking past don't
   // see floating tree-tops poking out).
-  world.addChild(groundWorld, streetDecor, streetLife.container, grid, frame, roomShadows, rooms, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
+  world.addChild(groundWorld, streetDecor, streetLife.container, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
 
   // Weather overlay is stage-fixed (falls across the screen regardless of pan)
   const weather = new Graphics();
@@ -1008,21 +1017,29 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const tick = opts.getClockTick();
     const stars = opts.getStars();
     const phase = dayPhase(tick);
+    const liveSpriteIds = new Set<string>();
     if (isDensityModeActive()) {
       // Compact LOD: a single colored bar per room. No per-instance furniture,
       // no occupancy lookups (the bar tint is purely category-driven).
+      // Sprite layer is hidden in this mode — clear all sprite nodes too.
       for (const r of opts.state.rooms) {
         drawRoomBlock(rooms, r);
       }
+      roomSprites.visible = false;
     } else {
+      roomSprites.visible = true;
       for (const r of opts.state.rooms) {
         const occ = roomOccupancy(r, tick, stars);
-        drawRoom(rooms, r, {
-          dayPhase: phase,
-          occupancy: occ.fill,
-          elapsed,
-        });
+        const ctx = { dayPhase: phase, occupancy: occ.fill, elapsed };
+        if (spriteRenderer.canRender(r.kind)) {
+          spriteRenderer.upsertRoom(r, ctx);
+          liveSpriteIds.add(r.id);
+        } else {
+          drawRoom(rooms, r, ctx);
+        }
       }
+      // Drop sprite nodes for rooms that no longer exist (demolish, kind change).
+      spriteRenderer.retain(liveSpriteIds);
     }
     redrawFrame();
     redrawShadowsAndRim();
@@ -2068,6 +2085,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // Must run AFTER redrawTenantDots so we read the latest queue snapshot.
     redrawElevatorStress();
     // Cosmetic ambient life — sidewalk pedestrians + a sparse car flow.
+    // Both ambient and seasonal weather honor the sim pause: cars and
+    // snowflakes freeze when speed=0, so the player gets a clear visual
+    // signal that "the world is on hold". Headlights / day-night tinting
+    // still react to dayPhase because dayPhase is sim-tick-derived (also
+    // frozen during pause).
+    const isPaused = opts.getIsPaused?.() === true;
     {
       const w = app.renderer.width;
       const minX = (0 - camera.x) / camera.zoom;
@@ -2078,10 +2101,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         viewMinX: minX,
         viewMaxX: maxX,
         dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
+        paused: isPaused,
       });
     }
-    // Seasonal weather particles — snow / leaves / blossoms based on the
-    // current sim-tick. setSeason() short-circuits when nothing changed.
     {
       const season = getSeason(opts.getClockTick());
       seasonParticles.setSeason(season);
@@ -2089,6 +2111,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         deltaMs,
         viewportW: app.renderer.width,
         viewportH: app.renderer.height,
+        paused: isPaused,
       });
     }
     redrawEventOverlay();
@@ -2491,6 +2514,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       fireworks.destroy();
       streetLife.destroy();
       seasonParticles.destroy();
+      spriteRenderer.destroy();
       app.canvas.remove();
       app.destroy(false, { children: true });
     },

@@ -3,6 +3,7 @@ import { CELL_PX, FLOOR_PX, computeVibe, isEventActive, ROOM_ECONOMY, ROOM_SPECS
 // Used by the MiniStackMap focus watcher below.
 import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useBuildStore } from "../stores/build.js";
+import { useClockStore } from "../stores/clock.js";
 import { useEffectsStore } from "../stores/effects.js";
 import { useGameStore } from "../stores/game.js";
 import { usePhotoStore } from "../stores/photo.js";
@@ -17,6 +18,7 @@ const ui = useUiStore();
 const toasts = useToastStore();
 const fx = useEffectsStore();
 const photo = usePhotoStore();
+const clock = useClockStore();
 let scene: GameScene | null = null;
 
 function roomAtCell(floor: number, x: number) {
@@ -37,6 +39,7 @@ onMounted(async () => {
     getSelectedKind: () => build.selected,
     getClockTick: () => game.state.tick,
     getStars: () => game.state.stars,
+    getIsPaused: () => clock.speed === 0,
     getActiveEventFlags: () => {
       const active = (game.state.events ?? []).filter((e) =>
         isEventActive(e, game.state.tick),

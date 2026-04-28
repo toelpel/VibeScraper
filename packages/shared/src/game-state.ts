@@ -83,11 +83,22 @@ export interface GameState {
 /** Soft cap on `state.memories` — the oldest non-pinned entry is dropped. */
 export const MEMORY_CAP = 24;
 
+/**
+ * New towers open on a fresh spring morning rather than at the year's
+ * literal first tick. Tick 0 maps to Spring · Erstmond · Tag 1 — which
+ * coincides with the New-Year holiday and would fire a celebration
+ * banner the moment a new game starts. Day 8 is the second Monday of
+ * spring: same season feel, no holiday, clean slate.
+ *
+ * 7 days × 24 h × 60 min/h = 10080 ticks.
+ */
+export const NEW_TOWER_START_TICK = 7 * 24 * 60;
+
 export function createInitialState(seed: number = Date.now()): GameState {
   return {
     schemaVersion: 5,
     seed,
-    tick: 0,
+    tick: NEW_TOWER_START_TICK,
     stars: 1,
     cash: 1_000_000,
     rooms: [
