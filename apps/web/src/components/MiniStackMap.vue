@@ -1,16 +1,18 @@
 <script setup lang="ts">
 /**
  * MiniStackMap — a permanent vertical "x-ray" of the tower, anchored on the
- * right edge under the ActionRail. Each floor is rendered as a thin colored
- * stripe (color = dominant room category on that floor), and a gold viewport
- * indicator tracks the camera's current vertical framing.
+ * LEFT edge between StatusBar (top-left) and NewsTicker (bottom-left). The
+ * right edge is reserved for the BuildMenu rail + Demand/Events stack; this
+ * placement avoids the overlap that sat on top of those panels on 1080p
+ * laptops. Each floor is rendered as a thin colored stripe (dominant room
+ * category) with a gold viewport indicator tracking the camera.
  *
  * Click any floor to pan the main camera there. Drag along the strip for
  * continuous scrolling. Hidden when there are too few floors to bother
  * (≤ 6).
  */
 import { ROOM_SPECS, roomMeanHappiness, type RoomKind } from "@vibescraper/shared";
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
 
@@ -145,15 +147,25 @@ const rows = computed<FloorRow[]>(() => {
   return result;
 });
 
-// Layout: a viewport ~600px tall, scaled to fit the rows. We compute pixel
-// height per floor so the viewport indicator math is straightforward.
-const STRIP_H = 540;
+// Layout: strip width is fixed; height adapts to viewport so the map never
+// crashes into StatusBar above or NewsTicker below at narrow heights
+// (e.g. 768p laptops). Clamped to [280, 540] to avoid useless extremes.
 const STRIP_W = 26;
+const STRIP_H = ref(540);
+function recalcStripHeight() {
+  const safe = Math.max(280, Math.min(540, window.innerHeight - 220));
+  STRIP_H.value = safe;
+}
+onMounted(() => {
+  recalcStripHeight();
+  window.addEventListener("resize", recalcStripHeight);
+});
+onUnmounted(() => window.removeEventListener("resize", recalcStripHeight));
 
 const rowH = computed(() => {
   const { minF, maxF } = floorRange.value;
   const count = Math.max(1, maxF - minF);
-  return STRIP_H / count;
+  return STRIP_H.value / count;
 });
 
 const totalFloors = computed(() => Math.max(1, floorRange.value.maxF - floorRange.value.minF));
@@ -164,7 +176,7 @@ const viewportRect = computed(() => {
   // Convert floor space to strip-pixel space. Top of strip is the highest floor.
   const fromTop = (f: number) => (maxF - f) * rowH.value;
   const top = Math.max(0, fromTop(Math.min(cv.maxFloor, maxF)));
-  const bottom = Math.min(STRIP_H, fromTop(Math.max(cv.minFloor, minF)));
+  const bottom = Math.min(STRIP_H.value, fromTop(Math.max(cv.minFloor, minF)));
   return {
     y: Math.min(top, bottom),
     h: Math.max(4, Math.abs(bottom - top)),
@@ -226,21 +238,13 @@ function toggleMode() {
 </script>
 
 <template>
-  <aside v-if="visible" class="mini-map" :class="{ 'mini-map--mood': mode === 'mood', 'mini-map--build-collapsed': ui.buildMenuCollapsed }" aria-label="Mini-Stack-Karte">
+  <aside v-if="visible" class="mini-map" :class="{ 'mini-map--mood': mode === 'mood' }" aria-label="Mini-Stack-Karte">
     <button class="mini-map__mode" :title="mode === 'category' ? 'Modus: Kategorie · Klick für Stimmung' : 'Modus: Stimmung · Klick für Kategorie'" @click="toggleMode">
       {{ mode === "category" ? "KAT" : "MOOD" }}
     </button>
     <div class="mini-map__frame" :style="{ height: STRIP_H + 'px' }">
-      <!-- Floor labels overlay (sits to the left of the strip, outside its overflow clip). -->
-      <div class="mini-map__labels" :style="{ height: STRIP_H + 'px' }">
-        <span
-          v-for="f in labelFloors"
-          :key="'label-' + f"
-          class="mini-map__label"
-          :class="{ 'mini-map__label--ground': f === 0 }"
-          :style="{ top: fromTopPx(f) + 'px' }"
-        >{{ f === 0 ? "EG" : f }}</span>
-      </div>
+      <!-- On the left edge, the strip hugs the screen border and the labels
+           sit to its RIGHT (toward the canvas) so they never get clipped. -->
       <div
         class="mini-map__strip"
         :style="{ height: STRIP_H + 'px', width: STRIP_W + 'px' }"
@@ -264,6 +268,15 @@ function toggleMode() {
           :style="{ top: viewportRect.y + 'px', height: viewportRect.h + 'px', width: STRIP_W + 'px' }"
         ></div>
       </div>
+      <div class="mini-map__labels" :style="{ height: STRIP_H + 'px' }">
+        <span
+          v-for="f in labelFloors"
+          :key="'label-' + f"
+          class="mini-map__label"
+          :class="{ 'mini-map__label--ground': f === 0 }"
+          :style="{ top: fromTopPx(f) + 'px' }"
+        >{{ f === 0 ? "EG" : f }}</span>
+      </div>
     </div>
   </aside>
 </template>
@@ -271,13 +284,11 @@ function toggleMode() {
 <style scoped>
 .mini-map {
   position: absolute;
-  /* Sits to the LEFT of the build menu. The build menu's expanded width is
-     ~208 px and its collapsed rail is 38 px — we sit clear of either. The
-     parent `.app-shell--build-collapsed` toggle slides us closer when the
-     rail is in collapsed mode (transition handled by the rule below). */
-  right: 240px;
+  /* Anchored on the LEFT edge, vertically centered. The right side is
+     reserved for the BuildMenu rail + Demand/Events stack, so panels there
+     never collide with the navigator. Height clamps to viewport in JS. */
+  left: var(--edge);
   top: 50%;
-  transition: right 220ms cubic-bezier(0.22, 1, 0.36, 1);
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
@@ -293,12 +304,6 @@ function toggleMode() {
   z-index: 5;
   user-select: none;
   font-variant-numeric: tabular-nums;
-}
-/* When the build-menu is collapsed to its slim rail, slide the mini-map
-   right so we don't waste horizontal space. The class is mirrored on the
-   mini-map host via `ui.buildMenuCollapsed`. */
-.mini-map--build-collapsed {
-  right: 70px;
 }
 .mini-map__mode {
   font-size: 8px;
@@ -363,7 +368,9 @@ function toggleMode() {
 }
 .mini-map__label {
   position: absolute;
-  right: 0;
+  /* Now sits to the RIGHT of the strip (toward the canvas), so labels
+     never end up off-screen on the left edge. */
+  left: 0;
   font-size: 8px;
   font-family: var(--font-mono, monospace);
   letter-spacing: 0.04em;

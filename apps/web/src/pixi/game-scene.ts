@@ -15,7 +15,7 @@ import {
   type TowerStars,
   type Vibe,
 } from "@vibescraper/shared";
-import { Application, Container, Graphics, Text, type FederatedPointerEvent } from "pixi.js";
+import { Application, BlurFilter, Container, Graphics, Text, type FederatedPointerEvent } from "pixi.js";
 import { createEffects, type Effects } from "./effects.js";
 import { createFacadeFX, type FacadeFXLayer } from "./facade-fx.js";
 import { createFireworks, type FireworksLayer } from "./fireworks.js";
@@ -347,6 +347,13 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // layer above skips those kinds so we don't double-render. Kinds without
   // artwork keep using the legacy vector renderer.
   const roomSprites = new Container();
+  // Atmospheric softening at very high zoom: PixelLab assets have crisp
+  // pixel-art outlines that, when upscaled 4-6×, read as "stamped on top of"
+  // the soft-rendered parallax background. A tiny blur filter knocks the
+  // edges back so the sprites integrate. Strength is updated per redraw
+  // based on camera zoom (0 below ~3×, ramps to ~0.55 at MAX_ZOOM=6).
+  const roomSpriteBlur = new BlurFilter({ strength: 0, quality: 2 });
+  roomSprites.filters = [roomSpriteBlur];
   const spriteRenderer: RoomSpriteRenderer = createRoomSpriteRenderer({ parent: roomSprites });
   const rimLight = new Graphics(); // additive directional sun/moon highlight
   rimLight.blendMode = "add";
@@ -385,7 +392,14 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // decoration in those cells (and `redrawStreetDecor()` also explicitly
   // skips occupied cells so they stay clean and avatars walking past don't
   // see floating tree-tops poking out).
-  world.addChild(groundWorld, streetDecor, streetLife.container, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
+  // streetLife (moving cars + walkers) sits ABOVE rooms/roomSprites and
+  // tower-internal visuals so vehicles read as driving "in front of" the
+  // building plane — without this they ducked behind the lobby facade.
+  // streetDecor stays below rooms (intentional: a placed room occludes
+  // lampposts/trees in its footprint). Effects (smoke, fire, ghost preview,
+  // floor labels) still render on top of streetLife so a fire's smoke etc.
+  // remain visible above passing cars.
+  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, streetLife.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
 
   // Weather overlay is stage-fixed (falls across the screen regardless of pan)
   const weather = new Graphics();
@@ -1040,6 +1054,13 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       }
       // Drop sprite nodes for rooms that no longer exist (demolish, kind change).
       spriteRenderer.retain(liveSpriteIds);
+      // Zoom-driven atmospheric blur: 0 strength below ~3× zoom (sprites read
+      // crisp at typical play zooms), then linearly ramp toward 0.55 as we
+      // approach MAX_ZOOM. The 3× threshold matches the inflection point
+      // where pixel-art outlines start dominating screen-space and feel
+      // "stamped on" relative to the soft parallax skyline.
+      const z = camera.zoom;
+      roomSpriteBlur.strength = z <= 3 ? 0 : Math.min(0.55, (z - 3) * 0.18);
     }
     redrawFrame();
     redrawShadowsAndRim();
@@ -1192,7 +1213,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       .fill({ color: 0x4a5178, alpha: wallAlpha });
   }
 
-  // --- Input: pan via drag, zoom via wheel, place via click ---
+  // --- Input: pan via drag, zoom via wheel/pinch, place via click ---
+  // Touch support: a single finger drags-to-pan or taps-to-place exactly
+  // like a left-click. Two fingers pinch-zoom around their midpoint AND
+  // pan via that midpoint, matching the desktop "wheel zooms toward cursor"
+  // feel. We track active pointers by id so two-finger gestures don't
+  // get confused with rapid tap sequences.
   app.stage.eventMode = "static";
   app.stage.hitArea = app.screen;
 
@@ -1200,8 +1226,49 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   let dragStart = { x: 0, y: 0 };
   let camStart = { x: 0, y: 0 };
   let pointerScreen = { x: 0, y: 0 };
+  /** Suppresses the trailing pointerup tap-action after a multi-touch gesture. */
+  let suppressTapUntilAllUp = false;
+  /**
+   * Active touch pointers (mouse pointers are ignored here — they go through
+   * the normal click path). When ≥2 are active, single-finger drag is paused
+   * and pinch-zoom takes over.
+   */
+  const touches = new Map<number, { x: number; y: number }>();
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  let pinchStartMid = { x: 0, y: 0 };
+  let pinchStartCam = { x: 0, y: 0 };
+
+  function pinchMid() {
+    const [a, b] = Array.from(touches.values());
+    if (!a || !b) return { x: 0, y: 0 };
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+  function pinchDist() {
+    const [a, b] = Array.from(touches.values());
+    if (!a || !b) return 0;
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
 
   function onPointerDown(ev: FederatedPointerEvent) {
+    // Track touch pointers so we can detect 2-finger pinch.
+    if (ev.pointerType === "touch") {
+      touches.set(ev.pointerId, { x: ev.global.x, y: ev.global.y });
+      if (touches.size === 2) {
+        // Second finger landed — start a pinch and cancel any in-flight
+        // single-finger pan. The first tap-action is also cancelled because
+        // the user's intent is clearly "zoom", not "place a room".
+        dragging = false;
+        suppressTapUntilAllUp = true;
+        pinchStartDist = pinchDist();
+        pinchStartZoom = camera.zoom;
+        pinchStartMid = pinchMid();
+        pinchStartCam = { x: camera.x, y: camera.y };
+        return;
+      }
+      if (touches.size > 2) return; // ignore extra fingers
+    }
+
     // Right-click: demolish room under cursor (if any), else pan.
     if (ev.button === 2) {
       const cell = screenToCell(ev.global.x, ev.global.y);
@@ -1220,25 +1287,91 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       camStart = { x: camera.x, y: camera.y };
       return;
     }
-    // Left click: if in build mode, place; otherwise try selecting a room
-    // under the cursor (detail pane). If neither, begin pan.
+    // Left click / single-finger touch: if in build mode, place; otherwise
+    // try selecting a room under the cursor (detail pane). If neither,
+    // begin pan. On touch we *defer* the tap-action to pointer-up so a
+    // drag-to-pan doesn't accidentally place a room.
     const kind = opts.getSelectedKind();
     if (kind) {
+      // Build-mode is sticky on mobile too — but defer to up so a swipe-pan
+      // doesn't place. On mouse the original click-to-place is preserved.
+      if (ev.pointerType !== "touch") {
+        const cell = screenToCell(ev.global.x, ev.global.y);
+        if (cell) opts.onPlace(cell.floor, cell.x);
+        return;
+      }
+    } else if (ev.pointerType !== "touch") {
       const cell = screenToCell(ev.global.x, ev.global.y);
-      if (cell) opts.onPlace(cell.floor, cell.x);
-      return;
+      if (cell) opts.onRoomClick(cell.floor, cell.x);
     }
-    const cell = screenToCell(ev.global.x, ev.global.y);
-    if (cell) opts.onRoomClick(cell.floor, cell.x);
     dragging = true;
     dragStart = { x: ev.global.x, y: ev.global.y };
     camStart = { x: camera.x, y: camera.y };
   }
-  function onPointerUp() {
+  function onPointerUp(ev: FederatedPointerEvent) {
+    if (ev.pointerType === "touch") {
+      const wasTouching = touches.has(ev.pointerId);
+      touches.delete(ev.pointerId);
+      // Pinch ended (one finger lifted from a 2-finger gesture). Re-anchor
+      // the surviving finger as a fresh pan origin so the camera doesn't
+      // jump.
+      if (touches.size === 1) {
+        const [remaining] = Array.from(touches.values());
+        if (remaining) {
+          dragging = true;
+          dragStart = { x: remaining.x, y: remaining.y };
+          camStart = { x: camera.x, y: camera.y };
+        }
+        return;
+      }
+      // All fingers up: if this was a real tap (no significant drag) and not
+      // suppressed by a prior multi-touch, fire the place / select action.
+      if (touches.size === 0) {
+        const dx = ev.global.x - dragStart.x;
+        const dy = ev.global.y - dragStart.y;
+        const moved = Math.hypot(dx, dy);
+        const wasTap = wasTouching && moved < 8 && !suppressTapUntilAllUp;
+        suppressTapUntilAllUp = false;
+        dragging = false;
+        if (wasTap) {
+          const kind = opts.getSelectedKind();
+          if (kind) {
+            const cell = screenToCell(ev.global.x, ev.global.y);
+            if (cell) opts.onPlace(cell.floor, cell.x);
+          } else {
+            const cell = screenToCell(ev.global.x, ev.global.y);
+            if (cell) opts.onRoomClick(cell.floor, cell.x);
+          }
+        }
+        return;
+      }
+    }
     dragging = false;
   }
   function onPointerMove(ev: FederatedPointerEvent) {
     pointerScreen = { x: ev.global.x, y: ev.global.y };
+    if (ev.pointerType === "touch" && touches.has(ev.pointerId)) {
+      touches.set(ev.pointerId, { x: ev.global.x, y: ev.global.y });
+      // Two-finger pinch: zoom around the midpoint, keeping that point
+      // anchored under the fingers (matches the desktop wheel-zoom math).
+      if (touches.size === 2 && pinchStartDist > 0) {
+        const dist = pinchDist();
+        const mid = pinchMid();
+        const factor = dist / pinchStartDist;
+        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinchStartZoom * factor));
+        // Keep the *initial* midpoint stable in world space, then translate
+        // by however far the midpoint has drifted (so two-finger drag pans
+        // simultaneously).
+        const worldMidX = (pinchStartMid.x - pinchStartCam.x) / pinchStartZoom;
+        const worldMidY = (pinchStartMid.y - pinchStartCam.y) / pinchStartZoom;
+        camera.zoom = nextZoom;
+        camera.x = mid.x - worldMidX * camera.zoom;
+        camera.y = mid.y - worldMidY * camera.zoom;
+        clampCamera();
+        applyCamera();
+        return;
+      }
+    }
     if (dragging) {
       camera.x = camStart.x + (ev.global.x - dragStart.x);
       camera.y = camStart.y + (ev.global.y - dragStart.y);
@@ -2416,6 +2549,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     avatarsGfx: tenantDots,
     cabsGfx: elevators,
     getClockTick: opts.getClockTick,
+    getIsPaused: () => opts.getIsPaused?.() === true,
     getBurningRoomIds: () => opts.getActiveEventFlags().burningRoomIds,
     getViewportWorldBounds: () => {
       const w = app.renderer.width;

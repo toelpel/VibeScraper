@@ -6,7 +6,7 @@
  * ActionRail). The dropdown anchors itself top-right under the rail with a
  * dynamic offset that clears the build menu (collapsed vs. expanded).
  */
-import { ROOM_SPECS, totalEmployees, totalGuests, totalResidents, type Person } from "@vibescraper/shared";
+import { ROOM_SPECS, totalEmployees, totalGuests, totalResidents, wishLabel, type Person } from "@vibescraper/shared";
 import { computed, ref } from "vue";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
@@ -111,6 +111,16 @@ function happinessColor(score: number): string {
             ></span>
           </span>
           <span :class="roleBadgeClass(p.role)" :title="roleLabel(p.role)">{{ roleLabel(p.role).slice(0, 1) }}</span>
+          <span
+            v-if="p.wish && p.wish.satisfiedTick === null"
+            class="tenants-panel__wish tenants-panel__wish--pending"
+            :title="`Wünscht sich ${wishLabel(p.wish)}`"
+          >💭</span>
+          <span
+            v-else-if="p.wish && p.wish.satisfiedTick !== null"
+            class="tenants-panel__wish tenants-panel__wish--granted"
+            :title="`Wunsch erfüllt: ${wishLabel(p.wish)}`"
+          >✨</span>
           <span v-if="locate(p.homeRoomId)" class="tenants-panel__floor" :title="`Wohnt: Etage ${locate(p.homeRoomId)?.floor}`">
             🏠{{ locate(p.homeRoomId)?.floor }}
           </span>
@@ -267,6 +277,14 @@ function happinessColor(score: number): string {
   font-size: 9px;
   color: var(--c-text-mute);
   font-family: var(--font-mono);
+}
+.tenants-panel__wish {
+  font-size: 11px;
+  line-height: 1;
+  filter: drop-shadow(0 0 4px rgba(196, 168, 232, 0.6));
+}
+.tenants-panel__wish--granted {
+  filter: drop-shadow(0 0 5px rgba(245, 196, 81, 0.7));
 }
 .tenants-panel__happy {
   width: 32px;

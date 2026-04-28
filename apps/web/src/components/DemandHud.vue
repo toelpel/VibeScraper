@@ -66,14 +66,11 @@ function priorityBadge(p: number): string {
 
 <style scoped>
 .demand-hud {
-  position: absolute;
-  bottom: 64px;
-  right: calc(var(--right-rail-offset) + var(--edge));
+  /* Hosted inside `.bottom-right-stack` (GameScreen.vue), which owns the
+     absolute positioning and stacks DemandHud + EventsHud as one column. */
   width: 280px;
-  z-index: 5;
   pointer-events: auto;
   font-family: var(--font-body);
-  transition: right 280ms var(--ease-out-fancy);
   /* Head sits at the visual bottom; the list expands upward when opened. */
   display: flex;
   flex-direction: column-reverse;

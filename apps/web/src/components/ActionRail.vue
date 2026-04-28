@@ -231,6 +231,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   letter-spacing: 0.16em;
   font-weight: 500;
 }
+
+/* Compact mode for narrow viewports (≤ 1500 px) and 1080p laptops with
+   browser zoom: drop the rail down to icon-only buttons so the cluster
+   doesn't crowd the centered ClockHud. Labels remain available via the
+   button tooltips. */
+@media (max-width: 1500px) {
+  .action-rail__label {
+    display: none;
+  }
+  .action-rail__btn {
+    gap: 4px;
+    padding: 7px 9px;
+  }
+  .action-rail__icon {
+    font-size: 15px;
+  }
+}
 .action-rail__badge {
   font-family: var(--font-mono);
   font-size: 10px;

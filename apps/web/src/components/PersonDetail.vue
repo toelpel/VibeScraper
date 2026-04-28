@@ -2,11 +2,13 @@
 import {
   computeHappinessReport,
   ROOM_SPECS,
+  wishLabel,
   type HappinessFactor,
   type Person,
   type RoomKind,
 } from "@vibescraper/shared";
 import { computed } from "vue";
+import { activityForPersonAt } from "../pixi/tenant-routines.js";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
 
@@ -69,13 +71,72 @@ const FACTOR_ICON: Record<HappinessFactor["kind"], string> = {
   pet: "🐾",
   friend: "🤝",
   tech: "🔬",
+  wish: "🌟",
 };
 
 const happinessReport = computed(() => {
   const p = person.value;
   if (!p) return null;
-  return computeHappinessReport(p, game.state);
+  return computeHappinessReport(p, game.state, game.state.tick);
 });
+
+/**
+ * Wish chip data for the template. `null` if person has no wish.
+ * `pending` = wish open (waiting for the player to build that room).
+ * `granted` = wish satisfied (room exists in tower) — shown with a glow.
+ */
+const wishChip = computed(() => {
+  const w = person.value?.wish;
+  if (!w) return null;
+  if (w.satisfiedTick === null) {
+    return { state: "pending" as const, label: wishLabel(w), kind: w.amenityKind };
+  }
+  return { state: "granted" as const, label: wishLabel(w), kind: w.amenityKind };
+});
+
+/**
+ * 24-entry array of activity slots — one per hour 0..23 of "today" — each
+ * carrying its own colour + label. Drives the schedule timeline strip.
+ */
+type ScheduleSlot = {
+  hour: number;
+  /** "sleep" | "work" | ... | "absent" — pre-mapped to UI state. */
+  state: "sleep" | "work" | "eat" | "shop" | "leisure" | "idle" | "absent" | "commute";
+  label: string;
+  isNow: boolean;
+};
+
+const ACTIVITY_LABELS: Record<ScheduleSlot["state"], string> = {
+  sleep: "Schlaf",
+  work: "Arbeit",
+  eat: "Essen",
+  shop: "Shopping",
+  leisure: "Freizeit",
+  idle: "Daheim",
+  absent: "Außer Haus",
+  commute: "Pendeln",
+};
+
+const schedule = computed<ScheduleSlot[]>(() => {
+  const p = person.value;
+  if (!p) return [];
+  const tick = game.state.tick;
+  const dayStartTick = Math.floor(tick / 1440) * 1440;
+  const currentHour = Math.floor((tick - dayStartTick) / 60);
+  const out: ScheduleSlot[] = [];
+  for (let h = 0; h < 24; h++) {
+    const { activity, absent } = activityForPersonAt(p, h, dayStartTick + h * 60);
+    const state: ScheduleSlot["state"] = absent ? "absent" : activity;
+    out.push({
+      hour: h,
+      state,
+      label: ACTIVITY_LABELS[state],
+      isNow: h === currentHour,
+    });
+  }
+  return out;
+});
+
 
 function deltaClass(delta: number): string {
   if (delta > 0) return "person-detail__factor--pos";
@@ -225,6 +286,30 @@ function workKindLabel(): string {
         ></span>
         <strong>{{ buddy.name }}</strong>
         <em>{{ buddy.archetype }}</em>
+      </div>
+    </section>
+
+    <section v-if="wishChip" class="person-detail__wish" :class="`person-detail__wish--${wishChip.state}`">
+      <small>{{ wishChip.state === "pending" ? "Wünscht sich" : "Wunsch erfüllt" }}</small>
+      <div class="person-detail__wish-row">
+        <span class="person-detail__wish-icon">{{ wishChip.state === "pending" ? "💭" : "✨" }}</span>
+        <strong>{{ wishChip.label }}</strong>
+      </div>
+    </section>
+
+    <section class="person-detail__schedule" :title="`Tagesablauf — Stunde ${schedule.find(s => s.isNow)?.hour ?? '?'}h: ${schedule.find(s => s.isNow)?.label}`">
+      <small>Heutiger Tagesablauf</small>
+      <div class="person-detail__schedule-strip">
+        <span
+          v-for="slot in schedule"
+          :key="slot.hour"
+          class="person-detail__schedule-cell"
+          :class="[`person-detail__schedule-cell--${slot.state}`, { 'person-detail__schedule-cell--now': slot.isNow }]"
+          :title="`${slot.hour.toString().padStart(2, '0')}:00 — ${slot.label}`"
+        ></span>
+      </div>
+      <div class="person-detail__schedule-axis">
+        <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
       </div>
     </section>
 
@@ -493,6 +578,108 @@ function workKindLabel(): string {
   color: var(--c-text-dim, #b8b8b0);
   font-style: normal;
 }
+/* --- Wish chip --- */
+.person-detail__wish {
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  border: 1px solid;
+  transition: background 200ms ease;
+}
+.person-detail__wish small {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-dim, #b8b8b0);
+  display: block;
+  margin-bottom: 4px;
+}
+.person-detail__wish-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.person-detail__wish-icon {
+  font-size: 14px;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.18));
+}
+.person-detail__wish-row strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.person-detail__wish--pending {
+  background: rgba(168, 132, 232, 0.10);
+  border-color: rgba(196, 168, 232, 0.36);
+}
+.person-detail__wish--pending strong {
+  color: #d6c4ff;
+}
+.person-detail__wish--granted {
+  background: rgba(157, 230, 168, 0.10);
+  border-color: rgba(157, 230, 168, 0.4);
+  box-shadow: 0 0 18px -6px rgba(157, 230, 168, 0.4);
+}
+.person-detail__wish--granted strong {
+  color: #c4ecbf;
+}
+.person-detail__wish--granted .person-detail__wish-icon {
+  filter: drop-shadow(0 0 6px rgba(245, 196, 81, 0.55));
+}
+
+/* --- 24h schedule timeline --- */
+.person-detail__schedule {
+  margin-bottom: 12px;
+}
+.person-detail__schedule small {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-dim, #b8b8b0);
+  display: block;
+  margin-bottom: 4px;
+}
+.person-detail__schedule-strip {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 1px;
+  height: 16px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px;
+}
+.person-detail__schedule-cell {
+  height: 100%;
+  border-radius: 1px;
+  transition: filter 120ms ease;
+  background: #555;
+}
+.person-detail__schedule-cell:hover {
+  filter: brightness(1.4);
+}
+.person-detail__schedule-cell--sleep   { background: #6a8aff; }
+.person-detail__schedule-cell--work    { background: #cfe4ff; }
+.person-detail__schedule-cell--eat     { background: #ff9d6a; }
+.person-detail__schedule-cell--shop    { background: #f0d480; }
+.person-detail__schedule-cell--leisure { background: #ff9ad6; }
+.person-detail__schedule-cell--idle    { background: #5a6478; }
+.person-detail__schedule-cell--absent  { background: rgba(255, 255, 255, 0.08); }
+.person-detail__schedule-cell--commute { background: #ffd079; }
+.person-detail__schedule-cell--now {
+  outline: 1.5px solid #f5c451;
+  outline-offset: -1px;
+  box-shadow: 0 0 6px rgba(245, 196, 81, 0.7);
+}
+.person-detail__schedule-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 8px;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  color: var(--c-text-dim, #b8b8b0);
+  padding: 0 1px;
+  margin-top: 2px;
+}
+
 .person-detail__meta {
   display: flex;
   gap: 16px;

@@ -207,8 +207,12 @@ function onClick() {
 <style scoped>
 .mascot {
   position: absolute;
-  bottom: 80px;
-  right: 70px;
+  /* Sits ABOVE the bottom-right stack (Events + Demand) so an opened demand
+     panel never grows up into Mira. The right-offset still clears the
+     BuildMenu rail/expanded width via the same pattern (90 px keeps her
+     visible when the build menu is in the rail-only mode). */
+  bottom: 240px;
+  right: 90px;
   width: 86px;
   height: 96px;
   pointer-events: auto;

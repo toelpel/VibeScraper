@@ -10,8 +10,13 @@ import {
 import { Graphics } from "pixi.js";
 import {
   ACTIVITY_ROOMS,
-  preferredActivity,
+  activityFromProfile,
+  dayMoodForPerson,
+  isOffTowerWorkingHour,
+  profileForPerson,
   type Activity,
+  type DayMood,
+  type RoutineProfile,
 } from "./tenant-routines.js";
 
 /**
@@ -101,6 +106,8 @@ interface PersonRuntime {
   hair: number;
   hasPet: boolean;
   petColor: number;
+  /** Stable per-person routine traits (wake/lunch/bed/morning-style/...). */
+  profile: RoutineProfile;
 }
 
 interface ElevatorCab {
@@ -130,6 +137,14 @@ export interface PersonSimOptions {
   /** Graphics for the elevator cabs + shaft lines. */
   cabsGfx: Graphics;
   getClockTick: () => number;
+  /**
+   * True while the simulation clock is paused (speed === 0). When paused,
+   * the person sim freezes movement + cab cycles but keeps rendering, so the
+   * world holds its current pose without sims walking around. Without this
+   * hook the sims would keep walking in real-time even with the clock at 0×,
+   * because movement is `deltaMs`-driven, not `simTick`-driven.
+   */
+  getIsPaused?: () => boolean;
   getBurningRoomIds?: () => Set<string>;
   /**
    * Optional view-frustum hint in world coordinates. If supplied, avatars
@@ -258,31 +273,52 @@ function isWeekend(simTick: number): boolean {
   return (((day % 7) + 7) % 7) >= 5;
 }
 
+function dayIndexOf(simTick: number): number {
+  return Math.floor(simTick / (24 * 60));
+}
+
 function activityForPerson(
   p: Person,
+  profile: RoutineProfile,
+  mood: DayMood,
   hour: number,
   weekend: boolean,
 ): { activity: Activity; absent: boolean } {
-  // Off-tower employees: present only during work hours.
+  // Off-tower employees: present only during their shift. The shift pattern
+  // (early / day / evening / night) decides whether they're a barista who
+  // arrives at 5 AM or a security guard who arrives at 22:00.
   if (p.role === "employee" && p.homeRoomId === null) {
-    if (weekend) {
-      if (hour >= 10 && hour < 16) return { activity: "work", absent: false };
-      return { activity: "idle", absent: true };
+    if (isOffTowerWorkingHour(profile, mood, hour, weekend)) {
+      return { activity: "work", absent: false };
     }
-    if (hour >= 8 && hour < 18) return { activity: "work", absent: false };
     return { activity: "idle", absent: true };
   }
-  // Hotel guests roam during the day, sleep at night.
+  // Hotel guests: a hotel-style day — sleep, breakfast, sightseeing, dinner.
+  // Their wake/bed offsets stagger the breakfast & dinner rush.
   if (p.role === "guest") {
-    if (hour < 8 || hour >= 23) return { activity: "sleep", absent: false };
-    if (hour >= 11 && hour < 13) return { activity: "eat", absent: false };
+    const guestWake = 8 + profile.wakeOffset;
+    const guestBed = 23 + profile.bedOffset;
+    if (hour < guestWake || hour >= guestBed) return { activity: "sleep", absent: false };
+    if (hour < guestWake + 1) return { activity: "eat", absent: false }; // breakfast
+    if (hour >= profile.lunchHour && hour < profile.lunchHour + 1) {
+      return { activity: "eat", absent: false };
+    }
     if (hour >= 13 && hour < 17) return { activity: "leisure", absent: false };
-    if (hour >= 17 && hour < 19) return { activity: "shop", absent: false };
-    if (hour >= 19 && hour < 22) return { activity: "leisure", absent: false };
+    if (hour >= 17 && hour < 19) return { activity: profile.eveningStyle, absent: false };
+    if (hour >= 19 && hour < 20) return { activity: "eat", absent: false };
+    if (hour >= 20 && hour < 22) return { activity: "leisure", absent: false };
     return { activity: "idle", absent: false };
   }
-  // Resident or in-tower employee: classic resident routine.
-  return { activity: preferredActivity("resident", hour, weekend), absent: false };
+  // Resident or in-tower employee: profile-driven routine, no lobby detour —
+  // they take the elevator straight from condo to office (or wherever).
+  const activity = activityFromProfile({
+    profile,
+    mood,
+    hour,
+    weekend,
+    hasWorkInTower: !!p.workRoomId,
+  });
+  return { activity, absent: false };
 }
 
 /**
@@ -441,6 +477,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       hair,
       hasPet: p.hasPet,
       petColor,
+      profile: profileForPerson(p),
     };
     runtimes.set(p.id, rt);
     return rt;
@@ -519,6 +556,27 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       return findLobby();
     }
     if (activity === "idle") return null;
+    // Friends-sync at meals: if this person has a best-friend who is also
+    // currently eating (or already at a restaurant/café for an `eat` slot),
+    // prefer to join them. Creates the small emergent ritual where Mara and
+    // Yuki are always seen at the same table for lunch — without any
+    // explicit player action. Only kicks in for `eat` so we don't over-
+    // synchronise other activities (leisure variety stays diverse).
+    if (activity === "eat" && p.bestFriendId) {
+      const buddyRt = runtimes.get(p.bestFriendId);
+      if (buddyRt && buddyRt.activity === "eat") {
+        // Buddy already heading somewhere — match it.
+        if (buddyRt.destRoomId) {
+          const dest = roomById.get(buddyRt.destRoomId);
+          if (dest && activityKinds("eat").includes(dest.kind)) return dest;
+        }
+        // Buddy already arrived and is hanging out at a restaurant/café.
+        if (buddyRt.currentRoomId) {
+          const here = roomById.get(buddyRt.currentRoomId);
+          if (here && activityKinds("eat").includes(here.kind)) return here;
+        }
+      }
+    }
     // eat / shop / leisure: pick nearest room of an eligible kind.
     const kinds = activityKinds(activity);
     let best: PlacedRoom | null = null;
@@ -546,7 +604,8 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
   function decideActivity(rt: PersonRuntime, simTick: number): void {
     const hour = Math.floor((simTick % (24 * 60)) / 60);
     const weekend = isWeekend(simTick);
-    const decision = activityForPerson(rt.data, hour, weekend);
+    const mood = dayMoodForPerson(rt.data.id, dayIndexOf(simTick));
+    const decision = activityForPerson(rt.data, rt.profile, mood, hour, weekend);
     rt.lastDecisionTick = simTick;
 
     // Off-tower employee outside work hours → leave the tower.
@@ -724,8 +783,11 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           rt.shaftX = null;
           rt.arriveFadeUntil = elapsedMs + ARRIVE_FADE_MS;
           // If we were heading to lobby for an off-tower exit, become absent.
+          const mood = dayMoodForPerson(rt.data.id, dayIndexOf(simTick));
           const decision = activityForPerson(
             rt.data,
+            rt.profile,
+            mood,
             Math.floor((simTick % (24 * 60)) / 60),
             isWeekend(simTick),
           );
@@ -1141,10 +1203,16 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     // we don't want to push a hook into every store callsite.
     const persons = opts.state.persons ?? [];
     if (persons.length !== runtimes.size) syncPersons();
-    // Cap deltaMs to avoid huge jumps when tab regains focus.
-    const dt = Math.min(deltaMs, 200);
-    stepCabs(dt, elapsedMs);
-    for (const rt of runtimes.values()) stepPerson(rt, dt, elapsedMs, simTick);
+    // While the sim is paused (clock.speed === 0) we freeze movement: cabs
+    // hold their position + door state, persons hold their walk position.
+    // Rendering still runs so newly-added rooms / removed rooms still reflect.
+    const paused = opts.getIsPaused?.() === true;
+    if (!paused) {
+      // Cap deltaMs to avoid huge jumps when tab regains focus.
+      const dt = Math.min(deltaMs, 200);
+      stepCabs(dt, elapsedMs);
+      for (const rt of runtimes.values()) stepPerson(rt, dt, elapsedMs, simTick);
+    }
     render(elapsedMs);
   }
 

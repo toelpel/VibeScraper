@@ -27,3 +27,4 @@ export * from "./time.js";
 export * from "./elevator.js";
 export * from "./tech-tree.js";
 export * from "./wedding.js";
+export * from "./wishes.js";

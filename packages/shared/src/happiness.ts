@@ -5,6 +5,7 @@ import type { RoomKind } from "./rooms.js";
 import { computeTechModifiers, happinessBonusFor } from "./tech-tree.js";
 import type { Vibe } from "./vibe.js";
 import { computeVibe } from "./vibe.js";
+import { wishHappinessDelta, wishLabel, WISH_GLOW_TICKS } from "./wishes.js";
 
 /**
  * Per-person happiness model.
@@ -221,8 +222,7 @@ function vibeDelta(person: Person, towerVibe: Vibe): { delta: number; matched: b
 export function computeHappiness(
   person: Person,
   state: GameState,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _tick: number,
+  tick: number,
 ): HappinessResult {
   const reasons: string[] = [];
   let score = HAPPINESS_BASE;
@@ -293,6 +293,13 @@ export function computeHappiness(
     reasons.push(`Tech-Boni (+${techDelta})`);
   }
 
+  // 8) Wish-fulfilled glow (decays after WISH_GLOW_DAYS)
+  const wishDelta = wishHappinessDelta(person, tick);
+  if (wishDelta > 0 && person.wish) {
+    score += wishDelta;
+    reasons.push(`Wunsch erfüllt: ${wishLabel(person.wish)}`);
+  }
+
   return { score: clamp(Math.round(score), HAPPINESS_MIN, HAPPINESS_MAX), reasons };
 }
 
@@ -329,7 +336,8 @@ export type HappinessFactorKind =
   | "crowding"
   | "pet"
   | "friend"
-  | "tech";
+  | "tech"
+  | "wish";
 
 export interface HappinessFactor {
   kind: HappinessFactorKind;
@@ -354,6 +362,7 @@ export interface HappinessReport {
 export function computeHappinessReport(
   person: Person,
   state: GameState,
+  tick = 0,
 ): HappinessReport {
   const factors: HappinessFactor[] = [];
   let score = HAPPINESS_BASE;
@@ -469,6 +478,43 @@ export function computeHappinessReport(
       detail:
         techDelta > 0 ? "Forschung wirkt" : "Keine wirksame Forschung",
     });
+  }
+
+  // 8) Wish — show always so the player can see *which* unfulfilled wish
+  // would lift this person if granted.
+  if (person.wish) {
+    const w = person.wish;
+    if (w.satisfiedTick === null) {
+      factors.push({
+        kind: "wish",
+        label: "Wunsch offen",
+        delta: 0,
+        detail: `Wünscht sich ${wishLabel(w)}`,
+      });
+    } else {
+      const wishDelta = wishHappinessDelta(person, tick);
+      score += wishDelta;
+      if (wishDelta > 0) {
+        const daysLeft = Math.max(
+          0,
+          Math.ceil((WISH_GLOW_TICKS - (tick - w.satisfiedTick)) / 1440),
+        );
+        factors.push({
+          kind: "wish",
+          label: "Wunsch erfüllt",
+          delta: wishDelta,
+          detail: `${wishLabel(w)} (${daysLeft}d Glow)`,
+        });
+      } else {
+        // Glow has expired but the wish is on record — show as flavour only.
+        factors.push({
+          kind: "wish",
+          label: "Wunsch erfüllt",
+          delta: 0,
+          detail: `${wishLabel(w)} · Glow vorbei`,
+        });
+      }
+    }
   }
 
   return {

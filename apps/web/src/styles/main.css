@@ -83,6 +83,32 @@ body,
   overflow: hidden;
   background: #000;
   color: var(--c-text);
+  /* iOS Safari: prevent rubber-band scroll & double-tap zoom while keeping
+     button taps responsive. Specific elements opt back into manipulation
+     where needed (scrollable panels). */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+/* Use the visual-viewport on mobile so the address-bar collapse doesn't
+   crop the HUD. `100dvh` is supported in all modern mobile browsers and
+   degrades to `100%` everywhere else via the rule above. */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #app {
+    height: 100dvh;
+  }
+}
+
+/* Pixi swap-canvases get `touch-action: none` so the mobile browser doesn't
+   steal pinch-zoom / two-finger pan / horizontal swipe — those are now
+   handled inside game-scene.ts (see PointerEvent ids + dragOrigin). */
+.tower-canvas,
+.tower-canvas canvas {
+  touch-action: none;
 }
 
 button {
@@ -1002,17 +1028,34 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
 
 /* ---------- Events HUD ---------- */
 
+/* Hosted inside `.bottom-right-stack` — the wrapper owns the absolute
+   positioning and stacks Events + Demand as a single right-aligned column. */
 .events-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+  max-width: 320px;
+}
+
+/* Right-edge column hosting EventsHud (top) + DemandHud (bottom). The
+   bottom edge of this stack aligns with NewsTicker (bottom-left) and
+   VisualOptionsHud (bottom-center) so all three sit on a clean baseline. */
+.bottom-right-stack {
   position: absolute;
   bottom: var(--edge);
   right: calc(var(--right-rail-offset) + var(--edge));
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: flex-end;
+  gap: 10px;
   z-index: 5;
-  pointer-events: auto;
-  max-width: 320px;
+  pointer-events: none;
   transition: right 280ms var(--ease-out-fancy);
+  max-width: 320px;
+}
+.bottom-right-stack > * {
+  pointer-events: auto;
 }
 .events-hud__chip {
   position: relative;

@@ -23,6 +23,7 @@ import {
   syncPersons,
   WEDDING_GUEST_COUNT,
   WEDDING_PAYOUT,
+  wishLabel,
   type GameState,
   type RoomKind,
   type TowerStars,
@@ -296,8 +297,22 @@ export const useGameStore = defineStore("game", () => {
     if (result.events.length > 0) {
       const toasts = useToastStore();
       // Cap to ~3 toast events per sync to avoid flooding the feed when many
-      // rooms appear at once.
+      // rooms appear at once. Wish-grants get to ride alongside move-ins —
+      // they're celebratory and rare enough that a separate slice would lose
+      // them; we just pick the first 3 of any kind.
       for (const e of result.events.slice(0, 3)) {
+        if (e.kind === "wishGranted" && e.person.wish) {
+          toasts.push(
+            {
+              kind: "celebrate",
+              title: e.person.name,
+              message: `Wunsch erfüllt — ${wishLabel(e.person.wish)}!`,
+              icon: "💭",
+            },
+            5000,
+          );
+          continue;
+        }
         const verb =
           e.kind === "moveIn"
             ? "ist eingezogen"

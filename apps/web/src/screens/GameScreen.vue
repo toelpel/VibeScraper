@@ -229,13 +229,17 @@ onUnmounted(() => {
     <!-- Right edge: build menu (always-visible rail or expanded panel) -->
     <BuildMenu />
 
-    <!-- Right edge: vertical mini-map for fast floor navigation -->
+    <!-- Left edge: vertical mini-map for fast floor navigation -->
     <MiniStackMap />
 
     <!-- Bottom area -->
     <NewsTicker />
-    <EventsHud />
-    <DemandHud />
+    <!-- Bottom-right column: events stack on top of demand, both anchored
+         at the bottom edge so they align with NewsTicker / VisualOptionsHud. -->
+    <div class="bottom-right-stack">
+      <EventsHud />
+      <DemandHud />
+    </div>
     <VisualOptionsHud />
     <RivalsPanel />
 

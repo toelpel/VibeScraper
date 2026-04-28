@@ -12,7 +12,7 @@
  *  - Hot-reload during dev works automatically: glob entries change → rebuild.
  */
 
-import { Assets, Texture } from "pixi.js";
+import { Assets, Rectangle, Texture } from "pixi.js";
 
 /** Asset families share a folder; not 1:1 with `RoomKind`. */
 export type AssetFamily =
@@ -140,19 +140,28 @@ export function pickAssetUrl(family: AssetFamily, role: string, seed: number): s
 }
 
 /**
- * Returns a Texture *if it's already in the Pixi cache*. Used during the
- * synchronous render path: if the texture isn't ready yet, we render the
- * vector fallback for one frame and the next frame will pick up the
- * loaded texture (warmRoomTextures resolved in the meantime).
+ * URLs we've finished loading. We track this ourselves rather than asking
+ * Pixi's cache because `Assets.cache.get(url)` prints a warning on miss
+ * (even when miss is expected during the warm-up window). Looking up via
+ * our own set avoids per-frame log spam.
+ */
+const loadedUrls = new Set<string>();
+
+/**
+ * Returns a Texture *if it's already loaded*. Used during the synchronous
+ * render path: if the texture isn't ready yet, we render the vector
+ * fallback for one frame and the next frame will pick up the loaded
+ * texture (warmFamily having resolved in the meantime).
  */
 export function getCachedTexture(url: string): Texture | null {
-  const cached = Assets.cache.get(url);
+  if (!loadedUrls.has(url)) return null;
+  const cached = Assets.get(url);
   return cached instanceof Texture ? cached : null;
 }
 
 /**
  * Background-load every variant of every role for the given family.
- * Idempotent — subsequent calls are no-ops once textures are cached.
+ * Idempotent — subsequent calls are no-ops once textures are loaded.
  *
  * Call this when a room of `family`'s kind is first observed (e.g. on
  * scene init and after each `redrawRooms()`). The loader debounces
@@ -167,9 +176,98 @@ export async function warmFamily(family: AssetFamily): Promise<void> {
     if (!variants) continue;
     for (const v in variants) {
       const url = variants[v];
-      if (url) urls.push(url);
+      if (url && !loadedUrls.has(url)) urls.push(url);
     }
   }
   if (urls.length === 0) return;
   await Assets.load(urls);
+  for (const url of urls) {
+    autoCropTexture(url);
+    loadedUrls.add(url);
+  }
+}
+
+/**
+ * Tighten the texture frame to its visible alpha bounding box.
+ *
+ * PixelLab returns square images (e.g. 192×192) with the visible content
+ * centered on transparent margins. If we leave the texture at its full
+ * source size, `Sprite.anchor.set(0.5, 1)` (used for hero-centered and
+ * fg-corner placements) puts the IMAGE bottom on the floor — not the
+ * visible content's bottom — so sprites visibly float above the floor.
+ *
+ * This routine reads the loaded image's pixels once, finds the smallest
+ * rectangle that contains all alpha > threshold, and assigns it as the
+ * texture's `frame`. Anchors then operate on the visible content directly.
+ *
+ * Cost: one canvas blit + one getImageData per asset, run once during the
+ * family warm-up. Skipped silently if the source isn't a 2D image (e.g.
+ * already-cropped or video).
+ */
+function autoCropTexture(url: string): void {
+  const tex = Assets.get(url);
+  if (!(tex instanceof Texture)) return;
+  const source = tex.source;
+  const w = source.width;
+  const h = source.height;
+  if (w === 0 || h === 0) return;
+
+  // Pixi v8 stores the loaded ImageBitmap / HTMLImageElement on
+  // `source.resource`. Cast carefully — anything that isn't drawable to a
+  // 2D context (video, etc.) we just skip.
+  const resource = (source as unknown as { resource: unknown }).resource;
+  if (
+    !(resource instanceof HTMLImageElement) &&
+    !(resource instanceof HTMLCanvasElement) &&
+    !(typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap)
+  ) {
+    return;
+  }
+
+  let canvas: HTMLCanvasElement;
+  try {
+    canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(resource as CanvasImageSource, 0, 0);
+    const data = ctx.getImageData(0, 0, w, h).data;
+
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    // Threshold of 12 ignores faint anti-aliased halos that PixelLab leaves
+    // around its objects — those would otherwise prevent any cropping.
+    const ALPHA_THRESHOLD = 12;
+    for (let y = 0; y < h; y++) {
+      const rowBase = y * w * 4 + 3;
+      for (let x = 0; x < w; x++) {
+        if (data[rowBase + x * 4]! > ALPHA_THRESHOLD) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return; // fully transparent
+
+    const cropW = maxX - minX + 1;
+    const cropH = maxY - minY + 1;
+    // Skip if already tight (within 5% on both axes — this is the case for
+    // wall-tile / floor textures even if we ever generated them).
+    if (cropW >= w * 0.95 && cropH >= h * 0.95) return;
+
+    // Pixi v8's `Texture.frame` is read-only after construction. To rebase
+    // the visible content we build a NEW Texture sharing the same source
+    // but with a tight frame, then replace the cache entry — subsequent
+    // `Assets.get(url)` calls return the cropped texture.
+    const cropped = new Texture({
+      source: tex.source,
+      frame: new Rectangle(minX, minY, cropW, cropH),
+    });
+    Assets.cache.set(url, cropped);
+  } catch {
+    // Cross-origin or context creation failed — leave the texture as-is.
+    // The sprite will still render, just with the original padding.
+  }
 }

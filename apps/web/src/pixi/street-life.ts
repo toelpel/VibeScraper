@@ -139,8 +139,12 @@ export function createStreetLife(): StreetLifeLayer {
     return {
       x: goingRight ? viewMinX - margin : viewMaxX + margin,
       vx: (goingRight ? 1 : -1) * (CAR_SPEED_PX_MS * (0.7 + rand() * 0.6)),
-      // Two-lane road: right-going lane is closer to camera (higher y), left-going further (lower y).
-      laneY: ROAD_Y + (goingRight ? 4 : -4),
+      // Two-lane road, both lanes kept inside the asphalt strip (y ∈ [-4, 0]).
+      // Right-going lane sits 1 px closer to the camera (larger y) than the
+      // left-going lane to suggest depth without leaving the road surface —
+      // the previous ±4 offset shoved the right-going lane down into the
+      // dirt so its wheels rendered below ground.
+      laneY: ROAD_Y + (goingRight ? 1 : -1),
       len,
       body: isTaxi ? 0xf5c451 : (isEmergency ? 0xf5f5f0 : pick(PALETTE_VEHICLE, rand())),
       headlight: isTaxi ? 0xffd079 : 0xfff0c0,
@@ -214,6 +218,14 @@ export function createStreetLife(): StreetLifeLayer {
     }
 
     // --- Render vehicles ---
+    // Side-view silhouette: every car has a low chassis spanning the full
+    // length, a smaller cabin sitting on top, and visible wheels at front
+    // and back. The cabin is shifted toward the REAR of the vehicle so
+    // there is always a visible hood pointing in the direction of travel —
+    // this is the cue that tells the eye "this is a car driving sideways"
+    // instead of "a featureless box facing the camera". Sedans get a
+    // sloped windshield wedge; buses get a long cabin with a row of
+    // windows; emergency vans get a tall boxy cabin with a roof light bar.
     vehiclesGfx.clear();
     lightsGfx.clear();
     const nightFactor = Math.max(0, Math.min(1, 1 - dayPhase * 1.3));
@@ -222,40 +234,219 @@ export function createStreetLife(): StreetLifeLayer {
       const py = v.laneY;
       const halfLen = v.len / 2;
       const goingRight = v.vx > 0;
-      // Wheels — two circles peeking under the body
-      vehiclesGfx.circle(px - halfLen + 4, py + 5, 1.4).fill({ color: 0x0a0a0a });
-      vehiclesGfx.circle(px + halfLen - 4, py + 5, 1.4).fill({ color: 0x0a0a0a });
-      // Body — rounded rect for the cabin, lower roofline at the rear
-      vehiclesGfx.roundRect(px - halfLen, py - 1, v.len, 6, 1.5).fill({ color: v.body });
-      // Window strip (lighter gray-blue, slight transparency for depth)
-      vehiclesGfx.rect(px - halfLen + 2, py + 0.5, v.len - 4, 1.8).fill({ color: 0x6a8aa0, alpha: 0.95 });
-      // Body shadow underneath
-      vehiclesGfx.ellipse(px, py + 5.5, halfLen + 2, 1.0).fill({ color: 0x000000, alpha: 0.5 });
-      // Lights at night: cone projects forward, taillights glow at rear.
+      const dir = goingRight ? 1 : -1;
+      const isBus = v.len >= 28;
+      const isVan = v.emergency; // emergency = ambulance/police van shape
+      const isAmbulance = v.emergency && v.body === 0xf5f5f0;
+
+      // Wheels — drawn first so the body sits on top and partly covers them.
+      const wheelR = isBus ? 1.7 : 1.4;
+      const wheelInset = isBus ? 5 : 4;
+      const wheelY = py + 5;
+      const wheelFront = goingRight ? px + halfLen - wheelInset : px - halfLen + wheelInset;
+      const wheelRear = goingRight ? px - halfLen + wheelInset : px + halfLen - wheelInset;
+      vehiclesGfx.circle(wheelFront, wheelY, wheelR).fill({ color: 0x0a0a0a });
+      vehiclesGfx.circle(wheelRear, wheelY, wheelR).fill({ color: 0x0a0a0a });
+      vehiclesGfx.circle(wheelFront, wheelY, wheelR * 0.45).fill({ color: 0x4a4a4a });
+      vehiclesGfx.circle(wheelRear, wheelY, wheelR * 0.45).fill({ color: 0x4a4a4a });
+
+      // Chassis — full-length lower body, sits on the wheels.
+      const chassisH = 3.2;
+      const chassisTop = py + 1.6;
+      const chassisBot = chassisTop + chassisH;
+      vehiclesGfx
+        .roundRect(px - halfLen, chassisTop, v.len, chassisH, 0.8)
+        .fill({ color: v.body });
+
+      // Cabin layout — depends on vehicle type. `cabinTop` is recorded so
+      // the headlight cone / emergency flasher can position relative to it.
+      let cabinTop = chassisTop;
+      if (isBus) {
+        // Bus: cabin spans nearly the full length, taller, with a row of
+        // narrow windows that only makes sense in side-view.
+        const cabinW = v.len - 1.2;
+        const cabinX = px - halfLen + 0.6;
+        const cabinH = 4.8;
+        cabinTop = chassisTop - cabinH;
+        vehiclesGfx
+          .roundRect(cabinX, cabinTop, cabinW, cabinH, 1)
+          .fill({ color: v.body });
+        // Windshield (slightly larger, at the front)
+        const wsW = 2.2;
+        const wsX = goingRight ? cabinX + cabinW - wsW - 0.6 : cabinX + 0.6;
+        vehiclesGfx
+          .rect(wsX, cabinTop + 1, wsW, cabinH - 2.2)
+          .fill({ color: 0x8aa8c0, alpha: 0.95 });
+        // Side window strip with pillars between panes.
+        const sideStartX = goingRight ? cabinX + 1 : cabinX + wsW + 1;
+        const sideEndX = goingRight ? cabinX + cabinW - wsW - 1 : cabinX + cabinW - 1;
+        const sideW = sideEndX - sideStartX;
+        if (sideW > 2) {
+          const winCount = 4;
+          const slot = sideW / winCount;
+          for (let i = 0; i < winCount; i++) {
+            vehiclesGfx
+              .rect(sideStartX + i * slot + 0.25, cabinTop + 1.1, Math.max(0.4, slot - 0.55), cabinH - 2.4)
+              .fill({ color: 0x6a8aa0, alpha: 0.9 });
+          }
+        }
+      } else if (isVan) {
+        // Van/ambulance: tall boxy cabin spanning most of the body. Front
+        // windshield is narrow; the cargo area shows a small square window.
+        const cabinW = v.len - 2;
+        const cabinX = px - halfLen + 1;
+        const cabinH = 4.6;
+        cabinTop = chassisTop - cabinH;
+        vehiclesGfx
+          .roundRect(cabinX, cabinTop, cabinW, cabinH, 0.7)
+          .fill({ color: v.body });
+        // Windshield at the front
+        const wsW = 2.4;
+        const wsX = goingRight ? cabinX + cabinW - wsW - 0.6 : cabinX + 0.6;
+        vehiclesGfx
+          .rect(wsX, cabinTop + 1, wsW, 2.2)
+          .fill({ color: 0x6a8aa0, alpha: 0.95 });
+        // Cargo window further back
+        const cwW = 2;
+        const cwX = goingRight ? cabinX + 1 : cabinX + cabinW - 1 - cwW;
+        vehiclesGfx
+          .rect(cwX, cabinTop + 1.2, cwW, 1.8)
+          .fill({ color: 0x6a8aa0, alpha: 0.7 });
+        // Red cross marker on ambulances (only when body is white).
+        if (isAmbulance) {
+          const crX = goingRight ? cabinX + cabinW * 0.45 : cabinX + cabinW * 0.55;
+          vehiclesGfx.rect(crX - 0.4, cabinTop + 1.5, 0.8, 1.8).fill({ color: 0xff3a1a });
+          vehiclesGfx.rect(crX - 1.1, cabinTop + 2.0, 2.2, 0.8).fill({ color: 0xff3a1a });
+        }
+      } else {
+        // Sedan: cabin is ~55% of length, shifted toward the rear so a
+        // visible hood points forward. Sloped windshield (a wedge) plus a
+        // short rear window — that asymmetry is what makes the silhouette
+        // unmistakably side-view.
+        const cabinW = v.len * 0.55;
+        const cabinH = 3.4;
+        const cabinShift = -dir * v.len * 0.12; // shift toward rear
+        const cabinCenter = px + cabinShift;
+        const cabinX = cabinCenter - cabinW / 2;
+        cabinTop = chassisTop - cabinH;
+        // Tapered cabin: front edge slopes inward (windshield slope) more
+        // than the rear edge (slight rake), giving an unmistakable car
+        // profile.
+        const frontSlope = 1.4;
+        const rearSlope = 0.8;
+        const frontTopX = goingRight ? cabinX + cabinW - frontSlope : cabinX + frontSlope;
+        const frontBotX = goingRight ? cabinX + cabinW : cabinX;
+        const rearTopX = goingRight ? cabinX + rearSlope : cabinX + cabinW - rearSlope;
+        const rearBotX = goingRight ? cabinX : cabinX + cabinW;
+        vehiclesGfx
+          .moveTo(rearBotX, chassisTop)
+          .lineTo(rearTopX, cabinTop)
+          .lineTo(frontTopX, cabinTop)
+          .lineTo(frontBotX, chassisTop)
+          .closePath()
+          .fill({ color: v.body });
+        // Side glass — inset from the cabin outline so the body forms a
+        // visible roof and pillars.
+        const glassInsetX = 0.9;
+        const glassTop = cabinTop + 0.7;
+        const glassBot = chassisTop - 0.3;
+        const glassFrontTop = goingRight ? frontTopX - glassInsetX : frontTopX + glassInsetX;
+        const glassFrontBot = goingRight ? frontBotX - glassInsetX - 0.4 : frontBotX + glassInsetX + 0.4;
+        const glassRearTop = goingRight ? rearTopX + glassInsetX : rearTopX - glassInsetX;
+        const glassRearBot = goingRight ? rearBotX + glassInsetX + 0.4 : rearBotX - glassInsetX - 0.4;
+        vehiclesGfx
+          .moveTo(glassRearBot, glassBot)
+          .lineTo(glassRearTop, glassTop)
+          .lineTo(glassFrontTop, glassTop)
+          .lineTo(glassFrontBot, glassBot)
+          .closePath()
+          .fill({ color: 0x6a8aa0, alpha: 0.95 });
+        // B-pillar splitting front and rear glass.
+        const pillarX = cabinCenter - 0.25;
+        vehiclesGfx
+          .rect(pillarX, glassTop, 0.5, glassBot - glassTop)
+          .fill({ color: v.body });
+        // Door handle hint on the chassis.
+        vehiclesGfx
+          .rect(cabinCenter - 1.2, chassisTop + 0.7, 2.4, 0.3)
+          .fill({ color: 0x000000, alpha: 0.35 });
+      }
+
+      // Front bumper / grille darkening at the leading edge — reinforces
+      // direction-of-travel cue.
+      const frontEdgeX = goingRight ? px + halfLen : px - halfLen;
+      vehiclesGfx
+        .rect(frontEdgeX - dir * 1.2 - 0.25, chassisBot - 1.4, 1.2, 1.4)
+        .fill({ color: 0x000000, alpha: 0.32 });
+
+      // Body shadow on the asphalt directly under the car.
+      vehiclesGfx
+        .ellipse(px, py + 6.4, halfLen + 1.2, 0.7)
+        .fill({ color: 0x000000, alpha: 0.45 });
+
+      // --- Lights at night ---
+      // Two-stage cone (a brighter near-cone + a softer long throw) plus a
+      // ground-glow puddle on the asphalt where the beam lands. The cone
+      // uses additive blend (lightsGfx.blendMode = "add") so it brightens
+      // whatever it crosses instead of just sitting on top — that's what
+      // sells "the headlights are actually illuminating the road".
       if (nightFactor > 0.05) {
         const headX = goingRight ? px + halfLen : px - halfLen;
         const tailX = goingRight ? px - halfLen : px + halfLen;
-        // Headlight bulb
-        lightsGfx.circle(headX, py + 1, 1.3).fill({ color: v.headlight, alpha: 0.95 * nightFactor });
-        // Headlight cone
-        const cone = goingRight ? 22 : -22;
+        const lampY = chassisTop + 1.4; // low-mounted lamps, like real cars
+        // Headlight bulb — a bright core with a soft halo around it.
         lightsGfx
-          .moveTo(headX, py + 1)
-          .lineTo(headX + cone, py - 1)
-          .lineTo(headX + cone, py + 5)
+          .circle(headX, lampY, 2.2)
+          .fill({ color: v.headlight, alpha: 0.28 * nightFactor });
+        lightsGfx
+          .circle(headX, lampY, 1.0)
+          .fill({ color: v.headlight, alpha: 0.95 * nightFactor });
+        // Long throw: a 38 px soft cone that fades to nothing at the tip.
+        const longLen = 38 * dir;
+        lightsGfx
+          .moveTo(headX, lampY)
+          .lineTo(headX + longLen, lampY - 2.2)
+          .lineTo(headX + longLen, lampY + 4.0)
           .closePath()
-          .fill({ color: v.headlight, alpha: 0.18 * nightFactor });
-        // Taillight
-        lightsGfx.circle(tailX, py + 1, 1.0).fill({ color: v.taillight, alpha: 0.85 * nightFactor });
+          .fill({ color: v.headlight, alpha: 0.22 * nightFactor });
+        // Bright near-cone: shorter and stronger, gives the beam a clear core.
+        const nearLen = 16 * dir;
+        lightsGfx
+          .moveTo(headX, lampY)
+          .lineTo(headX + nearLen, lampY - 1.0)
+          .lineTo(headX + nearLen, lampY + 2.6)
+          .closePath()
+          .fill({ color: v.headlight, alpha: 0.38 * nightFactor });
+        // Ground-glow puddle — an ellipse on the asphalt where the beam
+        // lands. Sits on chassisBot+1 (just below the wheel line) so it
+        // reads as a lit patch of road, not a floating disc.
+        const puddleX = headX + dir * 14;
+        lightsGfx
+          .ellipse(puddleX, chassisBot + 1.2, 12, 1.6)
+          .fill({ color: v.headlight, alpha: 0.32 * nightFactor });
+        // Taillight bulb + soft red halo.
+        lightsGfx
+          .circle(tailX, lampY, 1.8)
+          .fill({ color: v.taillight, alpha: 0.30 * nightFactor });
+        lightsGfx
+          .circle(tailX, lampY, 0.85)
+          .fill({ color: v.taillight, alpha: 0.95 * nightFactor });
       }
+
       // Emergency flasher (always visible, even in daytime). Driven by the
       // pause-aware `visualClock` so a paused game shows a frozen strobe.
       if (v.emergency) {
         const t = (visualClock * 0.005) % 1;
         const blueFirst = t < 0.5;
         const flashColor = blueFirst ? 0x4a8cff : 0xff4a4a;
-        lightsGfx.circle(px, py - 2.5, 1.6).fill({ color: flashColor, alpha: 0.95 });
-        lightsGfx.circle(px, py - 2.5, 4).fill({ color: flashColor, alpha: 0.30 });
+        // Roof light bar mounted on top of the cabin.
+        const barY = cabinTop - 0.8;
+        lightsGfx
+          .rect(px - 3.2, barY, 6.4, 0.9)
+          .fill({ color: flashColor, alpha: 0.95 });
+        lightsGfx
+          .circle(px, barY + 0.4, 4)
+          .fill({ color: flashColor, alpha: 0.3 });
       }
     }
   }

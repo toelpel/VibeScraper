@@ -7,6 +7,7 @@ import {
   UNHAPPY_THRESHOLD,
 } from "./happiness.js";
 import type { RoomKind } from "./rooms.js";
+import { generateWish, isWishSatisfied } from "./wishes.js";
 
 /**
  * The Person model — every long-term inhabitant of the tower is a real entity
@@ -57,6 +58,32 @@ export interface Person {
    * to null whenever happiness recovers. Drives the move-out grace period.
    */
   unhappySinceTick?: number | null;
+  /**
+   * A single open wish this person carries — typically "I wish there was a
+   * yoga-studio in this tower". Generated at spawn time from their archetype
+   * and the current tower roster. Stays unsatisfied until the player actually
+   * builds the missing room (or the wish becomes obsolete).
+   *
+   * Optional so older saves migrate transparently. New residents always get
+   * a wish if there's an unbuilt amenity that would fit them.
+   */
+  wish?: Wish | null;
+}
+
+/**
+ * A single open wish a Person carries. Today only "amenity" wishes exist
+ * (= "I want this room kind built"); the type is open-ended so future kinds
+ * (e.g. "shorter-commute", "pet-allowed") can be added without breaking the
+ * shape.
+ */
+export interface Wish {
+  kind: "amenity";
+  /** RoomKind the person would love to see in the tower. */
+  amenityKind: RoomKind;
+  /** Sim-tick when the wish first surfaced. */
+  createdTick: number;
+  /** Sim-tick when the wish was satisfied (room of this kind exists), or null. */
+  satisfiedTick: number | null;
 }
 
 const FIRST_NAMES = [
@@ -95,7 +122,28 @@ const EMPLOYEE_ARCHETYPES = [
   { label: "Manager:in", colors: [0x7d88c8, 0x4a5898] },
   { label: "Putzkraft", colors: [0x9ee0d4, 0x6aa898] },
   { label: "Wachpersonal", colors: [0xa0a8c0, 0x707898] },
+  // Specialised roles for the newer room kinds — keeps a Cafe staffed by an
+  // actual Barista instead of "any random off-tower employee".
+  { label: "Bibliothekar:in", colors: [0xc8a878, 0x8a6850] },
+  { label: "Kurator:in", colors: [0xa6c8e8, 0x6088b0] },
+  { label: "Trainer:in", colors: [0x9ee0d4, 0x5aa0a8] },
 ];
+
+/**
+ * Archetype label → color palette. Built once at module load from the resident
+ * + employee + wedding pools so we can spawn an off-tower employee with *any*
+ * archetype label (resident or employee) and still pick a sensible tint.
+ *
+ * This is what makes "Künstler:in works in your art-gallery" possible — the
+ * Künstler:in label comes from RESIDENT_ARCHETYPES, but if no resident is
+ * around we still need to spawn one off-tower with the right colors.
+ */
+const ARCHETYPE_PALETTE: Record<string, { colors: number[] }> = (() => {
+  const out: Record<string, { colors: number[] }> = {};
+  for (const a of RESIDENT_ARCHETYPES) out[a.label] = { colors: a.colors };
+  for (const a of EMPLOYEE_ARCHETYPES) out[a.label] = { colors: a.colors };
+  return out;
+})();
 
 const GUEST_ARCHETYPES = [
   { label: "Tourist:in", colors: [0xffd097, 0xc09060] },
@@ -129,7 +177,50 @@ const WORKPLACE_KINDS: RoomKind[] = [
   "security",
   "cinema",
   "party-hall",
+  "cafe",
+  "clinic",
+  "library",
+  "gym",
+  "rooftop-bar",
+  "yoga-studio",
+  "podcast-studio",
+  "art-gallery",
 ];
+
+/**
+ * Maps a workplace RoomKind → archetype labels that are qualified to work
+ * there. Used both when matching unemployed residents to open positions and
+ * when spawning off-tower employees for unfilled positions.
+ *
+ * The list mixes resident archetypes (Künstler:in, Therapeut:in, ...) and
+ * employee archetypes (Barista, Kellner:in, ...) — anyone whose profession
+ * realistically fits. A resident only takes a job that matches their
+ * archetype: a Komponist:in won't quietly accept an office job; they wait
+ * for a podcast-studio or stay creatively unemployed.
+ *
+ * Order is preference-rough: earlier entries are picked slightly more often
+ * when multiple fit (the off-tower spawner uses uniform RNG, but a more
+ * targeted picker could weight by index).
+ */
+const WORKPLACE_FITS: Partial<Record<RoomKind, string[]>> = {
+  office: ["Programmer:in", "Designer:in", "Manager:in", "Architekt:in", "Schreiber:in", "Aktivist:in", "Foundler:in"],
+  coworking: ["Programmer:in", "Designer:in", "Architekt:in", "Foundler:in", "Schreiber:in", "Aktivist:in", "Manager:in"],
+  "data-center": ["Programmer:in", "Forscher:in"],
+  shop: ["Verkäufer:in"],
+  restaurant: ["Kellner:in", "Barista"],
+  cafe: ["Barista", "Kellner:in"],
+  "rooftop-bar": ["Kellner:in", "Barista"],
+  housekeeping: ["Putzkraft"],
+  security: ["Wachpersonal"],
+  cinema: ["Manager:in", "Künstler:in"],
+  "party-hall": ["DJ", "Manager:in", "Kellner:in"],
+  "podcast-studio": ["Komponist:in", "Programmer:in", "Designer:in"],
+  "art-gallery": ["Kurator:in", "Künstler:in"],
+  "yoga-studio": ["Therapeut:in", "Trainer:in"],
+  clinic: ["Therapeut:in", "Forscher:in"],
+  library: ["Bibliothekar:in", "Schreiber:in"],
+  gym: ["Trainer:in", "Therapeut:in"],
+};
 
 /** Average residents (people) per residence room. */
 function residentsPerRoom(kind: RoomKind): { min: number; max: number } {
@@ -150,6 +241,14 @@ function employeesPerRoom(kind: RoomKind): { min: number; max: number } {
     case "security": return { min: 1, max: 2 };
     case "cinema": return { min: 2, max: 4 };
     case "party-hall": return { min: 2, max: 4 };
+    case "cafe": return { min: 1, max: 2 };
+    case "rooftop-bar": return { min: 1, max: 3 };
+    case "podcast-studio": return { min: 1, max: 2 };
+    case "art-gallery": return { min: 1, max: 2 };
+    case "yoga-studio": return { min: 1, max: 2 };
+    case "clinic": return { min: 1, max: 3 };
+    case "library": return { min: 1, max: 2 };
+    case "gym": return { min: 1, max: 3 };
     default: return { min: 0, max: 0 };
   }
 }
@@ -218,7 +317,7 @@ function pickArchetype(rng: () => number, role: PersonRole): {
 export interface SyncPersonsResult {
   persons: Person[];
   events: Array<{
-    kind: "moveIn" | "moveOut" | "checkIn" | "checkOut";
+    kind: "moveIn" | "moveOut" | "checkIn" | "checkOut" | "wishGranted";
     person: Person;
     /** Human-readable reason — populated for unhappiness-driven moveOuts. */
     reason?: string;
@@ -307,15 +406,28 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
         hasPet: role === "resident" && rng() < 0.22,
         color: a.color,
         bestFriendId: null,
+        wish: null,
       };
+      // Residents get a wish (60% chance) tied to their archetype and the
+      // current room roster. Guests don't — their stay is too short to care.
+      if (role === "resident" && rng() < 0.7) {
+        person.wish = generateWish(person, state, tick, rng);
+      }
       survivors.push(person);
       events.push({ kind: role === "guest" ? "checkIn" : "moveIn", person });
     }
   }
 
-  // Spawn employees for workplaces. Tries to assign existing residents first
-  // (so a resident gets a job in the same building when possible), then
-  // spawns "off-tower" employees if needed.
+  // Spawn employees for workplaces. Two-stage match:
+  //  1. Hire an unemployed resident *whose archetype fits* this workplace
+  //     (a Programmer:in for an office, a Barista for a café, ...). This
+  //     keeps the labels honest — we don't draft a Komponist:in into a desk
+  //     job just because the seat is empty.
+  //  2. If no fitting resident is available, spawn an off-tower employee
+  //     drawing from the same per-workplace fitting pool. The pool mixes
+  //     resident-style archetypes (Künstler:in, Therapeut:in) and employee-
+  //     style ones (Barista, Bibliothekar:in) — whoever realistically does
+  //     the job in real life.
   for (const r of state.rooms) {
     if (!WORKPLACE_KINDS.includes(r.kind)) continue;
     const cap = employeesPerRoom(r.kind);
@@ -324,24 +436,40 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
     const seedRng = mulberry32(hashStr(r.id) ^ state.seed ^ 0xc3d4e5);
     const target = cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
     if (have >= target) continue;
+    const fits = WORKPLACE_FITS[r.kind] ?? [];
     for (let i = have; i < target; i++) {
-      // Try to find an unemployed resident first.
+      // Hire a fitting unemployed resident if one exists.
       const candidate = survivors.find(
-        (p) => p.role === "resident" && p.workRoomId === null,
+        (p) =>
+          p.role === "resident" &&
+          p.workRoomId === null &&
+          fits.includes(p.archetype),
       );
       if (candidate) {
         candidate.workRoomId = r.id;
         continue;
       }
-      // Spawn off-tower employee
+      // No fitting resident → spawn off-tower with a fitting archetype.
       const personSeed = (hashStr(r.id) ^ state.seed ^ (i * 0x85ebca6b) ^ (tick + 1)) >>> 0;
       const rng = mulberry32(personSeed);
-      const a = pickArchetype(rng, "employee");
+      let label: string;
+      let color: number;
+      if (fits.length > 0) {
+        label = fits[Math.floor(rng() * fits.length)] ?? fits[0]!;
+        const palette = ARCHETYPE_PALETTE[label]?.colors ?? [0x888888];
+        color = palette[Math.floor(rng() * palette.length)] ?? 0x888888;
+      } else {
+        // Defensive fallback for a workplace kind without an explicit fits
+        // list (shouldn't normally happen — every WORKPLACE_KIND has fits).
+        const a = pickArchetype(rng, "employee");
+        label = a.label;
+        color = a.color;
+      }
       const stage = pickLifeStage(rng, "employee");
       const person: Person = {
         id: `p${nextIdSeq++}`,
         name: pickName(rng),
-        archetype: a.label,
+        archetype: label,
         homeRoomId: null,
         workRoomId: r.id,
         role: "employee",
@@ -349,7 +477,7 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
         arrivedTick: tick,
         leavesTick: null,
         hasPet: false,
-        color: a.color,
+        color,
         bestFriendId: null,
       };
       survivors.push(person);
@@ -375,6 +503,19 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
     const buddy = candidates[Math.floor(rng() * candidates.length)]!;
     p.bestFriendId = buddy.id;
     if (!buddy.bestFriendId) buddy.bestFriendId = p.id;
+  }
+
+  // Wish satisfaction sweep — for every resident with an open wish, check if
+  // the wished-for room kind now exists in the tower. If so, stamp the wish
+  // satisfied and emit a `wishGranted` toast. The happiness boost itself is
+  // applied as a factor inside computeHappiness (further down), so it shows
+  // up in the same recompute pass.
+  for (const p of survivors) {
+    if (!p.wish || p.wish.satisfiedTick !== null) continue;
+    if (isWishSatisfied(p.wish, state)) {
+      p.wish.satisfiedTick = tick;
+      events.push({ kind: "wishGranted", person: p });
+    }
   }
 
   // Recompute happiness for every survivor against the (now fully populated)
