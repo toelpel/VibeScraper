@@ -3530,6 +3530,1094 @@ function composeSkylineDaybreak(): Uint8Array {
 
 
 // ===========================================================================
+// Phase 3.4 additions — twelve more in-game tracks for variety.
+//
+// Each follows the same intro/A/B/A'/outro skeleton (~40-48 bars total) so the
+// shuffle bag can reach for any of them without a sudden energy cliff. They
+// span new colour points the prior set was thin on: bohemian acoustic, eco
+// ambient, weekend bossa, chiptune playfulness, gallery hush, dark synthwave,
+// festival celebration.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// 24. Atelier Hours — bohemian acoustic (A minor, 96 BPM)
+// ---------------------------------------------------------------------------
+function composeAtelierHours(): Uint8Array {
+  const c = new Composer(96);
+  c.setProgram(CH.GUITAR, GM.NYLON_GUITAR).setChannel(CH.GUITAR, { vol: 92, pan: 56, reverb: 75 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 78, pan: 72, reverb: 95 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 85, pan: 64, reverb: 35 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 95 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 60, pan: 50, reverb: 80 });
+  c.setChannel(CH.DRUMS, { vol: 60, reverb: 60 });
+
+  // Am — F — C — G
+  const A = [[57, 60, 64, 67], [53, 57, 60, 65], [60, 64, 67, 72], [55, 59, 62, 67]];
+  // Em — Am — Dm — G (relative-mode bridge)
+  const B = [[52, 55, 59, 62], [57, 60, 64, 67], [50, 53, 57, 62], [55, 59, 62, 67]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — nylon arpeggios, strings swell
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    c.arp(CH.GUITAR, [ch[0]!, ch[1]!, ch[2]!, ch[3]!, ch[2]!, ch[1]!], t + b * bar, bar, 58);
+    padChord(c, CH.STRINGS, ch, t + b * bar, bar, 32 + b * 6);
+  }
+  t += 4 * bar;
+
+  // A — flute melody over guitar comp
+  compBeats13(c, CH.GUITAR, t, A, 16, 64);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 80);
+  sustainChords(c, CH.STRINGS, t, A, 16, 45);
+  brushedJazzKit(c, t, 16, { kick: 35, snare: 30, ride: 38 });
+  const fluteAH: Array<[number | null, number]> = [
+    [76, 1.5], [72, 0.5], [69, 1], [72, 1],
+    [69, 1], [72, 1], [76, 2],
+    [72, 1.5], [76, 0.5], [79, 1], [76, 1],
+    [74, 1], [72, 1], [69, 2],
+  ];
+  c.phrase(CH.LEAD, t, fluteAH, 75);
+  c.phrase(CH.LEAD, t + 8 * bar, fluteAH, 70);
+  t += 16 * bar;
+
+  // B — rhodes carries the harmony, flute rests
+  compBeats13(c, CH.RHODES, t, B, 8, 60);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 75);
+  sustainChords(c, CH.STRINGS, t, B, 8, 50);
+  brushedJazzKit(c, t, 8, { kick: 35, snare: 30, ride: 35 });
+  for (let b = 0; b < 8; b += 2) {
+    const ch = B[b % B.length]!;
+    c.arp(CH.GUITAR, [ch[1]!, ch[2]!, ch[3]!], t + b * bar + beat * 2, beat * 2, 55);
+  }
+  t += 8 * bar;
+
+  // A' — full band
+  compBeats13(c, CH.GUITAR, t, A, 16, 70);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 85);
+  sustainChords(c, CH.STRINGS, t, A, 16, 55);
+  brushedJazzKit(c, t, 16, { kick: 42, snare: 36, ride: 42 });
+  c.phrase(CH.LEAD, t, fluteAH, 80);
+  c.phrase(CH.LEAD, t + 8 * bar, fluteAH, 75);
+  t += 16 * bar;
+
+  // Outro — taper
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    c.arp(CH.GUITAR, [ch[0]!, ch[1]!, ch[2]!, ch[3]!], tt, bar, 70 - b * 14);
+    padChord(c, CH.STRINGS, ch, tt, bar, 50 - b * 8);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 75 - b * 12);
+  }
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 25. Skybar Reverie — luxe lounge sax (G major, 88 BPM)
+// ---------------------------------------------------------------------------
+function composeSkybarReverie(): Uint8Array {
+  const c = new Composer(88);
+  c.setProgram(CH.LEAD, GM.ALTO_SAX).setChannel(CH.LEAD, { vol: 88, pan: 60, reverb: 90 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 80, pan: 70, reverb: 75 });
+  c.setProgram(CH.BASS, GM.FRETLESS_BASS).setChannel(CH.BASS, { vol: 88, pan: 64, reverb: 40 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 100 });
+  c.setProgram(CH.GUITAR, GM.JAZZ_GUITAR).setChannel(CH.GUITAR, { vol: 60, pan: 45, reverb: 70 });
+  c.setChannel(CH.DRUMS, { vol: 60, reverb: 50 });
+
+  // II-V-I cycle in G major
+  const A = [[57, 60, 64, 67], [50, 54, 57, 60], [55, 59, 62, 66], [60, 64, 67, 71]];
+  // Bm7 — E7 — Am7 — D7
+  const B = [[59, 62, 66, 69], [52, 56, 59, 62], [57, 60, 64, 67], [50, 54, 57, 60]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — rhodes solo + sax pickup
+  compBeats13(c, CH.RHODES, t, A, 4, 55);
+  sustainChords(c, CH.STRINGS, t, A, 4, 35);
+  c.note(CH.BASS, A[0]![0]! - 12, t, c.bars(4), 60);
+  c.note(CH.LEAD, 71, t + 3 * bar + beat * 2, beat * 2, 70);
+  t += 4 * bar;
+
+  const saxTheme: Array<[number | null, number]> = [
+    [76, 1], [74, 1], [72, 1], [69, 1],
+    [74, 1], [72, 1.5], [69, 0.5], [66, 1],
+    [71, 1], [74, 1], [76, 1.5], [74, 0.5],
+    [72, 2], [76, 1], [72, 1],
+  ];
+
+  // A — sax theme
+  compBeats13(c, CH.RHODES, t, A, 16, 65);
+  sustainChords(c, CH.STRINGS, t, A, 16, 45);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 80);
+  brushedJazzKit(c, t, 16, { kick: 40, snare: 35, ride: 45 });
+  c.phrase(CH.LEAD, t, saxTheme, 78);
+  c.phrase(CH.LEAD, t + 8 * bar, saxTheme, 75);
+  t += 16 * bar;
+
+  // B — bridge with guitar fills
+  compBeats13(c, CH.RHODES, t, B, 8, 60);
+  sustainChords(c, CH.STRINGS, t, B, 8, 50);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 75);
+  brushedJazzKit(c, t, 8, { kick: 40, snare: 35, ride: 40 });
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    c.arp(CH.GUITAR, [ch[0]! + 12, ch[1]! + 12, ch[2]! + 12], t + b * bar + beat * 2, beat * 2, 55);
+  }
+  t += 8 * bar;
+
+  // A' — full energy
+  compBeats13(c, CH.RHODES, t, A, 16, 70);
+  sustainChords(c, CH.STRINGS, t, A, 16, 55);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 85);
+  brushedJazzKit(c, t, 16, { kick: 50, snare: 45, ride: 50 });
+  c.phrase(CH.LEAD, t, saxTheme, 85);
+  c.phrase(CH.LEAD, t + 8 * bar, saxTheme, 82);
+  t += 16 * bar;
+
+  // Outro — sax holds
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    compBeats13(c, CH.RHODES, tt, [ch], 1, 60 - b * 10);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 50 - b * 8);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 75 - b * 12);
+  }
+  c.note(CH.LEAD, 67, t, c.bars(4), 78);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 26. Solar Hum — eco ambient (F major, 72 BPM, drumless)
+// ---------------------------------------------------------------------------
+function composeSolarHum(): Uint8Array {
+  const c = new Composer(72);
+  c.setProgram(CH.PAD, GM.HALO_PAD).setChannel(CH.PAD, { vol: 90, pan: 64, reverb: 120 });
+  c.setProgram(CH.STRINGS, GM.WARM_PAD).setChannel(CH.STRINGS, { vol: 70, pan: 64, reverb: 110 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 60, pan: 75, reverb: 120 });
+  c.setProgram(CH.PIANO, GM.HARP).setChannel(CH.PIANO, { vol: 75, pan: 50, reverb: 100 });
+  c.setProgram(CH.LEAD, GM.PAN_FLUTE).setChannel(CH.LEAD, { vol: 70, pan: 64, reverb: 110 });
+  c.setProgram(CH.BASS, GM.CONTRABASS).setChannel(CH.BASS, { vol: 60, pan: 64, reverb: 70 });
+
+  // F — C/E — Dm7 — Bb
+  const A = [[53, 57, 60, 65], [52, 55, 60, 64], [50, 53, 57, 60], [46, 50, 53, 58]];
+  // Am7 — Dm7 — Gm7 — C7
+  const B = [[45, 48, 52, 55], [50, 53, 57, 60], [43, 46, 50, 53], [48, 52, 55, 58]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — pads breathe in
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    padChord(c, CH.PAD, ch, t + b * bar, bar, 30 + b * 8);
+    padChord(c, CH.STRINGS, ch, t + b * bar, bar, 25 + b * 7);
+  }
+  c.note(CH.BASS, A[0]![0]! - 12, t, c.bars(4), 50);
+  t += 4 * bar;
+
+  // A — harp arpeggios, sparse pan flute
+  sustainChords(c, CH.PAD, t, A, 16, 70);
+  sustainChords(c, CH.STRINGS, t, A, 16, 60);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 60);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[3]!, ch[2]! + 12, ch[1]! + 12], tt, bar, 58);
+    if (b % 4 === 0) c.note(CH.BELL, ch[3]! + 12, tt, beat * 4, 60);
+  }
+  c.note(CH.LEAD, 72, t + 4 * bar, beat * 3, 60);
+  c.note(CH.LEAD, 76, t + 6 * bar + beat, beat * 3, 65);
+  c.note(CH.LEAD, 74, t + 12 * bar, beat * 3, 60);
+  t += 16 * bar;
+
+  // B — descend into minor relative
+  sustainChords(c, CH.PAD, t, B, 8, 75);
+  sustainChords(c, CH.STRINGS, t, B, 8, 65);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 65);
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]! + 12, ch[1]! + 12, ch[2]!, ch[3]!], tt, bar, 55);
+    if (b === 4) c.note(CH.BELL, 79, tt, beat * 4, 58);
+  }
+  t += 8 * bar;
+
+  // A' — pan flute carries melody
+  sustainChords(c, CH.PAD, t, A, 16, 75);
+  sustainChords(c, CH.STRINGS, t, A, 16, 65);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 65);
+  const fluteSH: Array<[number | null, number]> = [
+    [77, 2], [76, 1], [72, 1],
+    [76, 2], [72, 1], [69, 1],
+    [74, 2], [72, 1], [69, 1],
+    [70, 2], [69, 2],
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar, fluteSH, 70);
+  c.phrase(CH.LEAD, t + 12 * bar, fluteSH, 65);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[3]!], tt, bar, 50);
+    if (b % 4 === 0) c.note(CH.BELL, ch[2]! + 12, tt, beat * 4, 55);
+  }
+  t += 16 * bar;
+
+  // Outro — wash out
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    padChord(c, CH.PAD, ch, tt, bar, 70 - b * 12);
+    padChord(c, CH.STRINGS, ch, tt, bar, 60 - b * 12);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 60 - b * 10);
+  }
+  c.note(CH.BELL, 77, t, c.bars(4), 55);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 27. Midtown Shuffle — weekend bossa (G minor, 102 BPM)
+// ---------------------------------------------------------------------------
+function composeMidtownShuffle(): Uint8Array {
+  const c = new Composer(102);
+  const r = rng(0x517a);
+  c.setProgram(CH.GUITAR, GM.JAZZ_GUITAR).setChannel(CH.GUITAR, { vol: 88, pan: 50, reverb: 70 });
+  c.setProgram(CH.LEAD, GM.FLUTE).setChannel(CH.LEAD, { vol: 80, pan: 70, reverb: 90 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 90, pan: 64, reverb: 35 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 50, pan: 64, reverb: 90 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 60, pan: 55, reverb: 75 });
+  c.setChannel(CH.DRUMS, { vol: 65, reverb: 50 });
+
+  // Gm7 — Cm7 — D7 — Gm7
+  const A = [[55, 58, 62, 65], [48, 51, 55, 58], [50, 54, 57, 60], [55, 58, 62, 65]];
+  // Eb7 — Am7b5 — D7 — Gm7
+  const B = [[51, 55, 58, 61], [45, 48, 51, 55], [50, 54, 57, 60], [55, 58, 62, 65]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — guitar comp + bossa kit fade-in
+  compBeats13(c, CH.GUITAR, t, A, 4, 55);
+  walkingBass(c, CH.BASS, t, 43, 4, r, 65); // G2 root
+  bossaKit(c, t, 4, { kick: 40, snare: 30, hat: 30 });
+  t += 4 * bar;
+
+  const fluteMS: Array<[number | null, number]> = [
+    [70, 1], [67, 1], [65, 1], [63, 1],
+    [60, 1.5], [62, 0.5], [63, 1], [60, 1],
+    [62, 1], [65, 1], [67, 1.5], [70, 0.5],
+    [67, 2], [62, 1], [58, 1],
+  ];
+
+  // A — bossa, flute theme
+  compBeats13(c, CH.GUITAR, t, A, 16, 65);
+  walkingBass(c, CH.BASS, t, 43, 16, r, 75);
+  sustainChords(c, CH.STRINGS, t, A, 16, 40);
+  bossaKit(c, t, 16, { kick: 55, snare: 45, hat: 45 });
+  c.phrase(CH.LEAD, t, fluteMS, 75);
+  c.phrase(CH.LEAD, t + 8 * bar, fluteMS, 72);
+  t += 16 * bar;
+
+  // B — bridge, rhodes carries
+  compBeats13(c, CH.RHODES, t, B, 8, 65);
+  walkingBass(c, CH.BASS, t, 39, 8, r, 70);
+  sustainChords(c, CH.STRINGS, t, B, 8, 45);
+  bossaKit(c, t, 8, { kick: 55, snare: 45, hat: 45 });
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    c.note(CH.GUITAR, ch[2]! + 12, t + b * bar + beat * 2, beat * 2, 60);
+  }
+  t += 8 * bar;
+
+  // A' — guitar improv
+  compBeats13(c, CH.GUITAR, t, A, 16, 72);
+  walkingBass(c, CH.BASS, t, 43, 16, r, 80);
+  sustainChords(c, CH.STRINGS, t, A, 16, 50);
+  bossaKit(c, t, 16, { kick: 60, snare: 50, hat: 50 });
+  c.phrase(CH.LEAD, t, fluteMS, 82);
+  c.phrase(CH.LEAD, t + 8 * bar, fluteMS, 78);
+  t += 16 * bar;
+
+  // Outro — fade
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    compBeats13(c, CH.GUITAR, tt, [ch], 1, 65 - b * 13);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 45 - b * 9);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 75 - b * 14);
+  }
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 28. Pixel Lobby — playful chiptune-flavored daytime (C major, 116 BPM)
+// ---------------------------------------------------------------------------
+function composePixelLobby(): Uint8Array {
+  const c = new Composer(116);
+  c.setProgram(CH.LEAD, GM.SQUARE_LEAD).setChannel(CH.LEAD, { vol: 78, pan: 60, reverb: 50 });
+  c.setProgram(CH.EXTRA, GM.SAW_LEAD).setChannel(CH.EXTRA, { vol: 65, pan: 70, reverb: 50 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_1).setChannel(CH.BASS, { vol: 88, pan: 64, reverb: 25 });
+  c.setProgram(CH.PIANO, GM.MARIMBA).setChannel(CH.PIANO, { vol: 70, pan: 45, reverb: 60 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 65, pan: 75, reverb: 80 });
+  c.setProgram(CH.PAD, GM.POLYSYNTH_PAD).setChannel(CH.PAD, { vol: 50, pan: 64, reverb: 70 });
+  c.setChannel(CH.DRUMS, { vol: 78, reverb: 35 });
+
+  // C — Am — F — G
+  const A = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
+  // Dm — G — C — Am
+  const B = [[50, 53, 57], [55, 59, 62], [60, 64, 67], [57, 60, 64]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const eighth = c.beats(0.5);
+  let t = 0;
+
+  // Intro — marimba arp + bass tease
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[1]!], t + b * bar, bar, 60);
+    padChord(c, CH.PAD, ch, t + b * bar, bar, 35);
+    if (b >= 2) c.note(CH.BASS, ch[0]! - 24, t + b * bar, bar, 75);
+  }
+  t += 4 * bar;
+
+  const squareMel: Array<[number | null, number]> = [
+    [72, 0.5], [76, 0.5], [79, 0.5], [76, 0.5], [72, 1], [74, 1],
+    [76, 0.5], [79, 0.5], [81, 0.5], [79, 0.5], [76, 1], [72, 1],
+    [69, 0.5], [72, 0.5], [76, 0.5], [72, 0.5], [69, 1], [67, 1],
+    [67, 0.5], [69, 0.5], [71, 0.5], [69, 0.5], [67, 1], [62, 1],
+  ];
+
+  // A — full chiptune groove
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 88);
+    // Off-beat root pulse
+    for (let i = 0; i < 4; i++) {
+      c.note(CH.BASS, ch[0]! - 12, tt + i * beat + eighth, Math.round(eighth * 0.9), 65);
+    }
+    padChord(c, CH.PAD, ch, tt, bar, 45);
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[1]!], tt, bar, 55);
+    // Drums
+    c.drum(DRUM.KICK, tt, 95);
+    c.drum(DRUM.KICK, tt + beat * 2, 90);
+    c.drum(DRUM.SNARE, tt + beat, 78);
+    c.drum(DRUM.SNARE, tt + beat * 3, 78);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + i * eighth, 38);
+  }
+  c.phrase(CH.LEAD, t, squareMel, 80);
+  c.phrase(CH.LEAD, t + 8 * bar, squareMel, 78);
+  t += 16 * bar;
+
+  // B — saw lead takes over, fewer drums
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 80);
+    padChord(c, CH.PAD, ch, tt, bar, 50);
+    c.arp(CH.EXTRA, [ch[0]! + 12, ch[1]! + 12, ch[2]! + 12, ch[1]! + 12], tt, bar, 65);
+    c.drum(DRUM.KICK, tt, 90);
+    c.drum(DRUM.SNARE, tt + beat * 2, 75);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.HAT_CLOSED, tt + i * beat + eighth, 35);
+    if (b % 2 === 0) c.note(CH.BELL, ch[2]! + 12, tt, beat * 2, 65);
+  }
+  t += 8 * bar;
+
+  // A' — both leads in counterpoint
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 92);
+    for (let i = 0; i < 4; i++) c.note(CH.BASS, ch[0]! - 12, tt + i * beat + eighth, Math.round(eighth * 0.9), 68);
+    padChord(c, CH.PAD, ch, tt, bar, 50);
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[1]!], tt, bar, 60);
+    c.drum(DRUM.KICK, tt, 100);
+    c.drum(DRUM.KICK, tt + beat * 2, 95);
+    c.drum(DRUM.SNARE, tt + beat, 82);
+    c.drum(DRUM.SNARE, tt + beat * 3, 82);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + i * eighth, i === 7 ? 60 : 40);
+  }
+  c.phrase(CH.LEAD, t, squareMel, 88);
+  c.phrase(CH.EXTRA, t + 8 * bar, squareMel, 70);
+  t += 16 * bar;
+
+  // Outro — power-down
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 85 - b * 18);
+    padChord(c, CH.PAD, ch, tt, bar, 50 - b * 10);
+    if (b < 3) {
+      c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!], tt, bar, 55 - b * 12);
+      c.drum(DRUM.KICK, tt, 90 - b * 22);
+    }
+  }
+  c.note(CH.BELL, 72, t + 3 * bar, c.beats(4), 70);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 29. Gallery Reverb — cultural hush (Eb major, 76 BPM, drumless)
+// ---------------------------------------------------------------------------
+function composeGalleryReverb(): Uint8Array {
+  const c = new Composer(76);
+  c.setProgram(CH.PIANO, GM.HARP).setChannel(CH.PIANO, { vol: 88, pan: 50, reverb: 110 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 70, pan: 75, reverb: 120 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 70, pan: 64, reverb: 115 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 60, pan: 64, reverb: 115 });
+  c.setProgram(CH.LEAD, GM.OBOE).setChannel(CH.LEAD, { vol: 65, pan: 64, reverb: 95 });
+  c.setProgram(CH.BASS, GM.CONTRABASS).setChannel(CH.BASS, { vol: 50, pan: 64, reverb: 80 });
+
+  // Ebmaj7 — Cm7 — Fm7 — Bb7
+  const A = [[51, 55, 58, 62], [48, 51, 55, 58], [53, 56, 60, 63], [46, 50, 53, 56]];
+  // Gm7 — Cm7 — Fm7 — Bb7
+  const B = [[55, 58, 62, 65], [48, 51, 55, 58], [53, 56, 60, 63], [46, 50, 53, 56]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — solitary harp arpeggios
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[3]!, ch[2]! + 12], t + b * bar, bar, 55);
+    padChord(c, CH.PAD, ch, t + b * bar, bar, 25 + b * 8);
+  }
+  c.note(CH.BASS, A[0]![0]! - 12, t, c.bars(4), 45);
+  t += 4 * bar;
+
+  // A — strings + harp + sparse glock
+  sustainChords(c, CH.PAD, t, A, 16, 60);
+  sustainChords(c, CH.STRINGS, t, A, 16, 55);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 50);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[3]!, ch[2]! + 12, ch[1]! + 12], tt, bar, 60);
+    if (b % 4 === 0) c.note(CH.BELL, ch[3]! + 12, tt, beat * 4, 65);
+    if (b % 4 === 2) c.note(CH.BELL, ch[2]! + 12, tt, beat * 2, 55);
+  }
+  t += 16 * bar;
+
+  // B — oboe enters
+  sustainChords(c, CH.PAD, t, B, 8, 65);
+  sustainChords(c, CH.STRINGS, t, B, 8, 60);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 55);
+  const oboeMel: Array<[number | null, number]> = [
+    [70, 2], [67, 1], [65, 1],
+    [63, 2], [62, 1], [60, 1],
+    [60, 2], [62, 1], [65, 1],
+    [63, 4],
+  ];
+  c.phrase(CH.LEAD, t, oboeMel, 65);
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    c.arp(CH.PIANO, [ch[0]!, ch[2]!, ch[3]!], t + b * bar + beat * 2, beat * 2, 50);
+  }
+  t += 8 * bar;
+
+  // A' — fuller, oboe carries
+  sustainChords(c, CH.PAD, t, A, 16, 65);
+  sustainChords(c, CH.STRINGS, t, A, 16, 60);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 55);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]!, ch[1]!, ch[2]!, ch[3]!], tt, bar, 55);
+    if (b % 4 === 0) c.note(CH.BELL, ch[3]! + 12, tt, beat * 4, 60);
+  }
+  c.phrase(CH.LEAD, t + 4 * bar, oboeMel, 70);
+  c.phrase(CH.LEAD, t + 12 * bar, oboeMel, 68);
+  t += 16 * bar;
+
+  // Outro — single bell echo
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    padChord(c, CH.PAD, ch, tt, bar, 60 - b * 12);
+    padChord(c, CH.STRINGS, ch, tt, bar, 55 - b * 12);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 50 - b * 10);
+  }
+  c.note(CH.BELL, 75, t + 2 * bar, c.beats(4), 60);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 30. Late Shift Glow — corporate evening Rhodes (A minor, 92 BPM)
+// ---------------------------------------------------------------------------
+function composeLateShiftGlow(): Uint8Array {
+  const c = new Composer(92);
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 95, pan: 55, reverb: 90 });
+  c.setProgram(CH.GUITAR, GM.CLEAN_GUITAR).setChannel(CH.GUITAR, { vol: 70, pan: 75, reverb: 75 });
+  c.setProgram(CH.BASS, GM.FINGER_BASS).setChannel(CH.BASS, { vol: 88, pan: 64, reverb: 30 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 100 });
+  c.setProgram(CH.LEAD, GM.SOPRANO_SAX).setChannel(CH.LEAD, { vol: 70, pan: 60, reverb: 90 });
+  c.setProgram(CH.BELL, GM.VIBES).setChannel(CH.BELL, { vol: 60, pan: 50, reverb: 95 });
+  c.setChannel(CH.DRUMS, { vol: 60, reverb: 55 });
+
+  // Am9 — Dm9 — G7 — Cmaj7
+  const A = [[57, 60, 64, 67, 71], [50, 53, 57, 60, 64], [55, 59, 62, 65], [60, 64, 67, 71]];
+  // Fmaj7 — Em7 — Dm7 — G7
+  const B = [[53, 57, 60, 64], [52, 55, 59, 62], [50, 53, 57, 60], [55, 59, 62, 65]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — rhodes alone
+  compBeats13(c, CH.RHODES, t, A, 4, 60);
+  c.note(CH.BASS, A[0]![0]! - 12, t, c.bars(4), 65);
+  t += 4 * bar;
+
+  // A — guitar comp + rhodes + brushes
+  compBeats13(c, CH.RHODES, t, A, 16, 70);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 80);
+  sustainChords(c, CH.STRINGS, t, A, 16, 45);
+  brushedJazzKit(c, t, 16, { kick: 35, snare: 30, ride: 40 });
+  for (let b = 0; b < 16; b += 2) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.GUITAR, ch[0]! + 12, tt + beat, beat * 2, 55);
+    c.note(CH.GUITAR, ch[2]! + 12, tt + beat * 3, beat, 50);
+  }
+  t += 16 * bar;
+
+  // B — soprano sax enters
+  compBeats13(c, CH.RHODES, t, B, 8, 65);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 75);
+  sustainChords(c, CH.STRINGS, t, B, 8, 50);
+  brushedJazzKit(c, t, 8, { kick: 35, snare: 30, ride: 38 });
+  const sopMel: Array<[number | null, number]> = [
+    [77, 1.5], [72, 0.5], [69, 1], [72, 1],
+    [76, 1], [72, 1], [69, 2],
+    [69, 1], [72, 1], [76, 1.5], [74, 0.5],
+    [72, 4],
+  ];
+  c.phrase(CH.LEAD, t, sopMel, 70);
+  t += 8 * bar;
+
+  // A' — full ensemble
+  compBeats13(c, CH.RHODES, t, A, 16, 75);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 85);
+  sustainChords(c, CH.STRINGS, t, A, 16, 55);
+  brushedJazzKit(c, t, 16, { kick: 40, snare: 35, ride: 45 });
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    if (b % 4 === 0) c.note(CH.BELL, ch[2]! + 12, tt, beat * 4, 65);
+  }
+  c.phrase(CH.LEAD, t + 4 * bar, sopMel, 75);
+  t += 16 * bar;
+
+  // Outro — rhodes lingers
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    compBeats13(c, CH.RHODES, tt, [ch], 1, 65 - b * 13);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 50 - b * 10);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 75 - b * 14);
+  }
+  c.note(CH.BELL, 76, t, c.bars(4), 60);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 31. Storm Window — moody night ambient (D minor, 64 BPM, drumless)
+// ---------------------------------------------------------------------------
+function composeStormWindow(): Uint8Array {
+  const c = new Composer(64);
+  c.setProgram(CH.PAD, GM.ATMOSPHERE_FX).setChannel(CH.PAD, { vol: 90, pan: 64, reverb: 127 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 75, pan: 64, reverb: 120 });
+  c.setProgram(CH.PIANO, GM.PIANO).setChannel(CH.PIANO, { vol: 75, pan: 50, reverb: 100 });
+  c.setProgram(CH.BELL, GM.TUBULAR_BELLS).setChannel(CH.BELL, { vol: 60, pan: 75, reverb: 127 });
+  c.setProgram(CH.BASS, GM.CONTRABASS).setChannel(CH.BASS, { vol: 70, pan: 64, reverb: 80 });
+  c.setProgram(CH.EXTRA, GM.CELLO).setChannel(CH.EXTRA, { vol: 65, pan: 55, reverb: 110 });
+
+  // Dm — Bbmaj7 — Gm7 — A7
+  const A = [[50, 53, 57], [46, 50, 53, 57], [43, 46, 50, 53], [45, 49, 52, 55]];
+  // Gm — Eb — Dm — A7
+  const B = [[43, 46, 50], [39, 43, 46], [38, 41, 45], [45, 49, 52, 55]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — atmosphere swells, low piano notes
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    padChord(c, CH.PAD, ch, t + b * bar, bar, 35 + b * 8);
+    if (b >= 2) padChord(c, CH.STRINGS, ch, t + b * bar, bar, 30 + (b - 2) * 8);
+    c.note(CH.PIANO, ch[0]! - 12, t + b * bar + beat, beat * 3, 50);
+  }
+  c.note(CH.BASS, 38 - 12, t, c.bars(4), 55);
+  t += 4 * bar;
+
+  // A — strings + low piano stabs + cello line
+  sustainChords(c, CH.PAD, t, A, 16, 65);
+  sustainChords(c, CH.STRINGS, t, A, 16, 60);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 65);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.PIANO, ch[0]! - 12, tt, bar, 60);
+    if (b % 2 === 1) c.note(CH.PIANO, ch[1]!, tt + beat * 2, beat * 2, 55);
+    // Cello sustained
+    c.note(CH.EXTRA, ch[1]!, tt, bar, 50);
+    if (b === 0 || b === 8) c.note(CH.BELL, 62, tt, beat * 4, 60);
+  }
+  t += 16 * bar;
+
+  // B — descend
+  sustainChords(c, CH.PAD, t, B, 8, 75);
+  sustainChords(c, CH.STRINGS, t, B, 8, 70);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 70);
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.note(CH.PIANO, ch[0]! - 12, tt, bar, 65);
+    c.note(CH.EXTRA, ch[1]!, tt, bar, 60);
+    if (b === 0 || b === 4) c.note(CH.BELL, ch[0]!, tt, beat * 4, 65);
+  }
+  t += 8 * bar;
+
+  // A' — fuller swell
+  sustainChords(c, CH.PAD, t, A, 16, 75);
+  sustainChords(c, CH.STRINGS, t, A, 16, 70);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 70);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.PIANO, ch[0]! - 12, tt, bar, 65);
+    c.note(CH.PIANO, ch[1]!, tt + beat * 2, beat * 2, 60);
+    c.note(CH.EXTRA, ch[2]!, tt, bar, 60);
+    if (b % 4 === 0) c.note(CH.BELL, ch[0]! + 12, tt, beat * 4, 70);
+  }
+  t += 16 * bar;
+
+  // Outro — fade with a final bell
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    padChord(c, CH.PAD, ch, tt, bar, 70 - b * 14);
+    padChord(c, CH.STRINGS, ch, tt, bar, 65 - b * 14);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 60 - b * 12);
+  }
+  c.note(CH.BELL, 50, t, c.bars(4), 65);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 32. Boulevard Sunshine — bright weekend brass (F major, 108 BPM)
+// ---------------------------------------------------------------------------
+function composeBoulevardSunshine(): Uint8Array {
+  const c = new Composer(108);
+  const r = rng(0x88c1);
+  c.setProgram(CH.LEAD, GM.TRUMPET).setChannel(CH.LEAD, { vol: 85, pan: 60, reverb: 70 });
+  c.setProgram(CH.EXTRA, GM.MUTED_TRUMPET).setChannel(CH.EXTRA, { vol: 70, pan: 75, reverb: 70 });
+  c.setProgram(CH.PIANO, GM.PIANO).setChannel(CH.PIANO, { vol: 80, pan: 50, reverb: 65 });
+  c.setProgram(CH.GUITAR, GM.JAZZ_GUITAR).setChannel(CH.GUITAR, { vol: 65, pan: 70, reverb: 60 });
+  c.setProgram(CH.BASS, GM.ACOUSTIC_BASS).setChannel(CH.BASS, { vol: 90, pan: 64, reverb: 30 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 95 });
+  c.setChannel(CH.DRUMS, { vol: 65, reverb: 50 });
+
+  // Fmaj7 — Dm7 — Gm7 — C7
+  const A = [[53, 57, 60, 64], [50, 53, 57, 60], [43, 46, 50, 53], [48, 52, 55, 58]];
+  // Bbmaj7 — Am7 — Gm7 — C7
+  const B = [[46, 50, 53, 57], [45, 48, 52, 55], [43, 46, 50, 53], [48, 52, 55, 58]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — piano + walking bass tease
+  compBeats13(c, CH.PIANO, t, A, 4, 60);
+  walkingBass(c, CH.BASS, t, 41, 4, r, 70);
+  brushedJazzKit(c, t, 4, { kick: 40, snare: 30, ride: 40 });
+  t += 4 * bar;
+
+  const trumpetMel: Array<[number | null, number]> = [
+    [72, 1], [69, 1], [65, 1], [69, 1],
+    [72, 1.5], [74, 0.5], [72, 1], [69, 1],
+    [70, 1], [72, 1], [74, 1.5], [70, 0.5],
+    [69, 2], [65, 1], [62, 1],
+  ];
+
+  // A — trumpet leads
+  compBeats13(c, CH.PIANO, t, A, 16, 70);
+  walkingBass(c, CH.BASS, t, 41, 16, r, 80);
+  sustainChords(c, CH.STRINGS, t, A, 16, 40);
+  brushedJazzKit(c, t, 16, { kick: 50, snare: 40, ride: 50 });
+  for (let b = 0; b < 16; b += 2) {
+    const ch = A[b % A.length]!;
+    c.note(CH.GUITAR, ch[2]! + 12, t + b * bar + beat * 2, beat, 55);
+  }
+  c.phrase(CH.LEAD, t, trumpetMel, 80);
+  c.phrase(CH.LEAD, t + 8 * bar, trumpetMel, 78);
+  t += 16 * bar;
+
+  // B — muted trumpet shadows
+  compBeats13(c, CH.PIANO, t, B, 8, 65);
+  walkingBass(c, CH.BASS, t, 46, 8, r, 75);
+  sustainChords(c, CH.STRINGS, t, B, 8, 45);
+  brushedJazzKit(c, t, 8, { kick: 50, snare: 40, ride: 48 });
+  for (let b = 0; b < 8; b += 2) {
+    const ch = B[b % B.length]!;
+    c.note(CH.EXTRA, ch[2]! + 12, t + b * bar + beat, beat * 2, 65);
+    c.note(CH.EXTRA, ch[3]! + 12, t + b * bar + beat * 3, beat, 60);
+  }
+  t += 8 * bar;
+
+  // A' — both trumpets
+  compBeats13(c, CH.PIANO, t, A, 16, 72);
+  walkingBass(c, CH.BASS, t, 41, 16, r, 85);
+  sustainChords(c, CH.STRINGS, t, A, 16, 50);
+  brushedJazzKit(c, t, 16, { kick: 55, snare: 45, ride: 55 });
+  c.phrase(CH.LEAD, t, trumpetMel, 85);
+  c.phrase(CH.LEAD, t + 8 * bar, trumpetMel, 82);
+  // Counterline a third below
+  for (let b = 0; b < 16; b += 4) {
+    const ch = A[b % A.length]!;
+    c.note(CH.EXTRA, ch[1]! + 12, t + b * bar, beat * 2, 60);
+  }
+  t += 16 * bar;
+
+  // Outro — final flourish
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    compBeats13(c, CH.PIANO, tt, [ch], 1, 65 - b * 13);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 45 - b * 9);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 80 - b * 16);
+  }
+  c.note(CH.LEAD, 65, t + 2 * bar, c.bars(2), 75);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 33. Library Hush — minimal day calm (C major, 68 BPM, drumless)
+// ---------------------------------------------------------------------------
+function composeLibraryHush(): Uint8Array {
+  const c = new Composer(68);
+  c.setProgram(CH.PIANO, GM.CELESTA).setChannel(CH.PIANO, { vol: 88, pan: 50, reverb: 110 });
+  c.setProgram(CH.PAD, GM.WARM_PAD).setChannel(CH.PAD, { vol: 70, pan: 64, reverb: 110 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_2).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 105 });
+  c.setProgram(CH.EXTRA, GM.CELLO).setChannel(CH.EXTRA, { vol: 60, pan: 70, reverb: 100 });
+  c.setProgram(CH.BELL, GM.MUSIC_BOX).setChannel(CH.BELL, { vol: 55, pan: 75, reverb: 115 });
+  c.setProgram(CH.BASS, GM.CONTRABASS).setChannel(CH.BASS, { vol: 50, pan: 64, reverb: 75 });
+
+  // Cmaj7 — Em7 — Fmaj7 — G7
+  const A = [[60, 64, 67, 71], [52, 55, 59, 62], [53, 57, 60, 64], [55, 59, 62, 65]];
+  // Am7 — Dm7 — Em7 — Fmaj7
+  const B = [[57, 60, 64, 67], [50, 53, 57, 60], [52, 55, 59, 62], [53, 57, 60, 64]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  let t = 0;
+
+  // Intro — celesta drops
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    c.note(CH.PIANO, ch[0]! + 12, t + b * bar, beat * 2, 55);
+    c.note(CH.PIANO, ch[2]! + 12, t + b * bar + beat * 2, beat * 2, 50);
+    padChord(c, CH.PAD, ch, t + b * bar, bar, 25 + b * 8);
+  }
+  t += 4 * bar;
+
+  // A — sparse celesta arps + cello drone
+  sustainChords(c, CH.PAD, t, A, 16, 60);
+  sustainChords(c, CH.STRINGS, t, A, 16, 50);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 45);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]! + 12, ch[1]! + 12, ch[2]! + 12, ch[3]! + 12], tt, bar, 55);
+    c.note(CH.EXTRA, ch[1]!, tt, bar, 45);
+    if (b % 4 === 0) c.note(CH.BELL, ch[3]! + 12, tt, beat * 4, 55);
+  }
+  t += 16 * bar;
+
+  // B — softer, more intimate
+  sustainChords(c, CH.PAD, t, B, 8, 65);
+  sustainChords(c, CH.STRINGS, t, B, 8, 55);
+  bassRoot(c, CH.BASS, t, B, 8, -12, 50);
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.note(CH.PIANO, ch[0]! + 12, tt, beat * 2, 50);
+    c.note(CH.PIANO, ch[2]! + 12, tt + beat * 2, beat * 2, 48);
+    c.note(CH.EXTRA, ch[2]!, tt, bar, 45);
+  }
+  t += 8 * bar;
+
+  // A' — counterpoint
+  sustainChords(c, CH.PAD, t, A, 16, 65);
+  sustainChords(c, CH.STRINGS, t, A, 16, 55);
+  bassRoot(c, CH.BASS, t, A, 16, -12, 50);
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.arp(CH.PIANO, [ch[0]! + 12, ch[2]! + 12, ch[3]! + 12, ch[2]! + 12], tt, bar, 55);
+    c.note(CH.EXTRA, ch[1]!, tt, bar, 50);
+    if (b % 4 === 2) c.note(CH.BELL, ch[2]! + 12, tt, beat * 4, 55);
+  }
+  t += 16 * bar;
+
+  // Outro — single celesta note rings out
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    padChord(c, CH.PAD, ch, tt, bar, 60 - b * 12);
+    padChord(c, CH.STRINGS, ch, tt, bar, 50 - b * 10);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 45 - b * 9);
+  }
+  c.note(CH.PIANO, 84, t + 1 * bar, c.bars(3), 60);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 34. Carnival Lift — celebratory festival (D major, 130 BPM)
+// ---------------------------------------------------------------------------
+function composeCarnivalLift(): Uint8Array {
+  const c = new Composer(130);
+  c.setProgram(CH.LEAD, GM.TRUMPET).setChannel(CH.LEAD, { vol: 90, pan: 60, reverb: 70 });
+  c.setProgram(CH.EXTRA, GM.BRASS_SECTION).setChannel(CH.EXTRA, { vol: 80, pan: 70, reverb: 75 });
+  c.setProgram(CH.PIANO, GM.BRIGHT_PIANO).setChannel(CH.PIANO, { vol: 80, pan: 45, reverb: 60 });
+  c.setProgram(CH.BASS, GM.PICK_BASS).setChannel(CH.BASS, { vol: 88, pan: 64, reverb: 30 });
+  c.setProgram(CH.STRINGS, GM.STRINGS_1).setChannel(CH.STRINGS, { vol: 65, pan: 64, reverb: 90 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 70, pan: 80, reverb: 95 });
+  c.setChannel(CH.DRUMS, { vol: 78, reverb: 45 });
+
+  // D — A/C# — Bm — G
+  const A = [[50, 54, 57, 62], [49, 52, 57, 61], [47, 50, 54, 59], [55, 59, 62, 67]];
+  // Em — A — D — Bm
+  const B = [[52, 55, 59, 62], [45, 49, 52, 57], [50, 54, 57, 62], [47, 50, 54, 59]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const eighth = c.beats(0.5);
+  let t = 0;
+
+  // Intro — drums + tambourine ramp-up
+  for (let b = 0; b < 4; b++) {
+    const tt = t + b * bar;
+    c.drum(DRUM.KICK, tt, 95);
+    c.drum(DRUM.KICK, tt + beat * 2, 90);
+    c.drum(DRUM.SNARE, tt + beat, 85);
+    c.drum(DRUM.SNARE, tt + beat * 3, 85);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.TAMBOURINE, tt + i * eighth, 50);
+    if (b >= 2) padChord(c, CH.STRINGS, A[b]!, tt, bar, 40 + (b - 2) * 10);
+  }
+  c.note(CH.BASS, A[0]![0]! - 12, t + 3 * bar + beat * 3, beat, 90);
+  t += 4 * bar;
+
+  const fanfare: Array<[number | null, number]> = [
+    [74, 0.5], [78, 0.5], [81, 1], [78, 1], [74, 1],
+    [76, 0.5], [78, 0.5], [81, 1], [85, 2],
+    [83, 1], [81, 1], [78, 1], [74, 1],
+    [78, 0.5], [76, 0.5], [74, 1], [69, 2],
+  ];
+
+  // A — driving brass theme
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 90);
+    c.note(CH.BASS, ch[0]! - 12, tt + beat * 2, beat * 2, 80);
+    padChord(c, CH.STRINGS, ch, tt, bar, 55);
+    c.chord(CH.PIANO, ch, tt, beat, 70);
+    c.chord(CH.PIANO, ch, tt + beat * 2, beat, 65);
+    c.drum(DRUM.KICK, tt, 100);
+    c.drum(DRUM.KICK, tt + beat * 2, 95);
+    c.drum(DRUM.SNARE, tt + beat, 88);
+    c.drum(DRUM.SNARE, tt + beat * 3, 88);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.TAMBOURINE, tt + i * eighth, 45);
+    if (b === 0 || b === 8) c.drum(DRUM.CRASH, tt, 95);
+  }
+  c.phrase(CH.LEAD, t, fanfare, 92);
+  c.phrase(CH.LEAD, t + 8 * bar, fanfare, 90);
+  t += 16 * bar;
+
+  // B — full brass section, key shift contrast
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 88);
+    padChord(c, CH.STRINGS, ch, tt, bar, 60);
+    c.chord(CH.EXTRA, ch, tt, beat * 2, 70);
+    c.chord(CH.EXTRA, ch, tt + beat * 2, beat * 2, 65);
+    c.drum(DRUM.KICK, tt, 100);
+    c.drum(DRUM.KICK, tt + beat * 2, 95);
+    c.drum(DRUM.SNARE, tt + beat, 88);
+    c.drum(DRUM.SNARE, tt + beat * 3, 88);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.TAMBOURINE, tt + i * eighth, 50);
+    if (b === 0) c.drum(DRUM.CRASH, tt, 95);
+    if (b % 2 === 0) c.note(CH.BELL, ch[2]! + 12, tt, beat * 4, 65);
+  }
+  t += 8 * bar;
+
+  // A' — full ensemble climax
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 95);
+    c.note(CH.BASS, ch[0]! - 12, tt + beat * 2, beat * 2, 85);
+    padChord(c, CH.STRINGS, ch, tt, bar, 65);
+    c.chord(CH.PIANO, ch, tt, beat, 75);
+    c.chord(CH.PIANO, ch, tt + beat * 2, beat, 70);
+    c.chord(CH.EXTRA, ch, tt, beat * 2, 60);
+    c.drum(DRUM.KICK, tt, 105);
+    c.drum(DRUM.KICK, tt + beat * 2, 100);
+    c.drum(DRUM.SNARE, tt + beat, 92);
+    c.drum(DRUM.SNARE, tt + beat * 3, 92);
+    for (let i = 0; i < 16; i++) c.drum(DRUM.TAMBOURINE, tt + i * Math.round(beat * 0.25), 45);
+    if (b === 0 || b === 8) c.drum(DRUM.CRASH, tt, 100);
+  }
+  c.phrase(CH.LEAD, t, fanfare, 96);
+  c.phrase(CH.LEAD, t + 8 * bar, fanfare, 95);
+  t += 16 * bar;
+
+  // Outro — final stab
+  for (let b = 0; b < 3; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    c.chord(CH.PIANO, ch, tt, beat * 2, 80 - b * 18);
+    c.note(CH.BASS, ch[0]! - 12, tt, bar, 90 - b * 22);
+    padChord(c, CH.STRINGS, ch, tt, bar, 60 - b * 15);
+    c.drum(DRUM.KICK, tt, 95 - b * 22);
+  }
+  // Cadence stab
+  c.chord(CH.PIANO, A[0]!, t + 3 * bar, beat * 4, 95);
+  c.chord(CH.EXTRA, A[0]!, t + 3 * bar, beat * 4, 80);
+  c.note(CH.BASS, A[0]![0]! - 12, t + 3 * bar, beat * 4, 100);
+  c.drum(DRUM.CRASH, t + 3 * bar, 110);
+  c.drum(DRUM.KICK, t + 3 * bar, 110);
+  return c.build();
+}
+
+// ---------------------------------------------------------------------------
+// 35. Subterrane — dark synthwave (A minor, 96 BPM)
+// ---------------------------------------------------------------------------
+function composeSubterrane(): Uint8Array {
+  const c = new Composer(96);
+  c.setProgram(CH.LEAD, GM.SAW_LEAD).setChannel(CH.LEAD, { vol: 80, pan: 60, reverb: 90 });
+  c.setProgram(CH.PAD, GM.SWEEP_PAD).setChannel(CH.PAD, { vol: 75, pan: 64, reverb: 110 });
+  c.setProgram(CH.BASS, GM.SYNTH_BASS_2).setChannel(CH.BASS, { vol: 95, pan: 64, reverb: 30 });
+  c.setProgram(CH.RHODES, GM.RHODES).setChannel(CH.RHODES, { vol: 65, pan: 70, reverb: 80 });
+  c.setProgram(CH.BELL, GM.GLOCKENSPIEL).setChannel(CH.BELL, { vol: 60, pan: 80, reverb: 110 });
+  c.setProgram(CH.STRINGS, GM.SYNTH_STRINGS_1).setChannel(CH.STRINGS, { vol: 55, pan: 64, reverb: 100 });
+  c.setChannel(CH.DRUMS, { vol: 85, reverb: 50 });
+
+  // Am — F — G — Em
+  const A = [[57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 55, 59]];
+  // Dm — Am — F — E7
+  const B = [[50, 53, 57], [57, 60, 64], [53, 57, 60], [52, 56, 59]];
+
+  const bar = c.bars(1);
+  const beat = c.beats(1);
+  const eighth = c.beats(0.5);
+  let t = 0;
+
+  // Intro — pad swell + bass tease
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    padChord(c, CH.PAD, ch, t + b * bar, bar, 40 + b * 8);
+    if (b >= 2) {
+      c.note(CH.BASS, ch[0]! - 24, t + b * bar, bar, 80);
+      for (let i = 0; i < 8; i++) {
+        c.note(CH.BASS, ch[0]! - 12, t + b * bar + i * eighth, Math.round(eighth * 0.9), 55);
+      }
+    }
+  }
+  t += 4 * bar;
+
+  // A — driving four-on-floor
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 90);
+    for (let i = 0; i < 8; i++) {
+      c.note(CH.BASS, ch[0]! - 12, tt + i * eighth, Math.round(eighth * 0.85), 60);
+    }
+    padChord(c, CH.PAD, ch, tt, bar, 55);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 45);
+    c.chord(CH.RHODES, ch, tt + eighth, Math.round(beat * 1.4), 50);
+    c.chord(CH.RHODES, ch, tt + beat * 2 + eighth, Math.round(beat * 1.4), 50);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 95);
+    c.drum(DRUM.SNARE, tt + beat, 78);
+    c.drum(DRUM.SNARE, tt + beat * 3, 78);
+    for (let i = 0; i < 8; i++) c.drum(DRUM.HAT_CLOSED, tt + i * eighth, 38);
+  }
+  // Sparse saw lead
+  const sawMel: Array<[number | null, number]> = [
+    [69, 1], [72, 1], [76, 1.5], [72, 0.5],
+    [69, 1], [72, 1], [76, 2],
+    [74, 1], [72, 1], [69, 1], [67, 1],
+    [69, 4],
+  ];
+  c.phrase(CH.LEAD, t + 4 * bar, sawMel, 70);
+  c.phrase(CH.LEAD, t + 12 * bar, sawMel, 68);
+  t += 16 * bar;
+
+  // B — half-time, breakdown
+  for (let b = 0; b < 8; b++) {
+    const ch = B[b % B.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 85);
+    padChord(c, CH.PAD, ch, tt, bar, 65);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 50);
+    c.chord(CH.RHODES, ch, tt, beat * 2, 55);
+    c.chord(CH.RHODES, ch, tt + beat * 2, beat * 2, 55);
+    c.drum(DRUM.KICK, tt, 100);
+    c.drum(DRUM.SNARE, tt + beat * 2, 85);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.HAT_CLOSED, tt + i * beat + eighth, 45);
+    if (b % 2 === 0) c.note(CH.BELL, ch[2]! + 12, tt, beat * 2, 60);
+  }
+  t += 8 * bar;
+
+  // A' — climax with full lead
+  for (let b = 0; b < 16; b++) {
+    const ch = A[b % A.length]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 95);
+    for (let i = 0; i < 8; i++) {
+      c.note(CH.BASS, ch[0]! - 12, tt + i * eighth, Math.round(eighth * 0.85), 65);
+    }
+    padChord(c, CH.PAD, ch, tt, bar, 60);
+    sustainChords(c, CH.STRINGS, tt, [ch], 1, 55);
+    c.chord(CH.RHODES, ch, tt + eighth, Math.round(beat * 1.4), 55);
+    c.chord(CH.RHODES, ch, tt + beat * 2 + eighth, Math.round(beat * 1.4), 55);
+    for (let i = 0; i < 4; i++) c.drum(DRUM.KICK, tt + i * beat, 100);
+    c.drum(DRUM.SNARE, tt + beat, 82);
+    c.drum(DRUM.SNARE, tt + beat * 3, 82);
+    for (let i = 0; i < 16; i++) c.drum(DRUM.HAT_CLOSED, tt + i * Math.round(beat * 0.25), 35);
+  }
+  c.phrase(CH.LEAD, t, sawMel, 80);
+  c.phrase(CH.LEAD, t + 8 * bar, sawMel, 78);
+  t += 16 * bar;
+
+  // Outro — bass and pad fade
+  for (let b = 0; b < 4; b++) {
+    const ch = A[b]!;
+    const tt = t + b * bar;
+    c.note(CH.BASS, ch[0]! - 24, tt, bar, 85 - b * 18);
+    padChord(c, CH.PAD, ch, tt, bar, 55 - b * 12);
+    if (b < 3) {
+      c.drum(DRUM.KICK, tt, 95 - b * 22);
+      c.drum(DRUM.KICK, tt + beat * 2, 90 - b * 22);
+    }
+  }
+  c.note(CH.BELL, 69, t, c.bars(4), 65);
+  return c.build();
+}
+
+
+// ===========================================================================
 // Track registry
 // ===========================================================================
 export const TRACKS: Track[] = [
@@ -3559,6 +4647,19 @@ export const TRACKS: Track[] = [
   { id: "latency-drift", title: "Latency Drift", mood: "minimal", bpm: 122, tags: ["day", "night", "tech", "melodic"], category: "game", blurb: "C-Moll melodische Minimal — Flöte über Off-Beat-Rhodes, Marimba-Akzente.", compose: composeLatencyDrift },
   { id: "neon-detective", title: "Neon Detective", mood: "jazz", bpm: 112, tags: ["evening", "night", "vibe:bohemian", "saxophone", "noir"], category: "game", blurb: "80er-Noir-Jazz mit Alt-Sax — Walking Fretless, Rhodes-Comping, smoky Solo.", compose: composeNeonDetective },
   { id: "boulevard-midnight", title: "Boulevard at Midnight", mood: "lounge", bpm: 116, tags: ["evening", "night", "vibe:luxe", "saxophone", "synthwave"], category: "game", blurb: "F-Moll 80er-Pop mit Sax-Solo — DX-Bass, Streicher-Pad, Synth-Brass-Swells.", compose: composeBoulevardMidnight },
+  // ---- Phase 3.4: twelve more in-game tracks for shuffle-bag depth ----
+  { id: "atelier-hours", title: "Atelier Hours", mood: "pastoral", bpm: 96, tags: ["day", "vibe:bohemian", "acoustic"], category: "game", blurb: "Nylon-Gitarre und Flöte in A-Moll — Werkstattlicht, Holzboden, ein gelassener Nachmittag.", compose: composeAtelierHours },
+  { id: "skybar-reverie", title: "Skybar Reverie", mood: "lounge", bpm: 88, tags: ["evening", "vibe:luxe", "saxophone"], category: "game", blurb: "G-Dur Lounge — Alt-Sax, Rhodes, fretloser Bass. Die Stadt unter Glas.", compose: composeSkybarReverie },
+  { id: "solar-hum", title: "Solar Hum", mood: "ambient", bpm: 72, tags: ["day", "vibe:eco", "calm"], category: "game", blurb: "F-Dur Eco-Ambient — Halo-Pad, Harfe, Panflöte. Solarpanels im Sommerwind.", compose: composeSolarHum },
+  { id: "midtown-shuffle", title: "Midtown Shuffle", mood: "weekend", bpm: 102, tags: ["weekend", "day", "bossa", "jazz"], category: "game", blurb: "G-Moll Bossa — Jazzgitarre, Walking Bass, Flöte. Wochenend-Spaziergang.", compose: composeMidtownShuffle },
+  { id: "pixel-lobby", title: "Pixel Lobby", mood: "day", bpm: 116, tags: ["day", "playful", "chiptune"], category: "game", blurb: "C-Dur Chiptune — Square-Lead, Saw-Lead, Marimba-Arpeggio. Foyer-Spielzeug.", compose: composePixelLobby },
+  { id: "gallery-reverb", title: "Gallery Reverb", mood: "ambient", bpm: 76, tags: ["day", "calm", "culture"], category: "game", blurb: "Es-Dur Galerie-Stille — Harfe, Glockenspiel, Oboe. Hohe weiße Wände.", compose: composeGalleryReverb },
+  { id: "late-shift-glow", title: "Late Shift Glow", mood: "evening", bpm: 92, tags: ["evening", "vibe:corporate", "rhodes"], category: "game", blurb: "A-Moll Spätschicht — Rhodes, cleane Gitarre, Sopran-Sax. Ein Bürofenster bleibt an.", compose: composeLateShiftGlow },
+  { id: "storm-window", title: "Storm Window", mood: "night", bpm: 64, tags: ["night", "deep", "moody"], category: "game", blurb: "D-Moll Sturm-Ambient — Atmosphäre-Pad, Cello, Glockenspiel. Regen am Glas.", compose: composeStormWindow },
+  { id: "boulevard-sunshine", title: "Boulevard Sunshine", mood: "weekend", bpm: 108, tags: ["weekend", "day", "brass"], category: "game", blurb: "F-Dur Sonntags-Brunch — Trompete, Walking Bass, Klavier. Glas in der Sonne.", compose: composeBoulevardSunshine },
+  { id: "library-hush", title: "Library Hush", mood: "minimal", bpm: 68, tags: ["day", "calm", "minimal"], category: "game", blurb: "C-Dur Bibliotheks-Stille — Celesta, Spieldose, Cello-Drone. Buchstaubgeflüster.", compose: composeLibraryHush },
+  { id: "carnival-lift", title: "Carnival Lift", mood: "celebrate", bpm: 130, tags: ["celebrate", "festival", "brass"], category: "game", blurb: "D-Dur Festival-Fanfare — Trompete, Brass-Section, Tambourin. Konfetti im Aufzug.", compose: composeCarnivalLift },
+  { id: "subterrane", title: "Subterrane", mood: "synthwave", bpm: 96, tags: ["night", "vibe:luxe", "dark"], category: "game", blurb: "A-Moll Dark-Synthwave — Saw-Lead, Synth-Bass-2, Sweep-Pad. Untergeschoss bei Nacht.", compose: composeSubterrane },
 ];
 
 export function trackById(id: string): Track | undefined {

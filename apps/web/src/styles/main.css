@@ -1451,6 +1451,71 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   to   { opacity: 1; transform: translate(-50%, 0); }
 }
 
+/* ---------- Mobile shell mode (Phase 2) ----------
+   When MobileShell is mounted it sets `body.is-mobile`. In that mode the
+   desktop chrome (StatusBar/ClockHud/ActionRail/MiniStackMap/etc.) is
+   already removed from the DOM by GameScreen.vue, so these rules only
+   reposition the *shared* overlays so they don't collide with the new
+   top-bar (~52 px tall) or bottom-nav (~70 px tall, plus safe-area). */
+
+body.is-mobile .room-detail,
+body.is-mobile .person-detail {
+  /* Detail panels become bottom sheets above the nav bar. */
+  position: fixed !important;
+  left: 8px !important;
+  right: 8px !important;
+  top: auto !important;
+  bottom: calc(82px + env(safe-area-inset-bottom)) !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: 50dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 16px;
+  z-index: 13;
+}
+body.is-mobile .toasts {
+  /* Toasts float just above the bottom-nav, full-width with breathing room. */
+  top: auto !important;
+  right: 8px !important;
+  left: 8px !important;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  align-items: stretch;
+}
+body.is-mobile .toast-card {
+  min-width: 0;
+  max-width: none;
+}
+body.is-mobile .clock-hud-holiday {
+  /* Floating below the top-bar (which has ~52 px). */
+  top: calc(58px + env(safe-area-inset-top)) !important;
+}
+body.is-mobile .events-hud {
+  /* Active event chips slide in just under the top-bar. */
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top));
+  left: 8px;
+  right: 8px;
+  z-index: 11;
+}
+body.is-mobile .events-hud .events-hud__chip {
+  min-width: 0;
+}
+body.is-mobile .help-dialog,
+body.is-mobile .tech-tree {
+  /* Modals expand to full screen on mobile so they don't fight scroll. */
+  max-width: none;
+}
+/* The TutorialOverlay's centered card stays centered but shrinks on mobile. */
+body.is-mobile .tutorial {
+  max-width: calc(100vw - 24px) !important;
+}
+
+/* When a sheet is open on mobile, freeze background scroll. */
+body.mobile-sheet-open {
+  overflow: hidden;
+}
+
 /* ---------- Mobile / narrow-viewport polish (Phase 1) ----------
    Targeted fixes so the start screen and the in-game StatusBar don't
    overflow on phone viewports. The full HUD redesign (bottom-tab bar,
@@ -1584,5 +1649,10 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
     from { opacity: 0; transform: translateY(8px); }
     to   { opacity: 1; transform: translateY(0); }
   }
+
+  /* Modal dialogs (NewTowerDialog) on mobile: full width, big tap targets. */
+  .dialog { width: calc(100vw - 24px); max-width: none; padding: 22px 18px; }
+  /* Inputs ≥16px so iOS Safari doesn't auto-zoom on focus. */
+  .dialog input { font-size: 16px; padding: 12px 14px; }
 }
 

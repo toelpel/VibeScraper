@@ -46,6 +46,8 @@ const DOOR_HOLD_MS = 900;            // doors held open at a stop
 const WANDER_TARGET_MS = 2200;       // re-pick a wander target every ~2.2s
 const ARRIVE_FADE_MS = 450;
 const SPAWN_FADE_MS = 600;
+const STAIRS_TIME_PER_FLOOR_MS = 1500;
+const STAIRS_PREFER_THRESHOLD = 3;
 
 // --- Visual palettes ---
 const SKIN_PALETTE = [0xf6dec0, 0xf3d4a8, 0xe8c08a, 0xd9a472, 0xc88860, 0xa46742, 0x885633];
@@ -54,6 +56,16 @@ const HAIR_PALETTE = [0x2a1810, 0x6a4028, 0xa07252, 0xd0a878, 0x8a8a8a, 0xb84a30
 
 // --- Capacity ---
 const CAB_CAPACITY = 8;
+
+// --- Anti-deadlock tuning ---
+/** How long after a door-close the just-closed floor is excluded from
+ *  re-stopping. Picked > one full door cycle (1540ms) so a person who
+ *  failed to board has time to actually walk away or board next round. */
+const JUST_CLOSED_COOLDOWN_MS = 1800;
+/** How far the cab must move from `justClosedFloor` to be re-eligible early. */
+const JUST_CLOSED_DISTANCE = 0.6;
+/** Watchdog: real-time ms of "has work, no progress" before forced recovery. */
+const WATCHDOG_MS = 6000;
 
 type PState =
   | "absent"          // not currently in tower (off-tower employee outside work hours)
@@ -64,6 +76,8 @@ type PState =
   | "boarding"        // doors open, walking into cab
   | "riding"          // inside cab
   | "alighting"       // doors open at dest floor, walking out of cab
+  | "walking_to_stairs" // walking to a staircase column on current floor
+  | "climbing_stairs"   // ascending/descending stairs (y lerps over time)
   | "walking_in"      // walking to destination room interior
   | "leaving";        // walking off-screen (off-tower commute home)
 
@@ -91,6 +105,14 @@ interface PersonRuntime {
   destX: number | null;
   /** Shaft x (cell index) currently being used; null = none. */
   shaftX: number | null;
+  /**
+   * Cab id selected by `beginTrip` — the specific cab we summoned for this
+   * trip. The `waiting` state re-summons only this cab (instead of every
+   * cab in the column), so two stacked chains in the same column don't both
+   * stop for a person whose intended cab can't actually reach their dest.
+   * Cleared when boarding (replaced by `cabId`) or when the trip ends.
+   */
+  summonedCabId: string | null;
   /** Wander target inside current room. */
   wanderTargetX: number;
   wanderUntilMs: number;
@@ -117,6 +139,22 @@ interface PersonRuntime {
   petPhase: number;
   /** Stable per-person routine traits (wake/lunch/bed/morning-style/...). */
   profile: RoutineProfile;
+  /** Y at the start of a stairs climb. */
+  climbStartY: number;
+  /** Y at the destination floor of a stairs climb. */
+  climbTargetY: number;
+  /** Real-time ms when the climb began. */
+  climbStartMs: number;
+  /** Total real-time duration of the current climb. */
+  climbDurationMs: number;
+}
+
+/** Contiguous vertical run of `stairs` rooms at one x column. */
+interface StairsChain {
+  id: string;
+  shaftX: number;
+  lowFloor: number;
+  highFloor: number;
 }
 
 interface ElevatorCab {
@@ -139,14 +177,35 @@ interface ElevatorCab {
   isStopped: boolean;
   /**
    * Floor we most recently closed doors at. Excluded from the next direction +
-   * target search until the cab has moved >0.6 floors away. Without this the
-   * cab loops: a waiter who couldn't board (capacity full / destFloor outside
-   * cab range) re-adds their floor to `stops` every frame from the `waiting`
-   * state, the just-deleted stop comes right back, and `nextTargetFloorInDir`
-   * picks the current integer floor again — the cab snaps back, doors open,
-   * doors close, repeat.
+   * target search either until the cab has moved >0.6 floors away or the
+   * real-time cooldown expires (`elapsedMs - justClosedAt > COOLDOWN_MS`),
+   * whichever comes first. Without this the cab loops: a waiter who couldn't
+   * board (capacity full / destFloor outside cab range) re-adds their floor
+   * to `stops` every frame from the `waiting` state, the just-deleted stop
+   * comes right back, and `nextTargetFloorInDir` picks the current integer
+   * floor again — the cab snaps back, doors open, doors close, repeat. The
+   * time-based clear is essential when the cab has no other stops: it would
+   * otherwise sit at the just-closed floor forever, the distance check never
+   * trips, and a fresh summons stays ignored.
    */
   justClosedFloor: number | null;
+  /** Real-time `elapsedMs` at which justClosedFloor was set. */
+  justClosedAt: number;
+  /**
+   * Watchdog accumulator (real-time ms). Counts up when the cab has work
+   * pending (stops or riders) but isn't making progress (no floor change,
+   * no door-cycle advance, not in justClosedFloor cooldown). Past
+   * WATCHDOG_MS we force-recover the cab: eject riders to walk to their
+   * destination on foot, clear stops, snap c.floor to integer, direction=0.
+   * Belt-and-suspenders for any remaining deadlock the door-cycle fix
+   * doesn't catch — the player should never have to add/remove a shaft
+   * cell to "kick" a frozen cab loose.
+   */
+  unprogressedMs: number;
+  /** Snapshot of `c.floor` from the previous frame — used by the watchdog. */
+  prevFloor: number;
+  /** Snapshot of `c.stoppedMs` from the previous frame — used by the watchdog. */
+  prevStoppedMs: number;
 }
 
 export interface PersonSimOptions {
@@ -183,6 +242,13 @@ export interface PersonSimOptions {
    * dots feel of the original SimTower. Smooth crossfade across [0.65, 0.75].
    */
   getCameraZoom?: () => number;
+  /**
+   * Called when the watchdog force-recovers a deadlocked cab. The host can
+   * use this to surface a one-line toast ("Aufzug entstaut") so the player
+   * understands what happened — the original "Kabine in Wartung" news was
+   * pure flavor text, never wired to an actual recovery.
+   */
+  onCabRecovered?: (info: { shaftX: number; atFloor: number }) => void;
 }
 
 /** A snapshot of a single elevator-shaft chain's queue pressure. */
@@ -347,6 +413,7 @@ function activityForPerson(
 export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
   const runtimes = new Map<string, PersonRuntime>();
   const cabs = new Map<string, ElevatorCab>();
+  const stairsChains = new Map<string, StairsChain>();
   const roomById = new Map<string, PlacedRoom>();
   let liveRooms: PlacedRoom[] = [];
   // Tracks the rooms / persons array references so we can detect when the
@@ -441,6 +508,10 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       stoppedMs: 0,
       isStopped: false,
       justClosedFloor: null,
+      justClosedAt: 0,
+      unprogressedMs: 0,
+      prevFloor: lowFloor,
+      prevStoppedMs: 0,
     });
   }
 
@@ -459,6 +530,96 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       }
     }
     return best;
+  }
+
+  /**
+   * Group `stairs` rooms by x column into contiguous vertical chains. Cheap
+   * to rebuild from scratch — no rider/door state to preserve.
+   */
+  function recomputeStairsChains(): void {
+    stairsChains.clear();
+    const byColumn = new Map<number, number[]>();
+    for (const r of opts.state.rooms) {
+      if (r.kind !== "stairs") continue;
+      const arr = byColumn.get(r.x) ?? [];
+      arr.push(r.floor);
+      byColumn.set(r.x, arr);
+    }
+    for (const [x, floors] of byColumn) {
+      floors.sort((a, b) => a - b);
+      let runStart = floors[0]!;
+      let runEnd = floors[0]!;
+      const installRun = () => {
+        const id = `stairs:${x}:${runStart}:${runEnd}`;
+        stairsChains.set(id, { id, shaftX: x, lowFloor: runStart, highFloor: runEnd });
+      };
+      for (let i = 1; i < floors.length; i++) {
+        const f = floors[i]!;
+        if (f === runEnd + 1) {
+          runEnd = f;
+        } else {
+          installRun();
+          runStart = f;
+          runEnd = f;
+        }
+      }
+      installRun();
+    }
+    // If a person is mid-climb on a chain that just disappeared, teleport to
+    // their destination as a fail-safe (same as the cab-eject pattern above).
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "walking_to_stairs" && rt.state !== "climbing_stairs") continue;
+      if (rt.shaftX === null || rt.destFloor === null) continue;
+      const stillThere = [...stairsChains.values()].some(
+        (c) => c.shaftX === rt.shaftX
+          && rt.floor >= c.lowFloor && rt.floor <= c.highFloor
+          && rt.destFloor! >= c.lowFloor && rt.destFloor! <= c.highFloor,
+      );
+      if (!stillThere) {
+        rt.floor = rt.destFloor;
+        rt.y = floorY(rt.floor);
+        rt.state = "walking_in";
+        rt.shaftX = null;
+      }
+    }
+  }
+
+  /** Closest stairs chain (by world-x distance) covering both floors. */
+  function findStairsForTripFromX(personX: number, fromFloor: number, toFloor: number): StairsChain | null {
+    let best: StairsChain | null = null;
+    let bestDist = Infinity;
+    for (const c of stairsChains.values()) {
+      if (fromFloor < c.lowFloor || fromFloor > c.highFloor) continue;
+      if (toFloor < c.lowFloor || toFloor > c.highFloor) continue;
+      const stairsX = c.shaftX * CELL_PX + CELL_PX / 2;
+      const dist = Math.abs(stairsX - personX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  type Route =
+    | { kind: "elevator"; cab: ElevatorCab }
+    | { kind: "stairs"; chain: StairsChain };
+
+  /**
+   * Decide stairs vs elevator. Stairs win for short trips (≤
+   * STAIRS_PREFER_THRESHOLD floors) or as fallback when no elevator covers
+   * the trip. Returns null when neither covers it (person stays put).
+   */
+  function pickRoute(rt: PersonRuntime, toFloor: number): Route | null {
+    const cab = findCabForTrip(rt.floor, toFloor);
+    const stairs = findStairsForTripFromX(rt.x, rt.floor, toFloor);
+    const distance = Math.abs(toFloor - rt.floor);
+    if (stairs && (distance <= STAIRS_PREFER_THRESHOLD || !cab)) {
+      return { kind: "stairs", chain: stairs };
+    }
+    if (cab) return { kind: "elevator", cab };
+    if (stairs) return { kind: "stairs", chain: stairs };
+    return null;
   }
 
   // --- Person runtime lifecycle ---
@@ -486,6 +647,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       y: floorY(startFloor),
       floor: startFloor,
       cabId: null,
+      summonedCabId: null,
       state: anchor ? "spawning" : "absent",
       currentRoomId: anchor?.id ?? null,
       activity: "idle",
@@ -510,6 +672,10 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       petInitialized: false,
       petPhase: r() * Math.PI * 2,
       profile: profileForPerson(p),
+      climbStartY: 0,
+      climbTargetY: 0,
+      climbStartMs: 0,
+      climbDurationMs: 0,
     };
     runtimes.set(p.id, rt);
     return rt;
@@ -562,6 +728,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   function syncRooms(): void {
     recomputeCabs();
+    recomputeStairsChains();
     syncPersons();
   }
 
@@ -698,22 +865,33 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       // Same floor → just walk to it.
       rt.state = "walking_in";
       rt.shaftX = null;
+      rt.summonedCabId = null;
       return;
     }
-    // Need elevator: find one whose span covers both floors.
-    const cab = findCabForTrip(rt.floor, dest.floor);
-    if (!cab) {
-      // No usable elevator → stay put (visual signal: the player needs an elevator).
+    const route = pickRoute(rt, dest.floor);
+    if (!route) {
+      // Neither stairs nor elevator covers this trip → stay put. Visual
+      // signal that the player needs a vertical-transport path between
+      // these floors.
       rt.state = "idle";
       rt.destRoomId = null;
       rt.destFloor = null;
       rt.destX = null;
+      rt.shaftX = null;
+      rt.summonedCabId = null;
       return;
     }
-    rt.shaftX = cab.shaftX;
+    if (route.kind === "stairs") {
+      rt.shaftX = route.chain.shaftX;
+      rt.summonedCabId = null;
+      rt.state = "walking_to_stairs";
+      return;
+    }
+    rt.shaftX = route.cab.shaftX;
+    rt.summonedCabId = route.cab.id;
     rt.state = "walking_exit";
-    // Request a stop on this floor (will be honored when cab arrives + doors open).
-    cab.stops.add(rt.floor);
+    // Request a stop on this floor (honoured when cab arrives + doors open).
+    route.cab.stops.add(rt.floor);
   }
 
   // --- State-machine step (per frame) ---
@@ -782,14 +960,26 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
         return;
       }
       case "waiting": {
-        // Re-summon if the cab cleared the stop without us being able to board
-        // (capacity, wrong direction, etc). Sets are idempotent.
-        if (rt.shaftX !== null) {
-          for (const c of cabs.values()) {
-            if (c.shaftX === rt.shaftX &&
-                rt.floor >= c.lowFloor && rt.floor <= c.highFloor) {
-              c.stops.add(rt.floor);
-            }
+        // Re-summon the *specific* cab we picked at beginTrip — not every cab
+        // in the column. Two stacked chains in one column would otherwise both
+        // honour the request and the wrong cab might stop, leaving the rider
+        // unable to board because the destFloor is outside its range.
+        // If the chosen cab vanished (chain change), fall back to a fresh
+        // pick so the person isn't stranded in `waiting` forever.
+        if (rt.summonedCabId !== null) {
+          const c = cabs.get(rt.summonedCabId);
+          if (c && rt.floor >= c.lowFloor && rt.floor <= c.highFloor) {
+            c.stops.add(rt.floor);
+            return;
+          }
+          rt.summonedCabId = null;
+        }
+        if (rt.destFloor !== null) {
+          const cab = findCabForTrip(rt.floor, rt.destFloor);
+          if (cab) {
+            rt.summonedCabId = cab.id;
+            rt.shaftX = cab.shaftX;
+            cab.stops.add(rt.floor);
           }
         }
         return;
@@ -860,20 +1050,79 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   // --- Cab simulation step (SCAN scheduling + door cycle) ---
 
+  /**
+   * Force-recover a deadlocked cab. Called by the watchdog when a cab has
+   * pending work but hasn't made progress for `WATCHDOG_MS` of real time.
+   * Wipes all cab state, frees riders to walk to their destination on foot
+   * (better than being trapped), unbinds queued waiters' summons so they
+   * re-pick a cab, and notifies the host so a "Aufzug zurückgesetzt" toast
+   * can flag what happened. The original "Kabine in Wartung" news was pure
+   * flavor text — never wired to an actual recovery. This *is* one.
+   */
+  function recoverCab(c: ElevatorCab): void {
+    const atFloor = Math.round(c.floor);
+    for (const rid of c.riders) {
+      const rt = runtimes.get(rid);
+      if (!rt) continue;
+      rt.cabId = null;
+      rt.shaftX = null;
+      rt.summonedCabId = null;
+      if (rt.destX !== null && rt.destFloor !== null) {
+        rt.floor = rt.destFloor;
+        rt.x = c.shaftX * CELL_PX + CELL_PX / 2;
+        rt.y = floorY(rt.destFloor);
+        rt.state = "walking_in";
+      } else {
+        rt.floor = atFloor;
+        rt.x = c.shaftX * CELL_PX + CELL_PX / 2;
+        rt.y = floorY(atFloor);
+        rt.state = "idle";
+      }
+    }
+    c.riders = [];
+    c.stops.clear();
+    c.direction = 0;
+    c.door = 0;
+    c.isStopped = false;
+    c.stoppedMs = 0;
+    c.floor = atFloor;
+    c.justClosedFloor = null;
+    c.justClosedAt = 0;
+    c.unprogressedMs = 0;
+    c.prevFloor = atFloor;
+    c.prevStoppedMs = 0;
+    for (const rt of runtimes.values()) {
+      if (rt.summonedCabId === c.id) rt.summonedCabId = null;
+    }
+    opts.onCabRecovered?.({ shaftX: c.shaftX, atFloor });
+  }
+
+  /** Count stops the cab could act on right now (all except the cooldown
+   *  floor). The watchdog uses this to skip "legitimately idle" cabs whose
+   *  every pending stop is in cooldown. */
+  function countEligibleStops(c: ElevatorCab): number {
+    let n = 0;
+    for (const f of c.stops) {
+      if (f === c.justClosedFloor) continue;
+      n++;
+    }
+    return n;
+  }
+
   function stepCabs(deltaMs: number, elapsedMs: number): void {
     for (const c of cabs.values()) {
-      // 1. Find next pending stop in current direction (or pick a direction).
       const hereInt = Math.round(c.floor);
       const atIntegerFloor = Math.abs(c.floor - hereInt) < 0.02;
 
-      // Clear the just-closed cooldown once the cab has actually moved away.
-      // 0.6 is "far enough that we've left the floor band" (>0.5 = past the
-      // halfway gap to the next slab) so the floor is fair game again.
-      if (
-        c.justClosedFloor !== null &&
-        Math.abs(c.floor - c.justClosedFloor) > 0.6
-      ) {
-        c.justClosedFloor = null;
+      // Clear the just-closed cooldown either by distance (cab drove away)
+      // or by elapsed real time. Time-based clear is essential when the
+      // cab has no other stops: it would otherwise sit at the just-closed
+      // floor forever, the distance check never trips, and a fresh summons
+      // stays ignored.
+      if (c.justClosedFloor !== null) {
+        const movedAway = Math.abs(c.floor - c.justClosedFloor) > JUST_CLOSED_DISTANCE;
+        const expired = elapsedMs - c.justClosedAt > JUST_CLOSED_COOLDOWN_MS;
+        if (movedAway || expired) c.justClosedFloor = null;
       }
 
       if (c.isStopped) {
@@ -894,6 +1143,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           c.stoppedMs = 0;
           c.stops.delete(hereInt);
           c.justClosedFloor = hereInt;
+          c.justClosedAt = elapsedMs;
           // After closing, ensure any in-cab riders that haven't been delivered
           // contribute their destination to stops (idempotent).
           for (const rid of c.riders) {
@@ -903,6 +1153,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           // Pick next direction.
           c.direction = pickNextDirection(c);
         }
+        runWatchdog(c, deltaMs);
         continue;
       }
 
@@ -921,12 +1172,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           c.isStopped = true;
           c.stoppedMs = 0;
         }
+        runWatchdog(c, deltaMs);
         continue;
       }
 
       const target = nextTargetFloorInDir(c);
       if (target === null) {
         c.direction = pickNextDirection(c);
+        runWatchdog(c, deltaMs);
         continue;
       }
 
@@ -940,7 +1193,32 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       } else {
         c.floor += Math.sign(desiredFloor - c.floor) * stepFloors;
       }
+      runWatchdog(c, deltaMs);
     }
+  }
+
+  /**
+   * Per-cab watchdog: if the cab has work pending (riders or eligible stops)
+   * but neither the floor nor the door cycle has advanced this frame, count
+   * up `unprogressedMs`. Past `WATCHDOG_MS` we force-recover the cab. This
+   * is the safety net that ensures the player never has to add/remove a
+   * shaft cell to "kick" a frozen cab loose.
+   */
+  function runWatchdog(c: ElevatorCab, deltaMs: number): void {
+    const hasRiders = c.riders.length > 0;
+    const eligibleStops = countEligibleStops(c);
+    const hasWork = hasRiders || eligibleStops > 0;
+    const floorMoved = Math.abs(c.floor - c.prevFloor) > 0.01;
+    const doorAdvanced = c.stoppedMs !== c.prevStoppedMs;
+    const madeProgress = floorMoved || doorAdvanced;
+    if (hasWork && !madeProgress) {
+      c.unprogressedMs += deltaMs;
+      if (c.unprogressedMs > WATCHDOG_MS) recoverCab(c);
+    } else {
+      c.unprogressedMs = 0;
+    }
+    c.prevFloor = c.floor;
+    c.prevStoppedMs = c.stoppedMs;
   }
 
   function pickNextDirection(c: ElevatorCab): 1 | -1 | 0 {
@@ -1023,6 +1301,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       c.riders.push(rt.id);
       c.stops.add(rt.destFloor);
       rt.cabId = c.id;
+      rt.summonedCabId = null;
       rt.state = "riding";
     }
   }
@@ -1340,6 +1619,10 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           c.stoppedMs = 0;
           c.floor = c.lowFloor;
           c.justClosedFloor = null;
+          c.justClosedAt = 0;
+          c.unprogressedMs = 0;
+          c.prevFloor = c.lowFloor;
+          c.prevStoppedMs = 0;
         }
         runtimes.clear();
       }

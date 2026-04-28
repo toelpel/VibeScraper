@@ -36,13 +36,23 @@ for (const s of setups) {
   console.log(s.name, "(start):", diag1);
   await page.screenshot({ path: resolve(OUT, `${s.name}-start.png`) });
 
-  // Click "Neuer Tower" then "Starten" — use force click since portrait
-  // start-screen buttons may extend past the viewport.
+  // Click "Neuer Tower" then "Starten" then dismiss the recovery-code modal.
   try {
     await page.getByRole("button", { name: /neuer tower/i }).first().click({ force: true, timeout: 3000 });
-    await page.waitForTimeout(500);
-    await page.getByRole("button", { name: /^starten$/i }).first().click({ force: true, timeout: 2000 });
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(800);
+    await page.getByRole("button", { name: /^starten$/i }).first().click({ force: true, timeout: 3000 });
+    // Recovery-code modal animates in over ~340ms. Poll for it.
+    const understood = page.getByRole("button", { name: /verstanden/i });
+    for (let i = 0; i < 12 && (await understood.count()) === 0; i++) {
+      await page.waitForTimeout(250);
+    }
+    if (await understood.count()) {
+      await understood.first().click({ force: true, timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(800);
+    }
+    // Wait for either the mobile bottom-nav or the desktop StatusBar to be present.
+    await page.waitForSelector(".mobile-nav, .status-bar", { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1500);
   } catch (e) {
     console.log("  (could not enter game:", e.message, ")");
   }

@@ -5,7 +5,19 @@ import { useGameStore } from "../stores/game.js";
 
 const game = useGameStore();
 const items = ref<NewsItem[]>([]);
-const MAX = 4;
+const MAX = 3;
+// Real-time floor between news items. Without this, fast-forward (9×) would
+// emit a fresh item every ~2 seconds because the cadence is sim-minutes —
+// faster than the player can read. 6 seconds of real time gives every item
+// breathing room regardless of clock speed.
+const MIN_REAL_MS_BETWEEN_ITEMS = 6000;
+let lastEmitWall = 0;
+function canEmit(): boolean {
+  const now = performance.now();
+  if (now - lastEmitWall < MIN_REAL_MS_BETWEEN_ITEMS) return false;
+  lastEmitWall = now;
+  return true;
+}
 
 // Skyline-Rivalen events (poach / disaster / milestone) deserve a ticker
 // echo on top of the toast — they're city-scale flavor and we want them
@@ -44,13 +56,14 @@ import { generatePersonStory } from "@vibescraper/shared";
 watch(
   () => game.state.tick,
   (t) => {
-    // Two news pulses interleaved: room-template news every 40 sim-min, and
-    // person-driven living stories every 55 sim-min on a different cadence.
-    if (t % 40 === 0) {
+    // Two news pulses interleaved on slow sim-cadence + a real-time floor so
+    // 9× speed doesn't flood the feed faster than the player can read.
+    // Room-template news every 120 sim-min, person stories every 180 sim-min.
+    if (t % 120 === 0 && canEmit()) {
       const item = generateNews(game.state.rooms, t, tenants.value);
       if (item) items.value = [item, ...items.value].slice(0, MAX);
     }
-    if (t > 0 && t % 55 === 0) {
+    if (t > 0 && t % 180 === 0 && canEmit()) {
       const story = generatePersonStory({ state: game.state, tick: t });
       if (story) items.value = [story, ...items.value].slice(0, MAX);
     }

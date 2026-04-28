@@ -5,6 +5,7 @@ import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useBuildStore } from "../stores/build.js";
 import { useClockStore } from "../stores/clock.js";
 import { useEffectsStore } from "../stores/effects.js";
+import { useElevatorStore } from "../stores/elevator.js";
 import { useGameStore } from "../stores/game.js";
 import { usePhotoStore } from "../stores/photo.js";
 import { useToastStore } from "../stores/toasts.js";
@@ -19,6 +20,7 @@ const toasts = useToastStore();
 const fx = useEffectsStore();
 const photo = usePhotoStore();
 const clock = useClockStore();
+const elevator = useElevatorStore();
 let scene: GameScene | null = null;
 
 function roomAtCell(floor: number, x: number) {
@@ -77,7 +79,6 @@ onMounted(async () => {
       rivalLabels: ui.visualOptions.rivalLabels,
       mood: ui.visualOptions.mood,
       facadeFx: ui.visualOptions.facadeFx,
-      mascot: ui.visualOptions.mascot,
       mode3d: ui.visualOptions.mode3d,
       densityMode: ui.visualOptions.densityMode,
     }),
@@ -85,13 +86,40 @@ onMounted(async () => {
     onCameraView: (view) => ui.setCameraView(view),
     onDensityChange: (active) => ui.setDensityActive(active),
     onMetropolisChange: (active) => ui.setMetropolisView(active),
-    onShaftCongestion: ({ waiting, floorLabel }) => {
+    onCongestionSnapshot: (alerts) => {
+      // Sticky toasts: one per congested shaft, keyed by shaftX so updates
+      // mutate in place (no flicker). Shafts dropping out of the alert
+      // list have their toast cleared. Replaces the old per-30-sim-min
+      // spam that piled cards over the HUD even after the jam had cooled.
+      const seen = new Set<string>();
+      for (const a of alerts) {
+        const key = `congestion:${a.shaftX}`;
+        seen.add(key);
+        toasts.set(key, {
+          kind: "warn",
+          title: a.severity === "alarm" ? "Aufzug überlastet" : "Aufzugsstau",
+          message: `${a.waiting} Personen warten · ${a.floorLabel}. Mehr Schächte oder eine Express-Linie würden helfen.`,
+          icon: "🛗",
+        });
+      }
+      for (const t of toasts.list) {
+        if (t.key && t.key.startsWith("congestion:") && !seen.has(t.key)) {
+          toasts.clear(t.key);
+        }
+      }
+    },
+    onCabRecovered: ({ atFloor }) => {
       toasts.push({
         kind: "warn",
-        title: "Aufzugsstau",
-        message: `${waiting} Personen warten · ${floorLabel}. Mehr Schächte oder eine Express-Linie könnten helfen.`,
-        icon: "🛗",
-      });
+        title: "Aufzug zurückgesetzt",
+        message: `Eine festsitzende Kabine auf Etage ${atFloor + 1} wurde automatisch entstaut.`,
+        icon: "🛠️",
+      }, 6000);
+    },
+    onShaftLoadSnapshot: (queueByShaft) => {
+      // Feeds the Pendelzeit / commute calc so the HUD chip honestly
+      // degrades while a shaft is overloaded right now.
+      elevator.setQueue(queueByShaft);
     },
     onHover: (floor, x) => build.setHover(floor, x),
     onPlace: (floor, x) => {

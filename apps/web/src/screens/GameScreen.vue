@@ -8,7 +8,6 @@ import ClockHud from "../components/ClockHud.vue";
 import EndgameModal from "../components/EndgameModal.vue";
 import EventsHud from "../components/EventsHud.vue";
 import HelpModal from "../components/HelpModal.vue";
-import MascotPanel from "../components/MascotPanel.vue";
 import MiniStackMap from "../components/MiniStackMap.vue";
 import NewsTicker from "../components/NewsTicker.vue";
 import PersonDetail from "../components/PersonDetail.vue";
@@ -25,6 +24,8 @@ import TowerCanvas from "../components/TowerCanvas.vue";
 import TutorialOverlay from "../components/TutorialOverlay.vue";
 import VisualOptionsHud from "../components/VisualOptionsHud.vue";
 import DemandHud from "../components/DemandHud.vue";
+import MobileShell from "../components/mobile/MobileShell.vue";
+import { useViewport } from "../composables/use-viewport.js";
 import { useAudioStore } from "../stores/audio.js";
 import { usePhotoStore } from "../stores/photo.js";
 import { useUiStore } from "../stores/ui.js";
@@ -45,6 +46,7 @@ const audio = useAudioStore();
 const fx = useEffectsStore();
 const toasts = useToastStore();
 const photo = usePhotoStore();
+const { isMobile } = useViewport();
 
 // Push game state into the audio engine so the track scorer can adapt
 // (morning/day/evening/night, weekend, vibe, stars, active emergencies).
@@ -249,45 +251,34 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div :class="['app-shell', { 'app-shell--build-collapsed': ui.buildMenuCollapsed }]">
+  <div :class="['app-shell', { 'app-shell--build-collapsed': ui.buildMenuCollapsed, 'app-shell--mobile': isMobile }]">
     <TowerCanvas />
 
-    <!-- Top-left: tower identity + finances -->
-    <StatusBar />
+    <!-- Mobile chrome: top bar + bottom-tab nav + sheets. Hides desktop
+         chrome via the `body.is-mobile` class set by MobileShell. -->
+    <MobileShell v-if="isMobile" />
 
-    <!-- Top-center: clock + speed -->
-    <ClockHud />
+    <!-- Desktop chrome — hidden on mobile -->
+    <template v-else>
+      <StatusBar />
+      <ClockHud />
+      <PulseBar />
+      <ActionRail />
+      <TenantsPanel />
+      <QuestsPanel />
+      <AudioToggle />
+      <BuildMenu />
+      <MiniStackMap />
+      <NewsTicker />
+      <div class="bottom-right-stack">
+        <EventsHud />
+        <DemandHud />
+      </div>
+      <VisualOptionsHud />
+      <RivalsPanel />
+    </template>
 
-    <!-- Top-center under clock: vital-signs strip (Menschen · Charakter · Pendelzeit) -->
-    <PulseBar />
-
-    <!-- Top-right (offset to clear build menu): unified action rail with dropdowns -->
-    <ActionRail />
-    <TenantsPanel />
-    <QuestsPanel />
-    <AudioToggle />
-
-    <!-- Right edge: build menu (always-visible rail or expanded panel) -->
-    <BuildMenu />
-
-    <!-- Left edge: vertical mini-map for fast floor navigation -->
-    <MiniStackMap />
-
-    <!-- Bottom area -->
-    <NewsTicker />
-    <!-- Bottom-right column: events stack on top of demand, both anchored
-         at the bottom edge so they align with NewsTicker / VisualOptionsHud. -->
-    <div class="bottom-right-stack">
-      <EventsHud />
-      <DemandHud />
-    </div>
-    <VisualOptionsHud />
-    <RivalsPanel />
-
-    <!-- Bottom-right mascot companion -->
-    <MascotPanel />
-
-    <!-- Floating panels & modals -->
+    <!-- Shared overlays (work on both desktop and mobile) -->
     <Toasts />
     <PersonDetail />
     <RoomDetail />
@@ -295,8 +286,6 @@ onUnmounted(() => {
     <TechTreePanel />
     <TutorialOverlay />
     <EndgameModal v-if="ui.endgameVisible" />
-
-    <!-- Photo Mode + auto-curated memory album -->
     <PhotoMode />
     <AlbumPanel />
   </div>

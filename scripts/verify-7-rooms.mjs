@@ -26,22 +26,14 @@ page.on("console", (m) => {
 await page.goto(URL, { waitUntil: "networkidle", timeout: 15_000 });
 await page.waitForTimeout(1000);
 
-// Recovery-code modal may pop up on first run — its primary button is
-// labeled "verstanden" (lowercase). `:has-text` is case-INsensitive.
-for (const txt of ["verstanden", "weiter", "schliessen", "schließen"]) {
-  const btn = page.locator(`button:has-text("${txt}")`).first();
-  if (await btn.isVisible().catch(() => false)) {
-    await btn.click({ timeout: 1000 }).catch(() => {});
-    await page.waitForTimeout(400);
-  }
-}
-
 await page.locator('button:has-text("Neuer Tower")').first().click();
 await page.waitForTimeout(400);
 await page.locator('button:has-text("starten")').first().click();
 await page.waitForTimeout(2500);
 
-for (const txt of ["Überspringen", "Schliessen", "Schließen", "Weiter"]) {
+// Recovery-code modal pops up after first tower start. Primary button is
+// labeled "verstanden" (lowercase). `:has-text` is case-INsensitive.
+for (const txt of ["verstanden", "weiter", "schliessen", "schließen", "Überspringen"]) {
   const btn = page.locator(`button:has-text("${txt}")`).first();
   for (let i = 0; i < 5; i++) {
     if (!(await btn.isVisible().catch(() => false))) break;

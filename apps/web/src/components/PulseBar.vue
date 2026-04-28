@@ -16,13 +16,20 @@ import {
   VIBE_META,
 } from "@vibescraper/shared";
 import { computed } from "vue";
+import { useElevatorStore } from "../stores/elevator.js";
 import { useGameStore } from "../stores/game.js";
 
 const game = useGameStore();
+const elevator = useElevatorStore();
 
 const occ = computed(() => totalOccupancyFromState(game.state));
 const commute = computed(() =>
-  computeCommute(game.state.rooms, game.state.persons),
+  // Pass the live per-shaft queue depth so the chip reflects real-time
+  // congestion (overloaded shafts, freshly-recovered cabs) instead of
+  // staying smug at the static `towerPopulation/shafts` estimate.
+  computeCommute(game.state.rooms, game.state.persons, {
+    queueByShaft: elevator.queueByShaft,
+  }),
 );
 const vibeReading = computed(() => computeVibe(game.state.rooms));
 const vibeMeta = computed(() => VIBE_META[vibeReading.value.vibe]);

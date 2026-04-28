@@ -11,8 +11,6 @@ export interface VisualOptions {
   mood: boolean;
   /** Star-tier facade FX: marquee, banners, vibe-specific crown. */
   facadeFx: boolean;
-  /** Show the mascot avatar bottom-right (idle/cheer/panic/wink/yawn). */
-  mascot: boolean;
   /**
    * Reserved: drehbarer 3D-Modus (lazy-loaded Three.js). Currently a stub —
    * the 3D scene file was retired in Phase 3, but the toggle stays so saved
@@ -43,7 +41,6 @@ function loadOptions(): VisualOptions {
       mode3d: parsed.mode3d ?? false,
       mood: parsed.mood ?? false,
       facadeFx: parsed.facadeFx ?? true,
-      mascot: parsed.mascot ?? true,
       densityMode: parsed.densityMode ?? true,
     };
   } catch {
@@ -55,7 +52,6 @@ function loadOptions(): VisualOptions {
       mode3d: false,
       mood: false,
       facadeFx: true,
-      mascot: true,
       densityMode: true,
     };
   }
@@ -74,6 +70,12 @@ const TUTORIAL_KEY = "vibescraper:tutorial-done";
  */
 export type TopPanel = "tenants" | "quests" | "audio" | "help" | null;
 
+/**
+ * Mobile bottom-nav tabs. Only one is open at a time. `null` means no sheet
+ * is showing — the canvas is fully visible. Desktop never reads this.
+ */
+export type MobileTab = "build" | "people" | "quests" | "tech" | "more" | null;
+
 export interface CameraView {
   /** Lowest visible floor (inclusive, fractional). */
   minFloor: number;
@@ -90,6 +92,15 @@ export const useUiStore = defineStore("ui", () => {
   const showTechTree = ref(false);
   const activeTopPanel = ref<TopPanel>(null);
   const buildMenuCollapsed = ref<boolean>(false);
+  /** Active mobile bottom-sheet, or null when only the canvas is visible. */
+  const mobileTab = ref<MobileTab>(null);
+  function setMobileTab(t: MobileTab) {
+    // Tapping the same tab again closes it (Linear/Apple-Maps pattern).
+    mobileTab.value = mobileTab.value === t ? null : t;
+  }
+  function closeMobileTab() {
+    mobileTab.value = null;
+  }
   // Live camera viewport in floor coordinates — updated by game-scene each
   // frame so the MiniStackMap can render a viewport indicator without polling
   // the Pixi canvas.
@@ -282,5 +293,8 @@ export const useUiStore = defineStore("ui", () => {
     closeAlbum,
     metropolisView,
     setMetropolisView,
+    mobileTab,
+    setMobileTab,
+    closeMobileTab,
   };
 });

@@ -31,7 +31,13 @@ export type QuestCondition =
    * Total placed rooms across every kind (incl. lobbies/stairs). Evergreen
    * filler that rewards tower size without demanding any specific unlock.
    */
-  | { kind: "total-room-count"; count: number };
+  | { kind: "total-room-count"; count: number }
+  /**
+   * Number of researched tech nodes. Tutorial-style nudge to actually
+   * engage with the tech tree — pairs well with starter TP rewards so the
+   * player notices the "spend → unlock → bigger tower" loop.
+   */
+  | { kind: "nodes-researched"; count: number };
 
 export interface Quest {
   id: string;
@@ -43,7 +49,30 @@ export interface Quest {
   condition: QuestCondition;
 }
 
+/**
+ * The catalog is grouped by minStars so the player always sees a *band* of
+ * achievable goals at every tier. Counts per band:
+ *
+ *   1★ — 9 quests, ~13 TP, ~$1.0M cash. All conditions use ONLY starter
+ *        rooms (lobby/office/condo/stairs/elevator-shaft) so a fresh tower
+ *        can clear them without spending TP. Several are sequels (3 → 6
+ *        offices, 2 → 5 condos, 4 → 8 verticals) so the panel never empties
+ *        the way it did pre-overhaul.
+ *   2★ — 11 quests, mid-tier curated + evergreens.
+ *   3★ — 7 quests, late-mid expansion + tech-engagement nudge.
+ *   4★ — 4 quests, endgame stretch goals.
+ *   5★ — 1 quest (the cathedral wedding).
+ *
+ * Reward sizing follows `questTechReward` bands (≥150k → 2 TP, ≥250k → 3
+ * TP, ≥400k → 4 TP). Most filler intentionally lands in the 1-TP band
+ * (<150k) so the catalog adds breadth, not flood.
+ */
 export const QUESTS: Quest[] = [
+  // ───────────────────────── 1★ — Onboarding ─────────────────────────
+  // Sequels and complements so the panel keeps refilling as the player
+  // expands. Vertical-transport quests accept stairs OR elevator-shaft —
+  // forcing one or the other was the chief complaint that triggered this
+  // overhaul.
   {
     id: "first-office",
     title: "Erste Mieter",
@@ -56,17 +85,75 @@ export const QUESTS: Quest[] = [
     id: "home-sweet-home",
     title: "Zuhause",
     blurb: "Platziere 2 Condos.",
-    reward: 120_000,
+    reward: 150_000,
     minStars: 1,
     condition: { kind: "room-count", room: "condo", count: 2 },
   },
   {
     id: "move-people",
     title: "Vertikaler Verkehr",
-    blurb: "Platziere eine durchgehende Aufzugsäule über 4 Etagen.",
-    reward: 200_000,
+    blurb: "Verbaue 4 Treppen oder Aufzugschächte — wie du willst.",
+    reward: 150_000,
     minStars: 1,
-    condition: { kind: "room-count", room: "elevator-shaft", count: 4 },
+    condition: { kind: "any-of-rooms", rooms: ["stairs", "elevator-shaft"], count: 4 },
+  },
+  {
+    id: "office-row",
+    title: "Bürozeile",
+    blurb: "Bau die Belegschaft aus — 6 Büros gleichzeitig offen.",
+    reward: 80_000,
+    minStars: 1,
+    condition: { kind: "room-count", room: "office", count: 6 },
+  },
+  {
+    id: "condo-row",
+    title: "Wohnzeile",
+    blurb: "5 Condos halten den Wohnanteil im Turm gesund.",
+    reward: 80_000,
+    minStars: 1,
+    condition: { kind: "room-count", room: "condo", count: 5 },
+  },
+  {
+    id: "evergreen-stairs",
+    title: "Hochhaus",
+    blurb: "8 Treppen oder Aufzugschächte — der Turm wächst in die Höhe.",
+    reward: 80_000,
+    minStars: 1,
+    condition: { kind: "any-of-rooms", rooms: ["stairs", "elevator-shaft"], count: 8 },
+  },
+  {
+    id: "early-skyline",
+    title: "Erste Silhouette",
+    blurb: "Platziere insgesamt 15 Räume — die Skyline wird sichtbar.",
+    reward: 150_000,
+    minStars: 1,
+    condition: { kind: "total-room-count", count: 15 },
+  },
+  {
+    id: "first-population",
+    title: "Erste Belegschaft",
+    blurb: "20 Personen leben oder arbeiten gleichzeitig im Turm.",
+    reward: 80_000,
+    minStars: 1,
+    condition: { kind: "persons-count", count: 20 },
+  },
+  {
+    id: "first-research",
+    title: "Erste Forschung",
+    blurb: "Erforsche deinen ersten Tech-Knoten — das Forschungsbudget will spielen.",
+    reward: 80_000,
+    minStars: 1,
+    condition: { kind: "nodes-researched", count: 1 },
+  },
+
+  // ───────────────────────── 2★ — Etablierung ─────────────────────────
+  {
+    id: "first-million",
+    title: "Erste Million",
+    blurb: "Erwirtschafte 1 Mio. $ in der Kasse — solider Cashflow.",
+    reward: 200_000,
+    minStars: 2,
+    condition: { kind: "cash-above", amount: 1_000_000 },
   },
   {
     id: "food-and-retail",
@@ -80,7 +167,7 @@ export const QUESTS: Quest[] = [
     id: "reach-3-stars",
     title: "Etabliert",
     blurb: "Erreiche 3 Sterne.",
-    reward: 500_000,
+    reward: 400_000,
     minStars: 2,
     condition: { kind: "stars-reached", stars: 3 },
   },
@@ -93,48 +180,12 @@ export const QUESTS: Quest[] = [
     condition: { kind: "any-of-rooms", rooms: ["rooftop-garden", "ev-charger"], count: 2 },
   },
   {
-    id: "datacenter-boom",
-    title: "Digital hoch hinaus",
-    blurb: "Baue ein Datacenter.",
-    reward: 400_000,
-    minStars: 3,
-    condition: { kind: "room-count", room: "data-center", count: 1 },
-  },
-  {
-    id: "millionaire",
-    title: "Erste Million",
-    blurb: "Erreiche 2 Mio. $ Kasse.",
-    reward: 300_000,
-    minStars: 1,
-    condition: { kind: "cash-above", amount: 2_000_000 },
-  },
-  {
     id: "commute-30min",
     title: "Smooth Commute",
     blurb: "Halte die Ø Pendelzeit unter 30 min — exzellent.",
-    reward: 350_000,
+    reward: 200_000,
     minStars: 2,
     condition: { kind: "commute-under", minutes: 30 },
-  },
-  {
-    id: "host-wedding",
-    title: "Hochzeit ausrichten",
-    blurb: "Setze in deiner Cathedral eine Hochzeit an und feiere mit der Stadt.",
-    reward: 1_000_000,
-    minStars: 5,
-    condition: { kind: "wedding-completed" },
-  },
-  // ---------- Saisonale Quests (Phase 3 · Seasons-and-Calendar) ----------
-  // Engine uses `state.tick` snapshots, so these complete the moment the
-  // condition is true on the periodic quest re-eval. They reward both cash
-  // and tech-points like the rest of the catalog.
-  {
-    id: "festive-rooftop",
-    title: "Rooftop im Sommer",
-    blurb: "Eröffne eine Rooftop-Bar während des Sommers.",
-    reward: 250_000,
-    minStars: 3,
-    condition: { kind: "room-in-season", room: "rooftop-bar", season: "summer" },
   },
   {
     id: "winter-warmth",
@@ -143,28 +194,6 @@ export const QUESTS: Quest[] = [
     reward: 200_000,
     minStars: 2,
     condition: { kind: "room-count-in-season", room: "cafe", count: 2, season: "winter" },
-  },
-  {
-    id: "shadow-night-peak",
-    title: "Schattennacht-Peak",
-    blurb: "Habe an Schattennacht (Monat 8 / Tag 30) ein Kino und eine Party-Hall offen.",
-    reward: 300_000,
-    minStars: 4,
-    condition: { kind: "rooms-on-date", rooms: ["cinema", "party-hall"], month: 8, day: 30 },
-  },
-  // ---------- Evergreen filler (Phase 3.3 · anti-soft-lock) ----------
-  // Always-doable goals that don't depend on tech-locked rooms. Keep the
-  // player moving (and earning small TP) even if the curated catalog is
-  // gated behind unlocks they can't currently afford. Rewards are kept
-  // intentionally small — each pays 1–2 TP — so they're a safety net,
-  // not a shortcut around the tech tree.
-  {
-    id: "evergreen-stairs",
-    title: "Treppensteiger",
-    blurb: "Verbaue 4 Treppen für die ersten Etagen.",
-    reward: 80_000,
-    minStars: 1,
-    condition: { kind: "room-count", room: "stairs", count: 4 },
   },
   {
     id: "evergreen-office-district",
@@ -198,6 +227,48 @@ export const QUESTS: Quest[] = [
     minStars: 2,
     condition: { kind: "total-room-count", count: 30 },
   },
+
+  // ───────────────────────── 3★ — Spezialisierung ─────────────────────────
+  {
+    id: "millionaire",
+    title: "Zweite Million",
+    blurb: "Erreiche 2 Mio. $ Kasse — der Turm trägt sich von selbst.",
+    reward: 300_000,
+    minStars: 3,
+    condition: { kind: "cash-above", amount: 2_000_000 },
+  },
+  {
+    id: "datacenter-boom",
+    title: "Digital hoch hinaus",
+    blurb: "Baue ein Datacenter.",
+    reward: 400_000,
+    minStars: 3,
+    condition: { kind: "room-count", room: "data-center", count: 1 },
+  },
+  {
+    id: "festive-rooftop",
+    title: "Rooftop im Sommer",
+    blurb: "Eröffne eine Rooftop-Bar während des Sommers.",
+    reward: 250_000,
+    minStars: 3,
+    condition: { kind: "room-in-season", room: "rooftop-bar", season: "summer" },
+  },
+  {
+    id: "hotel-duo",
+    title: "Hotelbetrieb",
+    blurb: "Halte 2 Hotels gleichzeitig offen — Gäste-Geschäft läuft.",
+    reward: 200_000,
+    minStars: 3,
+    condition: { kind: "room-count", room: "hotel", count: 2 },
+  },
+  {
+    id: "tech-specialist",
+    title: "Spezialisierung",
+    blurb: "Erforsche 5 Tech-Knoten — wähle deine Identität.",
+    reward: 150_000,
+    minStars: 3,
+    condition: { kind: "nodes-researched", count: 5 },
+  },
   {
     id: "evergreen-population-75",
     title: "Vibrierende Skyline",
@@ -214,9 +285,6 @@ export const QUESTS: Quest[] = [
     minStars: 3,
     condition: { kind: "commute-under", minutes: 22 },
   },
-  // Late-game evergreens. Higher thresholds so an already-developed tower
-  // doesn't immediately grandfather the entire pool. Same conservative
-  // payout band — the grandfather safety net protects against retro-flood.
   {
     id: "evergreen-condo-cluster-16",
     title: "Wohnkomplex",
@@ -224,6 +292,16 @@ export const QUESTS: Quest[] = [
     reward: 180_000,
     minStars: 3,
     condition: { kind: "room-count", room: "condo", count: 16 },
+  },
+
+  // ───────────────────────── 4★ — Imperium ─────────────────────────
+  {
+    id: "shadow-night-peak",
+    title: "Schattennacht-Peak",
+    blurb: "Habe an Schattennacht (Monat 8 / Tag 30) ein Kino und eine Party-Hall offen.",
+    reward: 300_000,
+    minStars: 4,
+    condition: { kind: "rooms-on-date", rooms: ["cinema", "party-hall"], month: 8, day: 30 },
   },
   {
     id: "evergreen-tower-size-60",
@@ -248,6 +326,16 @@ export const QUESTS: Quest[] = [
     reward: 250_000,
     minStars: 4,
     condition: { kind: "commute-under", minutes: 18 },
+  },
+
+  // ───────────────────────── 5★ — Krönung ─────────────────────────
+  {
+    id: "host-wedding",
+    title: "Hochzeit ausrichten",
+    blurb: "Setze in deiner Cathedral eine Hochzeit an und feiere mit der Stadt.",
+    reward: 1_000_000,
+    minStars: 5,
+    condition: { kind: "wedding-completed" },
   },
 ];
 
@@ -289,6 +377,8 @@ export function isQuestComplete(quest: Quest, state: GameState): boolean {
       return (state.persons ?? []).length >= c.count;
     case "total-room-count":
       return state.rooms.length >= c.count;
+    case "nodes-researched":
+      return (state.unlockedNodes ?? []).length >= c.count;
   }
 }
 
@@ -345,5 +435,7 @@ export function questProgress(quest: Quest, state: GameState): number {
       return Math.min(1, (state.persons ?? []).length / c.count);
     case "total-room-count":
       return Math.min(1, state.rooms.length / c.count);
+    case "nodes-researched":
+      return Math.min(1, (state.unlockedNodes ?? []).length / c.count);
   }
 }

@@ -6,6 +6,7 @@ import {
   TECH_NODES,
   computeTechModifiers,
   costMulFor,
+  getRoomStats,
   isRoomUnlocked,
   synergiesForKind,
   type RoomKind,
@@ -358,6 +359,59 @@ function groupByChain(rules: SynergyRule[], dir: "receives" | "grants"): ChainGr
   return result;
 }
 
+interface StatRow {
+  icon: string;
+  label: string;
+  value: number;
+  hint: string;
+}
+
+/**
+ * Build the stat-rows shown in the build-menu modal. Every row is static per
+ * room kind — what you see here is exactly what the sim will spawn (no more
+ * "this Büro has 3 employees, that one has 4"). Suppressed when the value is
+ * 0 so a Lobby doesn't show "0 Mitarbeiter:innen".
+ */
+function statsForKind(k: RoomKind): StatRow[] {
+  const s = getRoomStats(k);
+  const rows: StatRow[] = [];
+  if (s.residents > 0) {
+    rows.push({
+      icon: "🏠",
+      label: s.residents === 1 ? "Wohnplatz" : "Wohnplätze",
+      value: s.residents,
+      hint: "Bewohner:innen oder Hotelgäste pro Raum",
+    });
+  }
+  if (s.employees > 0) {
+    rows.push({
+      icon: "💼",
+      label: s.employees === 1 ? "Arbeitsplatz" : "Arbeitsplätze",
+      value: s.employees,
+      hint: "Festanstellungen pro Raum",
+    });
+  }
+  if (s.visitors > 0) {
+    rows.push({
+      icon: "👥",
+      label: "Besucher max.",
+      value: s.visitors,
+      hint: "Spitzen-Besucherzahl bei voller Auslastung",
+    });
+  }
+  if (s.residents === 0 && s.employees === 0 && s.visitors === 0 && s.capacity > 0) {
+    // Transit / utility kinds (Aufzug, Treppe, Lobby, EV-Charger, Lager) —
+    // show the raw capacity so the player knows roughly how many people fit.
+    rows.push({
+      icon: "👥",
+      label: "Fassungsvermögen",
+      value: s.capacity,
+      hint: "Personen, die gleichzeitig im Raum sein können",
+    });
+  }
+  return rows;
+}
+
 const tooltipInfo = computed(() => {
   const k = hoveredKind.value;
   if (!k) return null;
@@ -378,6 +432,7 @@ const tooltipInfo = computed(() => {
     minStars: spec.minStars,
     unlocked: isUnlocked(k),
     techLock,
+    stats: statsForKind(k),
     receives: groupByChain(syn.receives, "receives"),
     grants: groupByChain(syn.grants, "grants"),
     hasAny: syn.receives.length + syn.grants.length > 0,
@@ -467,6 +522,21 @@ const tooltipInfo = computed(() => {
           </span>
         </div>
         <div class="syn-tip__desc">{{ tooltipInfo.desc }}</div>
+
+        <!-- Static stats — Wohnplätze / Arbeitsplätze / Besucher per room kind.
+             Same numbers the sim uses, so the player can plan up front. -->
+        <ul v-if="tooltipInfo.stats.length > 0" class="syn-tip__stats">
+          <li
+            v-for="row in tooltipInfo.stats"
+            :key="row.label"
+            class="syn-tip__stats-row"
+            :title="row.hint"
+          >
+            <span class="syn-tip__stats-icon" aria-hidden="true">{{ row.icon }}</span>
+            <span class="syn-tip__stats-label">{{ row.label }}</span>
+            <span class="syn-tip__stats-value">{{ row.value }}</span>
+          </li>
+        </ul>
 
         <!-- Unlock requirement banner (locked rooms only) — explicit + actionable -->
         <div v-if="!tooltipInfo.unlocked" class="syn-tip__unlock">
@@ -687,6 +757,48 @@ const tooltipInfo = computed(() => {
   font-size: 11px;
   color: var(--c-text-dim, #b8b8b0);
   line-height: 1.4;
+}
+
+/* Static-stats list — Wohnplätze / Arbeitsplätze / Besucher per kind */
+.syn-tip__stats {
+  margin-top: 9px;
+  padding: 7px 9px;
+  list-style: none;
+  background: rgba(245, 196, 81, 0.06);
+  border: 1px solid rgba(245, 196, 81, 0.18);
+  border-radius: var(--r-sm, 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.syn-tip__stats-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--c-text, #f5f5f0);
+}
+.syn-tip__stats-icon {
+  width: 16px;
+  text-align: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.syn-tip__stats-label {
+  flex: 1;
+  color: var(--c-text-dim, #b8b8b0);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.syn-tip__stats-value {
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-weight: 600;
+  color: #f5c451;
+  min-width: 22px;
+  text-align: right;
 }
 
 /* Unlock callout — replaces the old inline lock pill with a proper banner */

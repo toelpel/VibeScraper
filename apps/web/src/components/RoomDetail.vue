@@ -5,12 +5,19 @@ import {
   ROOM_SPECS,
   canScheduleWedding,
   computeSynergies,
+  computeTechModifiers,
   computeVibe,
+  eventsAffectingRoom,
+  getRoomStats,
+  getSeason,
   isActive,
   isWeekend,
+  maintMulFor,
   personsForRoom,
+  rentMulFor,
   roomOccupancy,
   roomVacancy,
+  seasonRentMultiplier,
   VIBE_META,
   WEDDING_DURATION_MIN,
   WEDDING_PAYOUT,
@@ -64,20 +71,37 @@ const LABEL: Record<RoomKind, string> = {
   "art-gallery": "Art-Galerie",
 };
 
+const techMods = computed(() => computeTechModifiers(game.state.unlockedNodes ?? []));
+
 const details = computed(() => {
   const r = room.value;
   if (!r) return null;
   const spec = ROOM_SPECS[r.kind];
   const econ = ROOM_ECONOMY[r.kind];
+  const stats = getRoomStats(r.kind);
   const occ = roomOccupancy(r, game.state.tick, game.state.stars);
   const hour = Math.floor((game.state.tick % (24 * 60)) / 60);
   const active = isActive(r.kind, hour);
   const wkndMul = weekendMultiplier(r.kind, game.state.tick);
-  const baseRent = active ? econ.rent : econ.rent * 0.1;
-  const net = baseRent * wkndMul - econ.maintenance;
-  const cap = occ.fill > 0 ? Math.round(occ.people / occ.fill) : 0;
+  const seasonMul = seasonRentMultiplier(r.kind, getSeason(game.state.tick));
+  const techRentMul = rentMulFor(techMods.value, r.kind);
+  const techMaintMul = maintMulFor(techMods.value, r.kind);
+  const synMul = synergyMap.value.get(r.id)?.rentMul ?? 1;
+  const eventInfo = eventsAffectingRoom(game.state.events ?? [], game.state.tick, r.kind);
+  const eventMul = eventInfo?.combinedMul ?? 1;
+  // Mirrors `computeIncomeForTick` so the displayed net matches the actual
+  // bookkeeping. Events scale rent only — maintenance is fixed.
+  const baseRent = econ.rent * (active ? 1 : 0.1) * wkndMul * seasonMul;
+  const grossRent = baseRent * synMul * techRentMul * eventMul;
+  const maintenance = econ.maintenance * techMaintMul;
+  const net = grossRent - maintenance;
+  const cap = stats.capacity;
   const weekend = isWeekend(game.state.tick);
-  return { spec, econ, occ, active, net, cap, wkndMul, baseRent, weekend };
+  return {
+    spec, econ, stats, occ, active, net, cap, weekend,
+    wkndMul, seasonMul, synMul, techRentMul, techMaintMul, eventMul,
+    baseRent, grossRent, maintenance, eventInfo,
+  };
 });
 
 const roomHappiness = computed(() => {
@@ -299,6 +323,34 @@ function callOffWedding() {
       </small>
     </section>
 
+    <!-- Active world events affecting THIS room. The hero number above already
+         reflects them — this list shows which event contributed how much, so
+         "Viral Moment +60%" is visible alongside the multiplier in the wallet. -->
+    <section v-if="details.eventInfo" class="room-detail__events">
+      <div class="room-detail__events-head">
+        <small>Aktive Events</small>
+        <strong
+          :class="details.eventInfo.combinedMul >= 1 ? 'room-detail__syn-good' : 'room-detail__syn-bad'"
+        >
+          {{ details.eventInfo.combinedMul >= 1 ? "+" : "" }}{{ Math.round((details.eventInfo.combinedMul - 1) * 100) }}%
+        </strong>
+      </div>
+      <ul>
+        <li
+          v-for="row in details.eventInfo.rows"
+          :key="row.event.id"
+          class="room-detail__event-row"
+          :title="row.event.blurb"
+        >
+          <span class="room-detail__event-icon">{{ row.event.icon }}</span>
+          <span class="room-detail__event-title">{{ row.event.title }}</span>
+          <span :class="row.pct >= 0 ? 'room-detail__syn-good' : 'room-detail__syn-bad'">
+            {{ row.pct >= 0 ? "+" : "" }}{{ row.pct }}%
+          </span>
+        </li>
+      </ul>
+    </section>
+
     <!-- Mean happiness of residents/staff in this room -->
     <section v-if="roomHappiness" class="room-detail__happy" :title="`Durchschnitt aus ${peopleHere.length} Person(en)`">
       <small>Stimmung</small>
@@ -327,6 +379,35 @@ function callOffWedding() {
         <small>Aktiv</small>
         <strong>{{ activeWindow }}</strong>
       </div>
+    </section>
+
+    <!-- Static per-kind stats — matches the build-menu modal. Only rendered
+         when at least one slot category applies (skips Aufzug/Treppe/Lobby). -->
+    <section
+      v-if="details.stats.residents > 0 || details.stats.employees > 0 || details.stats.visitors > 0"
+      class="room-detail__capacity"
+    >
+      <ul>
+        <li v-if="details.stats.residents > 0" title="Bewohner:innen oder Hotelgäste pro Raum">
+          <span class="room-detail__capacity-icon" aria-hidden="true">🏠</span>
+          <span class="room-detail__capacity-label">
+            {{ details.stats.residents === 1 ? "Wohnplatz" : "Wohnplätze" }}
+          </span>
+          <span class="room-detail__capacity-value">{{ details.stats.residents }}</span>
+        </li>
+        <li v-if="details.stats.employees > 0" title="Festanstellungen pro Raum">
+          <span class="room-detail__capacity-icon" aria-hidden="true">💼</span>
+          <span class="room-detail__capacity-label">
+            {{ details.stats.employees === 1 ? "Arbeitsplatz" : "Arbeitsplätze" }}
+          </span>
+          <span class="room-detail__capacity-value">{{ details.stats.employees }}</span>
+        </li>
+        <li v-if="details.stats.visitors > 0" title="Spitzen-Besucherzahl bei voller Auslastung">
+          <span class="room-detail__capacity-icon" aria-hidden="true">👥</span>
+          <span class="room-detail__capacity-label">Besucher max.</span>
+          <span class="room-detail__capacity-value">{{ details.stats.visitors }}</span>
+        </li>
+      </ul>
     </section>
 
     <!-- Adjacency synergies — grouped by chain -->
@@ -460,13 +541,48 @@ function callOffWedding() {
     </button>
     <section v-if="showMath" class="room-detail__math">
       <div><small>Miete aktiv</small> <strong>+${{ details.econ.rent }}</strong></div>
-      <div><small>Miete schlafend</small> <strong>+${{ Math.round(details.econ.rent * 0.1) }}</strong></div>
-      <div><small>Unterhalt</small> <strong>−${{ details.econ.maintenance }}</strong></div>
+      <div v-if="!details.active">
+        <small>Miete schlafend (×0.1)</small>
+        <strong>+${{ Math.round(details.econ.rent * 0.1) }}</strong>
+      </div>
       <div v-if="details.wkndMul !== 1">
-        <small>Wochenend-Faktor</small>
+        <small>Wochenende</small>
         <strong :class="details.wkndMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
           ×{{ details.wkndMul.toFixed(2) }}
         </strong>
+      </div>
+      <div v-if="details.seasonMul !== 1">
+        <small>Saison</small>
+        <strong :class="details.seasonMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
+          ×{{ details.seasonMul.toFixed(2) }}
+        </strong>
+      </div>
+      <div v-if="details.synMul !== 1">
+        <small>Synergien</small>
+        <strong :class="details.synMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
+          ×{{ details.synMul.toFixed(2) }}
+        </strong>
+      </div>
+      <div v-if="details.techRentMul !== 1">
+        <small>Tech-Boni</small>
+        <strong :class="details.techRentMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
+          ×{{ details.techRentMul.toFixed(2) }}
+        </strong>
+      </div>
+      <div v-if="details.eventMul !== 1">
+        <small>Events</small>
+        <strong :class="details.eventMul >= 1 ? 'room-detail__weekend-good' : 'room-detail__weekend-bad'">
+          ×{{ details.eventMul.toFixed(2) }}
+        </strong>
+      </div>
+      <div class="room-detail__math-divider"></div>
+      <div>
+        <small>Brutto-Miete</small>
+        <strong>+${{ Math.round(details.grossRent) }}</strong>
+      </div>
+      <div>
+        <small>Unterhalt{{ details.techMaintMul !== 1 ? ` (×${details.techMaintMul.toFixed(2)})` : "" }}</small>
+        <strong>−${{ Math.round(details.maintenance) }}</strong>
       </div>
     </section>
 
@@ -481,6 +597,103 @@ function callOffWedding() {
 <style scoped>
 .room-detail__weekend-good { color: #9de6a8; font-weight: 600; }
 .room-detail__weekend-bad { color: #ff9d6a; font-weight: 600; }
+.room-detail__events {
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  background: linear-gradient(135deg, rgba(245, 196, 81, 0.10), rgba(106, 138, 255, 0.06));
+  border: 1px solid rgba(245, 196, 81, 0.28);
+  border-radius: 8px;
+}
+.room-detail__events-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.room-detail__events-head small {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--c-text-dim, #b8b8b0);
+}
+.room-detail__events-head strong {
+  font-size: 14px;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+}
+.room-detail__events ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.room-detail__event-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.room-detail__event-icon {
+  font-size: 13px;
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+}
+.room-detail__event-title {
+  flex: 1;
+  color: var(--c-text, #f5f5f0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-detail__math-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 4px 0;
+}
+.room-detail__capacity {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  background: rgba(245, 196, 81, 0.06);
+  border: 1px solid rgba(245, 196, 81, 0.18);
+  border-radius: 8px;
+}
+.room-detail__capacity ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.room-detail__capacity li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.room-detail__capacity-icon {
+  width: 16px;
+  text-align: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.room-detail__capacity-label {
+  flex: 1;
+  color: var(--c-text-dim, #b8b8b0);
+  letter-spacing: 0.02em;
+}
+.room-detail__capacity-value {
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-weight: 600;
+  color: #f5c451;
+  min-width: 22px;
+  text-align: right;
+}
 .room-detail__happy {
   margin: 10px 0 4px;
   padding: 8px 10px;

@@ -9,7 +9,11 @@ export {
   roomOccupancy,
   totalOccupancy,
   totalOccupancyFromState,
+  ROOM_CAPACITY,
+  VISITOR_KINDS,
+  getRoomStats,
   type RoomOccupancy,
+  type RoomStats,
 } from "./tenants.js";
 export * from "./news.js";
 export * from "./progression.js";

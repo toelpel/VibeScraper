@@ -19,3 +19,7 @@ Recipe: see `ROOM_SPRITE_SPECS.restaurant` in [room-sprite-renderer.ts](../../..
 
 - Added `wine_rack_01.png` (right corner, `fg2` layer, `presence: 0.35`). Bar moved to fixed left corner so the two accents don't overlap.
 - **Tried regenerating `table_group_01.png`** with stricter "no perspective" wording — PixelLab interprets round tables as bird's-eye-view by default and refused to honor the orthographic constraint. Kept the original; table_group is the one asset where some perspective is acceptable since chairs read better with depth.
+
+## Iteration 3 (2026-04-28) — table_group finally orthographic
+
+Third regen attempt with explicit "side ELEVATION view, like a side-view architectural drawing" + "tables only from the side" + repeated negative constraints worked. New `table_group_01.png` shows 4 tables in side elevation with chair backrests visible behind, all on the same baseline. Replaces the original asset; consistent with the rest of the library now.

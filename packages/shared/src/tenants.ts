@@ -1,6 +1,6 @@
 import { ROOM_ECONOMY, isActive } from "./economy.js";
 import type { GameState, PlacedRoom } from "./game-state.js";
-import type { Person } from "./persons.js";
+import { ROOM_EMPLOYEES, ROOM_RESIDENTS, type Person } from "./persons.js";
 import type { RoomKind } from "./rooms.js";
 
 /**
@@ -20,7 +20,12 @@ export interface RoomOccupancy {
   people: number;
 }
 
-const CAPACITY: Record<RoomKind, number> = {
+/**
+ * Static peak capacity per room kind — used both for the diurnal occupancy
+ * wave (visitor rooms) and exposed via `getRoomStats` so the build menu and
+ * room-detail panel can show the same numbers the sim uses.
+ */
+export const ROOM_CAPACITY: Record<RoomKind, number> = {
   lobby: 20,
   office: 12,
   condo: 6,
@@ -63,7 +68,7 @@ export function roomOccupancy(room: PlacedRoom, tick: number, stars: number): Ro
   const hour = Math.floor((tick % (24 * 60)) / 60);
   const minutes = tick % (24 * 60);
   const active = isActive(room.kind, hour);
-  const cap = CAPACITY[room.kind] ?? 0;
+  const cap = ROOM_CAPACITY[room.kind] ?? 0;
   if (cap === 0) return { roomId: room.id, fill: 0, people: 0 };
 
   // Slow diurnal wave keyed to minutes-of-day, offset per-room so rooms
@@ -86,7 +91,7 @@ export function roomOccupancy(room: PlacedRoom, tick: number, stars: number): Ro
  * tracked as `Person` records. Lobby/transit/residential/workplace rooms
  * either funnel through real persons or have zero standing population.
  */
-const VISITOR_KINDS: ReadonlySet<RoomKind> = new Set([
+export const VISITOR_KINDS: ReadonlySet<RoomKind> = new Set([
   "restaurant",
   "shop",
   "cafe",
@@ -122,7 +127,7 @@ export function totalOccupancy(
   let visitorPeople = 0;
   let capacity = 0;
   for (const r of rooms) {
-    capacity += CAPACITY[r.kind] ?? 0;
+    capacity += ROOM_CAPACITY[r.kind] ?? 0;
     if (VISITOR_KINDS.has(r.kind)) {
       const occ = roomOccupancy(r, tick, stars);
       visitorPeople += occ.people;
@@ -144,3 +149,32 @@ export function totalOccupancyFromState(state: GameState): {
 
 /** ROOM_ECONOMY import kept here so consumers can tree-shake via a single dep graph. */
 export { ROOM_ECONOMY };
+
+/**
+ * Static stats shown in the build-menu modal and the room-detail panel.
+ * Every room of a given kind has the same numbers — no seed-randomised
+ * "this Büro has 4 employees, that one has 2" anymore.
+ *
+ * - `residents` — long-term inhabitants (Condo, Hotel). Counted as Person records.
+ * - `employees` — workplace headcount. Counted as Person records.
+ * - `visitors`  — peak anonymous-visitor capacity for customer-facing rooms.
+ *                 0 for non-visitor kinds; use `capacity` for the always-present
+ *                 raw cap (covers lobbies, transit, etc.).
+ * - `capacity`  — total raw cap from `ROOM_CAPACITY`. Useful for HUD totals.
+ */
+export interface RoomStats {
+  residents: number;
+  employees: number;
+  visitors: number;
+  capacity: number;
+}
+
+export function getRoomStats(kind: RoomKind): RoomStats {
+  const capacity = ROOM_CAPACITY[kind] ?? 0;
+  return {
+    residents: ROOM_RESIDENTS[kind] ?? 0,
+    employees: ROOM_EMPLOYEES[kind] ?? 0,
+    visitors: VISITOR_KINDS.has(kind) ? capacity : 0,
+    capacity,
+  };
+}

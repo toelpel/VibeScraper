@@ -547,10 +547,15 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       },
       {
         layer: "hero",
-        // Living-mode (sofa) vs sleeping-mode (bed) — picked deterministically
-        // per condo so a vertical stack reads as a varied apartment building.
+        // Three-way alternation per condo seed:
+        //   sofa_living  → "living mode" — couch + lamp + coffee table
+        //   bed_unit     → "sleeping mode" — bed + nightstand
+        //   kitchen_block → "cooking mode" — cabinets + fridge + stove
+        // A vertical stack of 6 condos in a tower now produces ~2 of each,
+        // making the building read as a real mixed-use apartment block
+        // instead of a monoculture of identical units.
         role: "sofa_living",
-        pickFrom: ["sofa_living", "bed_unit"],
+        pickFrom: ["sofa_living", "bed_unit", "kitchen_block"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
         jitter: { x: 3 },
       },
@@ -726,8 +731,41 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
+  // 1-cell vertical transport. Sprite renders the static shaft frame
+  // (rails + cable + counterweight + pulley); the moving cab is drawn on
+  // top of `roomSprites` by `person-sim.ts` into the `elevators` Graphics
+  // layer, so the sprite layer must NOT include a cab — only the shaft.
+  "elevator-shaft": {
+    family: "service",
+    shell: SERVICE_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "elevator_shaft",
+        // Fill the full inner area (no top inset beyond the iso edge).
+        placement: { kind: "back-scaled", topInset: 0, height: 30 },
+        alpha: 0.95,
+      },
+    ],
+  },
+
+  // 1-cell vertical transport. Static asset, no moving parts overlaid.
+  stairs: {
+    family: "service",
+    shell: SERVICE_SHELL,
+    layers: [
+      {
+        layer: "hero",
+        role: "stairs",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.95 },
+      },
+    ],
+  },
+
   // Recipe stubs for upcoming kinds — uncomment as artwork lands.
-  // warehouse, elevator-shaft, stairs, security, housekeeping, cinema, etc.
+  // warehouse, security, housekeeping, cinema, party-hall, cathedral,
+  // metro, rooftop-garden, coworking, data-center, ev-charger, cafe,
+  // library, clinic, rooftop-bar, yoga-studio, podcast-studio, art-gallery.
   // See assets/rooms/README.md for the expected role names per family.
 };
 

@@ -222,35 +222,48 @@ const WORKPLACE_FITS: Partial<Record<RoomKind, string[]>> = {
   gym: ["Trainer:in", "Therapeut:in"],
 };
 
-/** Average residents (people) per residence room. */
-function residentsPerRoom(kind: RoomKind): { min: number; max: number } {
-  if (kind === "condo") return { min: 1, max: 3 };
-  if (kind === "hotel") return { min: 1, max: 2 };
-  return { min: 0, max: 0 };
+/**
+ * Static residents (long-term inhabitants) per residence room. Exposed as a
+ * readonly map so the build menu and room-detail can show the exact same
+ * numbers the spawner uses — no more "this office has 4, that one has 2"
+ * surprises. Keys not present here = 0 residents.
+ */
+export const ROOM_RESIDENTS: Readonly<Partial<Record<RoomKind, number>>> = {
+  condo: 2,
+  hotel: 2,
+};
+
+/**
+ * Static employee count per workplace room kind. Same rationale as
+ * `ROOM_RESIDENTS` — a Büro always has 3 employees, a Café always 2, etc.
+ * Keys not present here = 0 employees.
+ */
+export const ROOM_EMPLOYEES: Readonly<Partial<Record<RoomKind, number>>> = {
+  office: 3,
+  coworking: 4,
+  shop: 2,
+  restaurant: 3,
+  "data-center": 2,
+  housekeeping: 2,
+  security: 2,
+  cinema: 2,
+  "party-hall": 2,
+  cafe: 2,
+  "rooftop-bar": 2,
+  "podcast-studio": 2,
+  "art-gallery": 2,
+  "yoga-studio": 2,
+  clinic: 2,
+  library: 2,
+  gym: 2,
+};
+
+function residentsPerRoom(kind: RoomKind): number {
+  return ROOM_RESIDENTS[kind] ?? 0;
 }
 
-/** Rough employee count per workplace room kind. */
-function employeesPerRoom(kind: RoomKind): { min: number; max: number } {
-  switch (kind) {
-    case "office": return { min: 2, max: 4 };
-    case "coworking": return { min: 2, max: 5 };
-    case "shop": return { min: 1, max: 2 };
-    case "restaurant": return { min: 2, max: 3 };
-    case "data-center": return { min: 1, max: 2 };
-    case "housekeeping": return { min: 1, max: 2 };
-    case "security": return { min: 1, max: 2 };
-    case "cinema": return { min: 1, max: 2 };
-    case "party-hall": return { min: 1, max: 2 };
-    case "cafe": return { min: 1, max: 2 };
-    case "rooftop-bar": return { min: 1, max: 2 };
-    case "podcast-studio": return { min: 1, max: 2 };
-    case "art-gallery": return { min: 1, max: 2 };
-    case "yoga-studio": return { min: 1, max: 2 };
-    case "clinic": return { min: 1, max: 2 };
-    case "library": return { min: 1, max: 2 };
-    case "gym": return { min: 1, max: 2 };
-    default: return { min: 0, max: 0 };
-  }
+function employeesPerRoom(kind: RoomKind): number {
+  return ROOM_EMPLOYEES[kind] ?? 0;
 }
 
 function mulberry32(seed: number): () => number {
@@ -402,13 +415,10 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
   // stay empty for a while as a real cost to the player).
   let nextIdSeq = pickNextIdSeq(survivors);
   for (const r of state.rooms) {
-    const cap = residentsPerRoom(r.kind);
-    if (cap.max === 0) continue;
+    const target = residentsPerRoom(r.kind);
+    if (target === 0) continue;
     if (cooldowns[r.id] !== undefined) continue; // slot held empty
     const have = (byHomeOf(survivors, r.id)).filter((p) => p.role === "resident" || p.role === "guest").length;
-    const seedRng = mulberry32(hashStr(r.id) ^ state.seed ^ 0xa1b2c3);
-    // Deterministic target population per room from seed.
-    const target = cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
     if (have >= target) continue;
     for (let i = have; i < target; i++) {
       const personSeed = (hashStr(r.id) ^ state.seed ^ (i * 0x9e3779b1) ^ tick) >>> 0;
@@ -446,6 +456,44 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
     }
   }
 
+  // Local-hire swap pass — runs *before* the spawn loop so a fitting unemployed
+  // resident always wins out over an off-tower employee at the same workplace.
+  // Without this, the off-tower fallback that filled the slot first would keep
+  // the position locked, leaving newly-arrived residents permanently jobless
+  // (and grumpy via the worklessness penalty). Concretely: if a Programmer:in
+  // moves into a fresh condo while the office is already staffed by an off-
+  // tower Designer:in, the resident takes the seat and the off-tower employee
+  // exits the tower silently (no toast — their tenure was always provisional).
+  const removedEmployeeIds = new Set<string>();
+  for (const r of state.rooms) {
+    if (!WORKPLACE_KINDS.includes(r.kind)) continue;
+    const fits = WORKPLACE_FITS[r.kind] ?? [];
+    if (fits.length === 0) continue;
+    const offTowerHere = survivors.filter(
+      (p) =>
+        p.workRoomId === r.id &&
+        p.role === "employee" &&
+        p.homeRoomId === null &&
+        !removedEmployeeIds.has(p.id),
+    );
+    for (const employee of offTowerHere) {
+      const newHire = survivors.find(
+        (p) =>
+          p.role === "resident" &&
+          p.workRoomId === null &&
+          fits.includes(p.archetype),
+      );
+      if (!newHire) break; // no more local candidates
+      newHire.workRoomId = r.id;
+      removedEmployeeIds.add(employee.id);
+    }
+  }
+  if (removedEmployeeIds.size > 0) {
+    for (let idx = survivors.length - 1; idx >= 0; idx--) {
+      if (removedEmployeeIds.has(survivors[idx]!.id)) survivors.splice(idx, 1);
+    }
+  }
+
   // Spawn employees for workplaces. Two-stage match:
   //  1. Hire an unemployed resident *whose archetype fits* this workplace
   //     (a Programmer:in for an office, a Barista for a café, ...). This
@@ -458,11 +506,9 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
   //     the job in real life.
   for (const r of state.rooms) {
     if (!WORKPLACE_KINDS.includes(r.kind)) continue;
-    const cap = employeesPerRoom(r.kind);
-    if (cap.max === 0) continue;
+    const target = employeesPerRoom(r.kind);
+    if (target === 0) continue;
     const have = byWorkOf(survivors, r.id).length;
-    const seedRng = mulberry32(hashStr(r.id) ^ state.seed ^ 0xc3d4e5);
-    const target = cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
     if (have >= target) continue;
     const fits = WORKPLACE_FITS[r.kind] ?? [];
     for (let i = have; i < target; i++) {
@@ -669,21 +715,16 @@ export interface RoomVacancyInfo {
 }
 
 /**
- * Per-room target for residence slots — mirrors the deterministic seed used
- * inside `syncPersons`, so the UI sees the same target the spawner does.
+ * Per-room target for residence slots — pure lookup of the static map. Kept as
+ * a thin helper so that the UI vacancy logic and the spawner share the same
+ * source of truth and can grow back into a more dynamic model later if needed.
  */
-function residenceTarget(room: PlacedRoom, seed: number): number {
-  const cap = residentsPerRoom(room.kind);
-  if (cap.max === 0) return 0;
-  const seedRng = mulberry32(hashStr(room.id) ^ seed ^ 0xa1b2c3);
-  return cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
+function residenceTarget(room: PlacedRoom): number {
+  return residentsPerRoom(room.kind);
 }
 
-function workplaceTarget(room: PlacedRoom, seed: number): number {
-  const cap = employeesPerRoom(room.kind);
-  if (cap.max === 0) return 0;
-  const seedRng = mulberry32(hashStr(room.id) ^ seed ^ 0xc3d4e5);
-  return cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
+function workplaceTarget(room: PlacedRoom): number {
+  return employeesPerRoom(room.kind);
 }
 
 /**
@@ -697,8 +738,8 @@ export function roomVacancy(
   const persons = state.persons ?? [];
   const cooldowns = state.vacatedRoomCooldowns ?? {};
   // Residence?
-  if (residentsPerRoom(room.kind).max > 0) {
-    const target = residenceTarget(room, state.seed);
+  if (residentsPerRoom(room.kind) > 0) {
+    const target = residenceTarget(room);
     const current = persons.filter(
       (p) =>
         p.homeRoomId === room.id &&
@@ -718,11 +759,13 @@ export function roomVacancy(
     };
   }
   // Workplace?
-  if (employeesPerRoom(room.kind).max > 0) {
-    const target = workplaceTarget(room, state.seed);
-    const current = persons.filter(
-      (p) => p.workRoomId === room.id && p.role === "employee",
-    ).length;
+  if (employeesPerRoom(room.kind) > 0) {
+    const target = workplaceTarget(room);
+    // Anyone with workRoomId at this room is a worker here — including
+    // residents who got hired locally. Filtering by `role === "employee"`
+    // would miss them and falsely show every locally-staffed workplace as
+    // "looking for staff" forever.
+    const current = persons.filter((p) => p.workRoomId === room.id).length;
     return {
       kind: "workplace",
       target,

@@ -13,7 +13,7 @@ import { useUiStore } from "../stores/ui.js";
 const ui = useUiStore();
 
 interface Toggle {
-  key: "rivals" | "shadows" | "depth" | "rivalLabels" | "mood" | "facadeFx" | "mascot" | "densityMode";
+  key: "rivals" | "shadows" | "depth" | "rivalLabels" | "mood" | "facadeFx" | "densityMode";
   label: string;
   icon: string;
   hint: string;
@@ -46,7 +46,6 @@ const groups: ToggleGroup[] = [
       { key: "shadows", label: "Schatten", icon: "◐", hint: "Geworfene Raum-Schatten je nach Sonnenstand" },
       { key: "mood", label: "Stimmung", icon: "♥", hint: "Stimmungs-Heatmap nach Bewohner-Zufriedenheit (M)", variant: "red" },
       { key: "facadeFx", label: "Fassade", icon: "✧", hint: "Marquee, Banner und Vibe-spezifische Krone je nach Stern-Tier", variant: "gold" },
-      { key: "mascot", label: "Maskottchen", icon: "👷", hint: "Animierte:r Architekt:in unten rechts, reagiert auf Events" },
     ],
   },
 ];

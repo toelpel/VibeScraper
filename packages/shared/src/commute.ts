@@ -1,4 +1,4 @@
-import { elevatorRoute } from "./elevator.js";
+import { elevatorRoute, type ElevatorRouteOptions } from "./elevator.js";
 import type { PlacedRoom } from "./game-state.js";
 import type { Person } from "./persons.js";
 import type { RoomKind } from "./rooms.js";
@@ -24,7 +24,11 @@ export interface CommuteStats {
 const HOME_KINDS: RoomKind[] = ["condo", "hotel"];
 const WORK_KINDS: RoomKind[] = ["office", "restaurant", "shop", "coworking", "data-center"];
 
-export function computeCommute(rooms: PlacedRoom[], persons?: Person[]): CommuteStats {
+export function computeCommute(
+  rooms: PlacedRoom[],
+  persons?: Person[],
+  options?: ElevatorRouteOptions,
+): CommuteStats {
   // Prefer the actual assignments stored on each Person.
   if (persons && persons.length > 0) {
     let total = 0;
@@ -34,7 +38,7 @@ export function computeCommute(rooms: PlacedRoom[], persons?: Person[]): Commute
       const home = rooms.find((r) => r.id === p.homeRoomId);
       const work = rooms.find((r) => r.id === p.workRoomId);
       if (!home || !work) continue;
-      total += elevatorRoute(home, work, rooms).totalMinutes;
+      total += elevatorRoute(home, work, rooms, options).totalMinutes;
       count++;
     }
     if (count > 0) {
@@ -53,7 +57,7 @@ export function computeCommute(rooms: PlacedRoom[], persons?: Person[]): Commute
   for (const home of homes) {
     let best = Infinity;
     for (const work of works) {
-      const candidate = elevatorRoute(home, work, rooms).totalMinutes;
+      const candidate = elevatorRoute(home, work, rooms, options).totalMinutes;
       if (candidate < best) best = candidate;
     }
     if (best < Infinity) total += best;

@@ -49,11 +49,12 @@ export interface WorldEvent {
   title: string;
   blurb: string;
   icon: string;
-  /** Tower-wide multiplier applied to net income. 1 = neutral. */
+  /** Tower-wide multiplier applied to gross rent (not maintenance). 1 = neutral. */
   incomeMul: number;
   /**
    * Per-room-kind rent multipliers. Stack multiplicatively with `incomeMul`.
    * Only listed kinds are affected; unlisted kinds default to 1.
+   * Maintenance is unaffected — bills come due regardless of weather.
    */
   roomMul?: Partial<Record<RoomKind, number>>;
   /** Drives UI color (green/red/gold) and toast severity. */
@@ -364,14 +365,15 @@ function isEligible(t: EventTemplate, tick: number, rooms: PlacedRoom[], stars: 
 }
 
 /**
- * Roll cadence + base chance. Tuned down from earlier iterations: events are
- * meant to be moments, not background noise. Roll cadence is 4 sim-hours
- * (240 min); base chance scales gently with tower size + stars and tops out
- * at 22%. `activeCount` lets the caller refuse rolls when too many events
- * are already on screen.
+ * Roll cadence + base chance. Tuned down hard: events are punctuation, not
+ * weather. Roll cadence is 8 sim-hours (480 min) so a typical sim-day sees
+ * at most 3 rolls; base chance is gentle and tops out at 14%; only ONE event
+ * can be active at a time so a viral moment never overlaps a blackout. The
+ * `activeCount` arg lets the caller refuse rolls when an event is already
+ * on screen.
  */
-const ROLL_CADENCE_MIN = 240;
-const MAX_CONCURRENT_EVENTS = 2;
+const ROLL_CADENCE_MIN = 480;
+const MAX_CONCURRENT_EVENTS = 1;
 
 export function eventRollCadence(): number {
   return ROLL_CADENCE_MIN;
@@ -394,7 +396,7 @@ export function maybeTriggerEvent(
   if (tick % ROLL_CADENCE_MIN !== 0 || tick === 0) return null;
   if (activeCount >= MAX_CONCURRENT_EVENTS) return null;
 
-  const baseChance = Math.min(0.22, 0.04 + rooms.length * 0.005 + stars * 0.02);
+  const baseChance = Math.min(0.14, 0.025 + rooms.length * 0.003 + stars * 0.012);
   const rng = mulberry32(tick ^ 0xbabef00d);
   if (rng() > baseChance) return null;
 
@@ -550,7 +552,7 @@ export function maybeTriggerRivalEvent(
 
   // Disaster: rare, satisfying — tower-wide +18% for 30 min. Late-game biased
   // (chance scales with meanGrowth and player stars).
-  const disasterChance = Math.min(0.06, meanGrowth * 0.05 + playerStars * 0.005);
+  const disasterChance = Math.min(0.035, meanGrowth * 0.03 + playerStars * 0.003);
   if (rng() < disasterChance) {
     const stricken = rivals[Math.floor(rng() * rivals.length)]!;
     return {
@@ -569,7 +571,7 @@ export function maybeTriggerRivalEvent(
   // Poach: medium chance, requires a poach-worthy tenant (resident or
   // employee bound to a room). Flavor-only in v1.
   if (playerStars >= 2 && persons.length > 0) {
-    const poachChance = Math.min(0.07, meanGrowth * 0.06 + playerStars * 0.005);
+    const poachChance = Math.min(0.04, meanGrowth * 0.035 + playerStars * 0.003);
     if (rng() < poachChance) {
       // Prefer residents (move-out story is more emotional than employee turnover).
       const candidates = persons.filter((p) =>
@@ -633,6 +635,32 @@ export function isEventActive(e: WorldEvent, tick: number): boolean {
  */
 export function activeIncomeMultiplier(events: WorldEvent[], tick: number): number {
   return computeEventModifiers(events, tick).towerMul;
+}
+
+/**
+ * Per-room event impact for UI display. Returns the combined multiplier
+ * (tower-wide × room-specific) of every active event affecting this room
+ * kind, plus a per-event breakdown so the room panel can show "Viral Moment
+ * +60% · -10% Lärm" etc. Returns `null` if no active event touches the room.
+ */
+export function eventsAffectingRoom(
+  events: WorldEvent[],
+  tick: number,
+  kind: RoomKind,
+): { combinedMul: number; rows: Array<{ event: WorldEvent; mul: number; pct: number }> } | null {
+  const rows: Array<{ event: WorldEvent; mul: number; pct: number }> = [];
+  let combined = 1;
+  for (const e of events) {
+    if (!isEventActive(e, tick)) continue;
+    const roomMul = e.roomMul?.[kind] ?? 1;
+    const eventMul = e.incomeMul * roomMul;
+    if (Math.abs(eventMul - 1) < 0.005) continue;
+    combined *= eventMul;
+    rows.push({ event: e, mul: eventMul, pct: Math.round((eventMul - 1) * 100) });
+  }
+  if (rows.length === 0) return null;
+  rows.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  return { combinedMul: combined, rows };
 }
 
 /**

@@ -109,6 +109,7 @@ export function computeIncomeForTick(
   const hour = hourOfDay(tick);
   const weekend = isWeekend(tick);
   const season = getSeason(tick);
+  const towerMul = eventMods?.towerMul ?? 1;
   let total = 0;
   for (const r of rooms) {
     const e = ROOM_ECONOMY[r.kind];
@@ -120,7 +121,10 @@ export function computeIncomeForTick(
     const techRentMul = techMods ? rentMulFor(techMods, r.kind) : 1;
     const techMaintMul = techMods ? maintMulFor(techMods, r.kind) : 1;
     const eventRentMul = eventMods?.roomMul.get(r.kind) ?? 1;
-    total += baseRent * synMul * techRentMul * eventRentMul - e.maintenance * techMaintMul;
+    // Events scale rent only — maintenance is a fixed cost, so a blackout
+    // hurts (you still pay bills) and a viral-moment doesn't inflate them.
+    const rent = baseRent * synMul * techRentMul * eventRentMul * towerMul;
+    total += rent - e.maintenance * techMaintMul;
   }
-  return Math.round(total * (eventMods?.towerMul ?? 1));
+  return Math.round(total);
 }

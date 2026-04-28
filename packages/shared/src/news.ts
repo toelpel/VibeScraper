@@ -58,12 +58,9 @@ const TEMPLATES: Record<RoomKind, string[]> = {
   ],
   cathedral: ["Cathedral: Messe um {time} gut besucht."],
   stairs: [],
-  "elevator-shaft": [
-    "Aufzug: Kabine auf Etage {floor} in Wartung.",
-    "Aufzug: Rush-Hour — volle Kabine, alle hoch.",
-  ],
-  housekeeping: ["Housekeeping: Reinigung auf Etage {floor} fertig."],
-  security: ["Security: Alarm geprüft, Fehlalarm."],
+  "elevator-shaft": [],
+  housekeeping: [],
+  security: [],
   "rooftop-garden": [
     "Rooftop-Garden: Tomaten-Ernte läuft, Floor {floor} teilt großzügig.",
     "Rooftop-Garden: Yoga-Session bei Sonnenaufgang, {time}.",
@@ -74,18 +71,11 @@ const TEMPLATES: Record<RoomKind, string[]> = {
     "Coworking: Community-Lunch auf Floor {floor} läuft über.",
   ],
   "data-center": [
-    "Datacenter: Cooling runs hot. Maintenance called.",
-    "Datacenter: Uptime 100 % heute.",
+    "Datacenter: Kühlung läuft heiß — Wartung alarmiert.",
+    "Datacenter: Heute volle Uptime, Server schnurren.",
   ],
-  "ev-charger": [
-    "EV-Charger: Schnellladen um {time} — Queue auf Floor {floor}.",
-    "EV-Charger: Neuer Rekord bei kWh-Durchsatz.",
-  ],
-  warehouse: [
-    "Lager: Lieferung um {time} — Gabelstapler im Dauereinsatz.",
-    "Lager: Inventur abgeschlossen, Differenz vernachlässigbar.",
-    "Lager: Floor {floor} hat heute Rekordumschlag.",
-  ],
+  "ev-charger": [],
+  warehouse: [],
   gym: [
     "Fitness: Spinning-Class um {time} ausgebucht.",
     "Fitness: PT-Slot frei auf Floor {floor}.",

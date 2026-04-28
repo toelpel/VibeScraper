@@ -7,9 +7,11 @@
  * loaded from `/audio/soundfont.sf3`. Real sampled instruments instead of
  * the saw-wave synth we had before.
  *
- * Adaptive selection (time-of-day / vibe / events) is unchanged. The engine
- * picks a track based on the game-context hints, lets it loop until the next
- * adaptive swap, and crossfades by ducking the synth's output gain.
+ * Selection: a per-category shuffle bag. We Fisher-Yates shuffle the full
+ * track list once, drain it one-by-one as the engine swaps, and refill +
+ * reshuffle when it runs dry. Guarantees every track plays before any track
+ * repeats — no scoring heuristic to bias one piece into the foreground.
+ * Crisis tracks remain event-triggered and live outside the bag.
  *
  * Lazy boot: nothing runs until `startAudio()` is called from a real user
  * gesture (browsers require this). The first call kicks off worklet load +
@@ -19,6 +21,9 @@
 import { WorkletSynthesizer, Sequencer } from "spessasynth_lib";
 import type { Vibe } from "@vibescraper/shared";
 import { TRACKS, type Track, type TrackCategory } from "./tracks.js";
+
+const CRISIS_TRACK_ID = "crisis-pulse";
+const EMERGENCY_KINDS = new Set(["fire", "blackout", "storm"]);
 
 type Mode = "music" | "off";
 
@@ -39,13 +44,14 @@ interface EngineState {
 
   currentTrack: Track | null;
   swapTimer: ReturnType<typeof setTimeout> | null;
-  recentTrackIds: string[];
+  /** Per-category shuffle bag. Drained as tracks play, refilled when empty. */
+  bags: Map<TrackCategory, Track[]>;
   loadedSf: boolean;
   /** Promise that resolves once boot is complete. */
   bootPromise: Promise<void> | null;
 
   context: AudioContextHints;
-  /** Pool the auto-scorer is currently picking from. */
+  /** Pool the auto-scheduler is currently drawing from. */
   category: TrackCategory;
   /**
    * If non-null, the player chose a specific track from the Jukebox; the
@@ -65,7 +71,7 @@ const state: EngineState = {
   sequencer: null,
   currentTrack: null,
   swapTimer: null,
-  recentTrackIds: [],
+  bags: new Map(),
   loadedSf: false,
   bootPromise: null,
   context: { hour: 12, isWeekend: false, vibe: "neutral", stars: 1, eventKinds: [] },
@@ -84,83 +90,63 @@ const CROSSFADE_SEC = 3.0;
 const TRACK_SWAP_AFTER_SEC = 110;
 
 // ---------------------------------------------------------------------------
-// Adaptive track selection (unchanged from prior engine)
+// Track selection — per-category shuffle bag.
+//
+// Old engine used a context-aware scorer (time-of-day, vibe, weekend) that
+// reliably picked the same "best" track over and over in stable conditions
+// and locked out tracks whose tags didn't fit the moment. We swapped it for a
+// shuffle bag: every track in the category plays once before any track repeats.
+// Crisis-pulse stays event-driven and is excluded from the bag.
 // ---------------------------------------------------------------------------
-function timeOfDayBucket(hour: number): "morning" | "day" | "evening" | "night" {
-  if (hour >= 5 && hour < 10) return "morning";
-  if (hour >= 10 && hour < 17) return "day";
-  if (hour >= 17 && hour < 22) return "evening";
-  return "night";
-}
 
-const VIBE_TAGS: Record<Vibe, string> = {
-  neutral: "",
-  corporate: "vibe:corporate",
-  luxe: "vibe:luxe",
-  bohemian: "vibe:bohemian",
-  gritty: "vibe:gritty",
-  eco: "vibe:eco",
-};
-
-function scoreTrack(track: Track, ctx: AudioContextHints): number {
-  let score = 1.0;
-  const tod = timeOfDayBucket(ctx.hour);
-  const moodTimeMap: Record<string, string[]> = {
-    morning: ["morning", "ambient", "minimal", "pastoral"],
-    day: ["day", "rush", "minimal", "weekend", "pastoral", "ambient"],
-    evening: ["evening", "lounge", "jazz", "synthwave"],
-    night: ["night", "ambient", "synthwave", "lounge", "minimal"],
-  };
-  if (moodTimeMap[tod]?.includes(track.mood)) score += 1.5;
-  if (track.tags?.includes(tod)) score += 1.0;
-
-  if (ctx.isWeekend) {
-    if (track.mood === "weekend" || track.tags?.includes("weekend")) score += 1.6;
-    if (track.mood === "rush") score -= 0.8;
-  } else {
-    if (track.tags?.includes("weekday")) score += 0.4;
-    if (track.mood === "weekend") score -= 0.6;
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
   }
-
-  const vibeTag = VIBE_TAGS[ctx.vibe];
-  if (vibeTag && track.tags?.includes(vibeTag)) score += 1.2;
-  if (ctx.stars >= 5 && track.tags?.includes("stars:5")) score += 0.7;
-
-  const idx = state.recentTrackIds.indexOf(track.id);
-  if (idx === state.recentTrackIds.length - 1) score -= 5.0;
-  else if (idx >= 0) score -= 1.5;
-
-  score += Math.random() * 0.4;
-  return score;
+  return arr;
 }
 
-function pickTrack(ctx: AudioContextHints): Track {
+function refillBag(category: TrackCategory): Track[] {
+  const pool = TRACKS.filter((t) => t.category === category && t.id !== CRISIS_TRACK_ID);
+  shuffleInPlace(pool);
+  // Avoid back-to-back repeat across refills: if the next-to-pop track equals
+  // the currently playing one, swap it with another slot in the bag.
+  const top = pool[pool.length - 1];
+  if (pool.length > 1 && state.currentTrack && top?.id === state.currentTrack.id) {
+    const swapWith = Math.floor(Math.random() * (pool.length - 1));
+    [pool[pool.length - 1], pool[swapWith]] = [pool[swapWith]!, pool[pool.length - 1]!];
+  }
+  return pool;
+}
+
+function popFromBag(category: TrackCategory): Track | null {
+  let bag = state.bags.get(category);
+  if (!bag || bag.length === 0) {
+    bag = refillBag(category);
+    state.bags.set(category, bag);
+  }
+  return bag.pop() ?? null;
+}
+
+function pickTrack(): Track {
   // Manual override always wins.
   if (state.manualTrackId) {
     const manual = TRACKS.find((t) => t.id === state.manualTrackId);
     if (manual) return manual;
   }
-  const candidates = TRACKS.filter((t) => t.category === state.category);
-  // Crisis exception only applies to in-game pool.
+  // Sustain crisis music while an emergency is still on the field.
   if (state.category === "game") {
-    for (const ev of ctx.eventKinds) {
-      if (ev === "fire" || ev === "blackout" || ev === "storm") {
-        const crisis = candidates.find((t) => t.id === "crisis-pulse");
-        if (crisis) return crisis;
-      }
+    const hasEmergency = state.context.eventKinds.some((e) => EMERGENCY_KINDS.has(e));
+    if (hasEmergency) {
+      const crisis = TRACKS.find((t) => t.id === CRISIS_TRACK_ID);
+      if (crisis) return crisis;
     }
   }
-  let best = candidates[0]!;
-  let bestScore = -Infinity;
-  for (const t of candidates) {
-    if (t.id === "crisis-pulse") continue;
-    const s = scoreTrack(t, ctx);
-    if (s > bestScore) {
-      best = t;
-      bestScore = s;
-    }
-  }
-  return best;
+  const next = popFromBag(state.category);
+  if (next) return next;
+  // Defensive fallback (no tracks in category — shouldn't happen).
+  return TRACKS[0]!;
 }
 
 // ---------------------------------------------------------------------------
@@ -222,7 +208,7 @@ async function boot(): Promise<void> {
   state.onLoadingChange?.(false);
 
   // Pick + start first track
-  const first = pickTrack(state.context);
+  const first = pickTrack();
   startTrack(first, /* fadeIn */ true);
 }
 
@@ -249,8 +235,6 @@ function startTrack(track: Track, fadeIn: boolean): void {
   seq.play();
 
   state.currentTrack = track;
-  state.recentTrackIds.push(track.id);
-  if (state.recentTrackIds.length > 4) state.recentTrackIds.shift();
   state.onTrackChange?.(track.title, track.id);
 
   if (fadeIn) {
@@ -309,9 +293,10 @@ async function transitionToNextTrack(): Promise<void> {
   const seq = state.sequencer;
   if (!ctx || !sg || !seq) return;
 
-  const next = pickTrack(state.context);
+  const next = pickTrack();
   if (next.id === state.currentTrack?.id) {
-    // Same track picked — just keep playing, schedule another check soon.
+    // Same track picked (only possible when crisis is sustaining or when the
+    // category has just a single non-crisis track). Keep playing, recheck.
     scheduleNextSwap();
     return;
   }
@@ -342,7 +327,7 @@ function skipTrack(): void {
   if (state.manualTrackId) {
     // In manual mode, cycle through the current category's tracks.
     const cat = state.currentTrack.category;
-    const candidates = TRACKS.filter((t) => t.category === cat && t.id !== "crisis-pulse");
+    const candidates = TRACKS.filter((t) => t.category === cat && t.id !== CRISIS_TRACK_ID);
     const idx = candidates.findIndex((t) => t.id === state.manualTrackId);
     const next = candidates[(idx + 1) % candidates.length]!;
     state.manualTrackId = next.id;
@@ -350,7 +335,15 @@ function skipTrack(): void {
     void fadeAndSwap(next, 1.0);
     return;
   }
-  const next = pickTrack(state.context);
+  const next = pickTrack();
+  if (next.id === state.currentTrack.id) {
+    // Pulled the same track from the bag (single-track category). Force a
+    // refresh by dropping the bag and trying again — guarantees a different
+    // track if one exists.
+    const fresh = pickTrack();
+    void fadeAndSwap(fresh, 1.0);
+    return;
+  }
   void fadeAndSwap(next, 1.0);
 }
 
@@ -426,10 +419,10 @@ function makeHandle(): AudioEngineHandle {
       // Crisis override only fires in the game category and only when no
       // manual track is locked in by the player.
       if (state.category !== "game" || state.manualTrackId) return;
-      const hadEmergency = state.recentTrackIds[state.recentTrackIds.length - 1] === "crisis-pulse";
-      const hasEmergency = c.eventKinds.some((e) => e === "fire" || e === "blackout" || e === "storm");
+      const hadEmergency = state.currentTrack?.id === CRISIS_TRACK_ID;
+      const hasEmergency = c.eventKinds.some((e) => EMERGENCY_KINDS.has(e));
       if (hasEmergency && !hadEmergency && state.sequencer && mode === "music") {
-        const crisis = TRACKS.find((t) => t.id === "crisis-pulse");
+        const crisis = TRACKS.find((t) => t.id === CRISIS_TRACK_ID);
         if (crisis) void fadeAndSwap(crisis, 1.5);
       }
     },
@@ -440,7 +433,7 @@ function makeHandle(): AudioEngineHandle {
       // manual mode), crossfade to a fresh pick from the new pool.
       const cur = state.currentTrack;
       if (cur && cur.category !== c && !state.manualTrackId && state.sequencer && mode === "music") {
-        const next = pickTrack(state.context);
+        const next = pickTrack();
         void fadeAndSwap(next, 2.0);
       }
     },
@@ -491,7 +484,7 @@ function makeHandle(): AudioEngineHandle {
       state.synth = null;
       state.sequencer = null;
       state.currentTrack = null;
-      state.recentTrackIds = [];
+      state.bags.clear();
       state.loadedSf = false;
       state.bootPromise = null;
     },

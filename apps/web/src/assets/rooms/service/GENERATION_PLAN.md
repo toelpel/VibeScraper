@@ -19,6 +19,21 @@ Recipe: see `ROOM_SPRITE_SPECS.lobby` in [room-sprite-renderer.ts](../../../pixi
 - Added `seating_bench_01.png` as an alternative back element (`presence: 0.5`). Some lobbies now show a bench across the back wall instead of the standard reception scene.
 - `lobby_desk` `presence` lowered to 0.7 — about 30% of lobbies are now "secondary lobby" entries (just bench + plant, no desk).
 
+## Iteration 3 (2026-04-28) — elevator + stairs
+
+Added two new sprite-rendered transport rooms.
+
+| Asset | Notes |
+|---|---|
+| `elevator_shaft_01.png` | Tall narrow shaft frame: vertical rails, central cable, counterweight, top pulley. Dark industrial palette. Renders as `back-scaled` filling the full inner area. The moving elevator cab is drawn ON TOP by `person-sim.ts` into the `elevators` Graphics layer (which sits above `roomSprites` in z-order), so the sprite must NOT include a cab — only the static structure. |
+| `stairs_01.png` | Single diagonal flight: dark wood treads + risers, brass handrail with vertical balusters. Renders as `hero-centered` filling 95% of inner height. Static — no overlay. |
+
+Both kinds use the existing `SERVICE_SHELL` palette so the cool slate/pewter walls + dark navy-grey floors match lobby/security/housekeeping for consistent service-area readability.
+
+### Architectural insight
+
+The elevator pattern (sprite for static structure + Graphics for moving piece on top) is reusable. Future kinds that want similar "static frame + animated content" splits (e.g. metro tracks with a passing train, fire safety doors that open/close) can follow the same recipe: render the frame as `back-scaled` in the sprite path, keep the moving content in a higher z-order Graphics/Container layer, with the recipe NOT including the moving piece.
+
 ## Future kinds in this family
 The `service` folder is shared by **5 RoomKinds**: lobby, elevator-shaft, stairs, security, housekeeping. Adding sprite art for the next one means:
 1. Add a hero asset (e.g. `elevator_doors_01.png`, `stairs_01.png`)

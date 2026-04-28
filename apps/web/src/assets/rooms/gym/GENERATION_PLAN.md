@@ -15,5 +15,6 @@ Recipe: see `ROOM_SPRITE_SPECS.gym` in [room-sprite-renderer.ts](../../../pixi/r
 - Hero: `treadmill_row`, jitter ±3px
 - FG (either corner): `weight_machine`, presence 0.5
 
-## Future enhancement
-If `mirror_wall_01` reads too weakly in-game, regenerate with stronger framing language ("thick black metal frame, prominent reflective surface, slight cool tint") to add visual weight.
+## Iteration 2 (2026-04-28) — mirror upgrade
+
+`mirror_wall_01.png` regenerated with explicit "thick black metal frame" + "two adjacent panels with thin mullion" wording. Now reads as two clear teal-tinted glass mirrors with a strong dark frame instead of just a faint band. Major visual improvement.

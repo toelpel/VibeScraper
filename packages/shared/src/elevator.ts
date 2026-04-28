@@ -48,6 +48,19 @@ export interface ElevatorRoute {
   shaftX: number | null;
 }
 
+/**
+ * Optional inputs that let the route reflect *runtime* conditions instead of
+ * the pure static formula. Pass `queueByShaft` (a snapshot of the
+ * person-sim's `getShaftPressure()` results) to make Pendelzeit react when a
+ * shaft is actually overloaded — the static `towerPopulation / shafts`
+ * estimate is otherwise blind to local queue spikes and the watchdog-
+ * triggered cab resets the player just survived.
+ */
+export interface ElevatorRouteOptions {
+  /** Per shaftX cell, current count of `waiting` persons across all floors. */
+  queueByShaft?: Map<number, number>;
+}
+
 /** sim-min per horizontal cell of walking. */
 export const HORIZONTAL_COST = 3;
 
@@ -133,6 +146,7 @@ export function elevatorRoute(
   home: PlacedRoom,
   work: PlacedRoom,
   rooms: PlacedRoom[],
+  options?: ElevatorRouteOptions,
 ): ElevatorRoute {
   const lo = Math.min(home.floor, work.floor);
   const hi = Math.max(home.floor, work.floor);
@@ -181,7 +195,14 @@ export function elevatorRoute(
   if (shaftPick.picked) {
     const shafts = Math.max(1, shaftPick.coveringCount);
     const pop = towerPopulation(rooms);
-    const load = pop / shafts;
+    const staticLoad = pop / shafts;
+    // Live queue depth: persons currently `waiting` at this shaft right
+    // now. We treat each waiter as one extra person on the cab — a 4-person
+    // queue feels exactly like 4 extra cab-load on top of the static
+    // estimate. Without this the Pendelzeit chip stays smug at "exzellent"
+    // while the player watches a real-time queue snake out of the lobby.
+    const liveQueue = options?.queueByShaft?.get(shaftPick.picked.x) ?? 0;
+    const load = staticLoad + liveQueue;
     const excess = Math.max(0, load - COMFORT_LOAD);
     const perFloor = Math.min(MAX_ELEVATOR_PER_FLOOR, 6 + excess * QUEUE_PRESSURE);
     const verticalMinutes = vDist * perFloor;

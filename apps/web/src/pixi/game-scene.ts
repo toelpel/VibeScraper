@@ -114,8 +114,6 @@ export interface VisualOptions {
   mood: boolean;
   /** Star-tier facade FX (marquee, banners, vibe-specific crown). */
   facadeFx: boolean;
-  /** Show the mascot avatar bottom-right (HUD-only — scene ignores). */
-  mascot?: boolean;
   /** Reserved 3D-mode toggle (HUD-only — scene ignores). */
   mode3d?: boolean;
   /**
@@ -152,16 +150,33 @@ export interface GameSceneOptions {
    */
   onDensityChange?: (active: boolean) => void;
   /**
-   * Fired when an elevator shaft has been at >= 8 waiting persons for at
-   * least ~5 sim-minutes. Cool-down per shaft is enforced inside the scene
-   * so the host doesn't have to track timing. Optional — if absent, the
-   * stress aura still renders, only the toast is suppressed.
+   * Per-frame snapshot of every shaft's current congestion state. Host wires
+   * this to a sticky toast: shafts in the list get a persistent "Aufzugsstau"
+   * alert that updates in place; shafts dropping out of the list have their
+   * alert cleared. Replaces the old `onShaftCongestion` (which spammed a new
+   * toast every 30 sim-minutes per shaft and stacked up over the HUD). Empty
+   * array = no congestion right now.
    */
-  onShaftCongestion?: (info: {
+  onCongestionSnapshot?: (alerts: Array<{
     shaftX: number;
     waiting: number;
     floorLabel: string;
-  }) => void;
+    severity: "warn" | "alarm";
+  }>) => void;
+  /**
+   * Fired exactly once per cab when the watchdog detected a deadlock and
+   * forced a reset. Host shows a one-shot toast so the player knows the
+   * elevator was un-stuck (replaces the never-actually-triggered "Kabine
+   * in Wartung" flavour text).
+   */
+  onCabRecovered?: (info: { shaftX: number; atFloor: number }) => void;
+  /**
+   * Per-shaft live queue depth, refreshed when it actually changes. Wired
+   * into the Pendelzeit/commute calc so the HUD chip reflects what's
+   * happening in front of the player's eyes — not just the static
+   * tower-population estimate.
+   */
+  onShaftLoadSnapshot?: (queueByShaft: Map<number, number>) => void;
   /**
    * Fired when metropolis-view (Shift+M) toggles. Hosts use it to mirror
    * the activation in the UI store (e.g. dim HUD chrome, show the keybind
@@ -1694,12 +1709,21 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   let lastCameraReport = -1000;
   let lastReportedMinFloor = Number.NaN;
   let lastReportedMaxFloor = Number.NaN;
-  // Elevator-stress book-keeping: per-shaft sustained-overload start tick and
-  // last-warning tick (in sim-minutes from `getClockTick()`). The warning
-  // fires only after 5 sim-minutes of >= 8 waiters, with a 30 sim-minute
-  // cool-down so a long rush-hour doesn't spam the player.
+  // Elevator-stress book-keeping: per-shaft sustained-overload start tick
+  // (in sim-minutes from `getClockTick()`). After 5 sim-minutes of >= 8
+  // waiters the per-shaft entry shows up in `onCongestionSnapshot`, which
+  // the host upserts as a sticky toast that auto-clears the moment the
+  // queue drains. Replaces the old 30 sim-minute toast-spawn cooldown that
+  // pushed a fresh card on top of the HUD every half hour.
   const stressOverloadSinceTick = new Map<string, number>();
-  const stressLastWarnTick = new Map<string, number>();
+  // Cached fingerprint of the last congestion snapshot. The redraw fires
+  // every frame; we only call back into Vue when the snapshot actually
+  // *changes* so the toast layer doesn't churn on each tick.
+  let lastCongestionFingerprint = "";
+  // Same idea for the per-shaft live queue: only push to the Pinia store
+  // when the per-shaft counts changed, otherwise commute stats would
+  // re-compute every frame for no observable change.
+  let lastShaftLoadFingerprint = "";
 
   // --- Per-frame redraw caches ---
   // Mood overlay only depends on persons + rooms + toggle. Cache and only
@@ -1915,6 +1939,15 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     if (!personSim) return;
     const pressures = personSim.getShaftPressure();
     const tick = opts.getClockTick();
+    /** Snapshot fed to the host once per frame so the sticky-toast layer
+     *  can upsert one alert per congested shaft (and clear ones that have
+     *  cooled down) instead of pushing a fresh toast every 30 sim-min. */
+    const congestionAlerts: Array<{
+      shaftX: number;
+      waiting: number;
+      floorLabel: string;
+      severity: "warn" | "alarm";
+    }> = [];
     for (const sp of pressures) {
       if (sp.waiting < 4) {
         // Clear sustained-overload tracking so we re-arm after the rush dies.
@@ -1965,29 +1998,55 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
             .fill({ color: 0xc6e8ff, alpha: 0.85 });
         }
       }
-      // Sustained-overload toast: only at >= 8, after 5 sim-minutes, with
-      // 30 sim-minute cool-down per shaft.
+      // Sustained-overload tracking: 5 sim-minutes of >= 8 waiters arms
+      // the alert. Once armed, the snapshot below carries it so the host
+      // shows a sticky toast that auto-clears the moment the queue drops.
       if (sp.waiting >= 8) {
         const since = stressOverloadSinceTick.get(sp.id);
         if (since === undefined) {
           stressOverloadSinceTick.set(sp.id, tick);
         } else if (tick - since >= 5) {
-          const lastWarn = stressLastWarnTick.get(sp.id) ?? -Infinity;
-          if (tick - lastWarn >= 30) {
-            stressLastWarnTick.set(sp.id, tick);
-            const floorLabel = sp.byFloor.size === 1
-              ? `Etage ${[...sp.byFloor.keys()][0]! + 1}`
-              : `Schacht bei x=${sp.shaftX}`;
-            opts.onShaftCongestion?.({
-              shaftX: sp.shaftX,
-              waiting: sp.waiting,
-              floorLabel,
-            });
-          }
+          const floorLabel = sp.byFloor.size === 1
+            ? `Etage ${[...sp.byFloor.keys()][0]! + 1}`
+            : `Schacht bei x=${sp.shaftX}`;
+          congestionAlerts.push({
+            shaftX: sp.shaftX,
+            waiting: sp.waiting,
+            floorLabel,
+            severity: sp.waiting >= 12 ? "alarm" : "warn",
+          });
         }
       } else {
         stressOverloadSinceTick.delete(sp.id);
       }
+    }
+    // Snapshot the host once per *change*: same alert content frame-after-
+    // frame is suppressed via fingerprint. Empty array still gets through
+    // when going from "alerts" to "all clear" so the host clears its
+    // sticky toasts.
+    const fingerprint = congestionAlerts
+      .map((a) => `${a.shaftX}:${a.waiting}:${a.severity}:${a.floorLabel}`)
+      .sort()
+      .join("|");
+    if (fingerprint !== lastCongestionFingerprint) {
+      lastCongestionFingerprint = fingerprint;
+      opts.onCongestionSnapshot?.(congestionAlerts);
+    }
+    // Per-shaft queue depth → Pendelzeit. We aggregate ShaftPressure by
+    // shaftX (multiple chains in one column would otherwise show as
+    // separate entries) and only push the map when the totals shift.
+    const queueByShaft = new Map<number, number>();
+    for (const sp of pressures) {
+      if (sp.waiting <= 0) continue;
+      queueByShaft.set(sp.shaftX, (queueByShaft.get(sp.shaftX) ?? 0) + sp.waiting);
+    }
+    const loadFingerprint = [...queueByShaft.entries()]
+      .map(([k, v]) => `${k}:${v}`)
+      .sort()
+      .join("|");
+    if (loadFingerprint !== lastShaftLoadFingerprint) {
+      lastShaftLoadFingerprint = loadFingerprint;
+      opts.onShaftLoadSnapshot?.(queueByShaft);
     }
   }
 
@@ -2623,6 +2682,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       return { minX, maxX, minY, maxY };
     },
     getCameraZoom: () => camera.zoom,
+    ...(opts.onCabRecovered ? { onCabRecovered: opts.onCabRecovered } : {}),
   });
   redrawRooms();
   applyCamera();

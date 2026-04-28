@@ -300,42 +300,40 @@ export const useGameStore = defineStore("game", () => {
   function runPersonSync() {
     const result = syncPersons(state, state.tick);
     state.persons = result.persons;
-    if (result.events.length > 0) {
-      const toasts = useToastStore();
-      // Cap to ~3 toast events per sync to avoid flooding the feed when many
-      // rooms appear at once. Wish-grants get to ride alongside move-ins —
-      // they're celebratory and rare enough that a separate slice would lose
-      // them; we just pick the first 3 of any kind.
-      for (const e of result.events.slice(0, 3)) {
-        if (e.kind === "wishGranted" && e.person.wish) {
-          toasts.push(
-            {
-              kind: "celebrate",
-              title: e.person.name,
-              message: `Wunsch erfüllt — ${wishLabel(e.person.wish)}!`,
-              icon: "💭",
-            },
-            5000,
-          );
-          continue;
-        }
-        const verb =
-          e.kind === "moveIn"
-            ? "ist eingezogen"
-            : e.kind === "checkIn"
-              ? `hat eingecheckt (${e.person.archetype})`
-              : e.kind === "checkOut"
-                ? "hat ausgecheckt"
-                : "ist ausgezogen";
+    if (result.events.length === 0) return;
+    const toasts = useToastStore();
+    // Only surface the player-meaningful events as corner toasts: a real
+    // resident moving in (rare, tied to a freshly-built condo) and a wish
+    // being granted (rare payoff). Hotel check-ins / check-outs / move-outs
+    // are flavor that already lives in the news ticker — toasting them
+    // floods the corner stack.
+    let pushed = 0;
+    for (const e of result.events) {
+      if (pushed >= 2) break;
+      if (e.kind === "wishGranted" && e.person.wish) {
         toasts.push(
           {
-            kind: e.kind === "moveIn" || e.kind === "checkIn" ? "celebrate" : "info",
+            kind: "celebrate",
             title: e.person.name,
-            message: `${e.person.archetype} — ${verb}`,
-            icon: e.kind === "moveIn" || e.kind === "checkIn" ? "🏠" : "👋",
+            message: `Wunsch erfüllt — ${wishLabel(e.person.wish)}!`,
+            icon: "💭",
+          },
+          5000,
+        );
+        pushed++;
+        continue;
+      }
+      if (e.kind === "moveIn") {
+        toasts.push(
+          {
+            kind: "celebrate",
+            title: e.person.name,
+            message: `${e.person.archetype} ist eingezogen`,
+            icon: "🏠",
           },
           4000,
         );
+        pushed++;
       }
     }
   }
