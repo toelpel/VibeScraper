@@ -237,34 +237,37 @@ const RESTAURANT_PENDANT_TINTS: readonly number[] = [
 ];
 
 /**
- * Apartment/condo family: warm beige and cream walls, parquet wood floor.
- * Domestic palette — softer + lighter than restaurant.
+ * Apartment/condo family — premium domestic palette modeled after the
+ * user's reference (cream/grey walls, dark warm wood floor, dark frame
+ * around each unit). Walls are notably lighter than the iteration-1
+ * version to match the modern apartment look; floors are darker / richer
+ * (the dark plank wood from the reference) with subtle warm sheen.
  */
 const APARTMENT_SHELL: ShellPalette = {
   walls: [
-    0x504438, // warm beige
-    0x584a3a, // cream sand
-    0x4a4036, // mushroom
-    0x60503e, // pale terracotta
-    0x4e4234, // dusty taupe
-    0x584c40, // light mocha
-    0x584438, // warm tan
+    0x6a6256, // warm light grey
+    0x70685a, // cream-tinted grey
+    0x6c6458, // pale taupe
+    0x746a5c, // light cocoa
+    0x685c50, // dusty mushroom
+    0x726a5c, // soft beige
+    0x6c625a, // dove
   ],
   floors: [
-    0x402818, // walnut parquet
-    0x483020, // chestnut
-    0x4a3424, // honey oak
-    0x382418, // dark oak
-    0x4c2c1c, // cherry
+    0x2c1c10, // dark walnut plank
+    0x32200e, // espresso oak
+    0x281810, // ebony hardwood
+    0x361c0c, // dark mahogany
+    0x2c1810, // burnt umber
   ],
   floorAccent: [
-    0xc89870, // honey
-    0xd8a880, // amber
-    0xb88858, // bronze
-    0xc8a880, // wheat
+    0xa88058, // warm wood sheen
+    0xb88c60, // amber polish
+    0x886848, // dark caramel
+    0xa88060, // chestnut highlight
   ],
   wainscot: [
-    0x6a5040, 0x705a48, 0x685038, 0x6a604c, 0x584a3c,
+    0x383028, 0x402c20, 0x342820, 0x3a2c20, 0x2c2018,
   ],
 };
 
@@ -321,6 +324,99 @@ const SERVICE_PLANT_TINTS: readonly number[] = [
   0xc0d8c8, // muted sage
   0xb8c8b8, // institutional green
 ];
+
+/**
+ * Hotel family shell. Sits in the same `apartment/` asset folder as condo
+ * but uses a warmer, more saturated palette to read as "hospitality" vs
+ * "domestic". Slightly darker walls (cozy night-stay feel), warmer floors
+ * with brass accents.
+ */
+const HOTEL_SHELL: ShellPalette = {
+  walls: [
+    0x40342a, // deep warm brown
+    0x4a3a2c, // rich chestnut
+    0x382c22, // espresso
+    0x4c3c30, // cocoa
+    0x42342a, // burnt umber
+    0x483828, // dark caramel
+  ],
+  floors: [
+    0x2a1a14, // dark mahogany
+    0x301c10, // deep walnut
+    0x281814, // ebony
+    0x322014, // dark cherry
+  ],
+  floorAccent: [
+    0xd8a060, // brass polish
+    0xc8a070, // warm amber
+    0xb88858, // copper
+    0xc8a878, // honey
+  ],
+  wainscot: [
+    0x6a4828, 0x705034, 0x6a4030, 0x80583a,
+  ],
+};
+
+/**
+ * Shop family shell — boutique storefront palette: dark charcoal frame
+ * walls (the storefront's structural lacquered surround), light polished
+ * cream floor (gallery-like), warm gold/wood accents on the floor sheen.
+ * Inspired by upscale ground-floor boutiques like the user's TREND & CO.
+ * reference: dark frame around bright cream interior with wood accents.
+ */
+const SHOP_SHELL: ShellPalette = {
+  walls: [
+    0x1c1814, // deep charcoal-brown (storefront frame)
+    0x201a16, // espresso black
+    0x18140f, // near-black with warm tint
+    0x241c16, // dark coffee
+    0x1c1a16, // warm graphite
+  ],
+  floors: [
+    0x584a3a, // warm beige tile (much lighter than other rooms)
+    0x6a5a44, // pale honey
+    0x504434, // sand
+    0x604c38, // wheat
+  ],
+  floorAccent: [
+    0xe8d8b8, // bright cream sheen (polished marble)
+    0xf0e0c0, // ivory
+    0xd8c8a0, // pale gold
+    0xe0d0a8, // soft wheat highlight
+  ],
+  wainscot: [
+    0xa08858, 0xb09060, 0x988050, 0xa89868,
+  ],
+};
+
+/**
+ * Gym family shell. Cool, slightly industrial — dark grey walls, near-black
+ * rubber-floor look with neon-cyan accents (modern wellness gym feel).
+ */
+const GYM_SHELL: ShellPalette = {
+  walls: [
+    0x2c3038, // charcoal
+    0x303440, // slate blue
+    0x282c34, // gunmetal
+    0x343844, // dark slate
+    0x2a2e36, // ink
+  ],
+  floors: [
+    0x18181c, // rubber black
+    0x1c1c20, // near-black
+    0x202024, // dark graphite
+    0x18181a, // pure dark
+  ],
+  floorAccent: [
+    0x40c0d0, // neon cyan
+    0x60d8a8, // mint
+    0x808890, // brushed steel
+    0x50b0c8, // electric teal
+  ],
+  wainscot: [
+    0x484c58, 0x505460, 0x404450, 0x586068,
+  ],
+};
 
 /**
  * Per-kind layer recipe. New room kinds register here.
@@ -438,8 +534,13 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     shell: APARTMENT_SHELL,
     layers: [
       {
+        // Back wall alternates between a window strip ("outward-facing"
+        // unit) and framed art ("interior" unit) per condo seed. Adds
+        // strong vertical-stack diversity without extra asset cost beyond
+        // the one new framed_art asset.
         layer: "back",
         role: "window_strip",
+        pickFrom: ["window_strip", "framed_art"],
         placement: { kind: "back-scaled", topInset: 3, height: 13 },
         alpha: 0.92,
         tintPalette: APARTMENT_WINDOW_TINTS,
@@ -510,8 +611,123 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
+  // Hotel shares the `apartment` asset folder (window_strip + bed_unit) but
+  // uses the warmer HOTEL_SHELL palette and replaces the optional plant
+  // accent with a hotel-specific luggage_cart. Bed is forced (no sofa
+  // alternation) — hotel rooms are sleeping rooms by definition.
+  hotel: {
+    family: "apartment",
+    shell: HOTEL_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "window_strip",
+        placement: { kind: "back-scaled", topInset: 3, height: 13 },
+        alpha: 0.92,
+        tintPalette: APARTMENT_WINDOW_TINTS,
+      },
+      {
+        layer: "hero",
+        role: "bed_unit",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
+        jitter: { x: 2 },
+      },
+      {
+        layer: "fg",
+        role: "luggage_cart",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.16,
+          maxHeightFrac: 0.7,
+        },
+        // Half of hotel rooms have a luggage cart waiting — feels like an
+        // active hotel without making every room look identical.
+        presence: 0.5,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // 2-cell retail unit, modeled after a real boutique storefront: shelving
+  // covers the full back wall, the checkout counter is the central hero in
+  // front of those shelves, and an optional plant accents a corner.
+  // Architectural change vs iteration 1 (where shelf_wall was the hero):
+  // this matches how players actually experience a shop — first-floor
+  // storefronts read as one continuous bay, not isolated pieces of furniture.
+  shop: {
+    family: "shop",
+    shell: SHOP_SHELL,
+    layers: [
+      {
+        // Shelf array spans the full back wall. Scaled to the inner box
+        // height so a 2-cell shop reads as one continuous shelving bay.
+        layer: "back",
+        role: "shelf_wall",
+        placement: { kind: "back-scaled", topInset: 2, height: 26 },
+        alpha: 0.95,
+      },
+      {
+        // Checkout counter sits in front of the shelves, centered.
+        layer: "hero",
+        role: "checkout_counter",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
+        jitter: { x: 2 },
+      },
+      {
+        // Tall plant in either corner — like the boutique reference, plants
+        // accent the bay seams.
+        layer: "fg",
+        role: "plant",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.16,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.6,
+      },
+    ],
+  },
+
+  // 2-cell wellness room. Mirror band on back wall, treadmill row hero,
+  // optional weight rack in a corner.
+  gym: {
+    family: "gym",
+    shell: GYM_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "mirror_wall",
+        placement: { kind: "back-scaled", topInset: 3, height: 12 },
+        alpha: 0.88,
+      },
+      {
+        layer: "hero",
+        role: "treadmill_row",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
+        jitter: { x: 3 },
+      },
+      {
+        layer: "fg",
+        role: "weight_machine",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.22,
+          maxHeightFrac: 0.8,
+        },
+        presence: 0.5,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
   // Recipe stubs for upcoming kinds — uncomment as artwork lands.
-  // shop, warehouse, gym, elevator-shaft, stairs, security, housekeeping.
+  // warehouse, elevator-shaft, stairs, security, housekeeping, cinema, etc.
   // See assets/rooms/README.md for the expected role names per family.
 };
 

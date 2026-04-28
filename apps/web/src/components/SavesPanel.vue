@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { NEW_TOWER_START_TICK } from "@vibescraper/shared";
 import { computed, onMounted } from "vue";
 import { api } from "../lib/api.js";
 import { useSavesStore } from "../stores/saves.js";
@@ -21,10 +22,20 @@ function formatCash(v: number) {
   return v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}M` : `$${v.toLocaleString("en-US")}`;
 }
 
+/**
+ * Convert a raw `state.tick` (sim-minutes since the calendar epoch) into a
+ * "time since the player opened this tower" display. New towers start at
+ * {@link NEW_TOWER_START_TICK} (= 7 sim-days) so the calendar lands on a
+ * holiday-free spring morning — but the *player's* run started at zero.
+ * Pre-constant saves had tick=0 at start, so we clamp to ≥0.
+ */
 function formatTick(v: number) {
-  const hours = Math.floor(v / 60);
+  const elapsed = Math.max(0, v - NEW_TOWER_START_TICK);
+  const hours = Math.floor(elapsed / 60);
   const days = Math.floor(hours / 24);
-  return days > 0 ? `${days}d ${hours % 24}h` : `${hours}h`;
+  if (days > 0) return `${days}d ${hours % 24}h`;
+  if (hours > 0) return `${hours}h`;
+  return `${elapsed}m`;
 }
 
 function formatUpdated(iso: string) {
@@ -37,11 +48,6 @@ function formatUpdated(iso: string) {
   return d.toLocaleDateString();
 }
 
-function stars(n: number) {
-  const filled = "★".repeat(n);
-  const empty = "★".repeat(Math.max(0, 5 - n));
-  return filled + empty;
-}
 function starOn(n: number, starIdx: number) {
   return starIdx < n;
 }
@@ -100,7 +106,7 @@ async function onExport(id: number, name: string) {
             <span
               v-for="n in 5"
               :key="n"
-              :class="starOn(s.stars, n - 1) ? 'hud__star--on' : 'hud__star--off'"
+              :class="['save-card__star', starOn(s.stars, n - 1) ? 'save-card__star--on' : 'save-card__star--off']"
             >★</span>
           </span>
         </div>

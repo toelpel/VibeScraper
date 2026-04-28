@@ -72,6 +72,7 @@ const FACTOR_ICON: Record<HappinessFactor["kind"], string> = {
   friend: "🤝",
   tech: "🔬",
   wish: "🌟",
+  workless: "💼",
 };
 
 const happinessReport = computed(() => {

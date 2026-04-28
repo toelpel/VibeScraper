@@ -10,6 +10,7 @@ import {
   isWeekend,
   personsForRoom,
   roomOccupancy,
+  roomVacancy,
   VIBE_META,
   WEDDING_DURATION_MIN,
   WEDDING_PAYOUT,
@@ -126,6 +127,52 @@ const peopleHere = computed(() => {
   const r = room.value;
   if (!r) return [];
   return personsForRoom(game.state.persons ?? [], r.id);
+});
+
+/**
+ * Vacancy chip data for the room — null when the room is fully filled or
+ * isn't a residence/workplace at all. Drives the small banner above the
+ * people list ("Wohnung steht leer" / "Sucht Mitarbeiter:in").
+ */
+const vacancyChip = computed(() => {
+  const r = room.value;
+  if (!r) return null;
+  const v = roomVacancy(r, game.state);
+  if (v.kind === "none") return null;
+  if (v.kind === "residence") {
+    if (v.cooldownTicksLeft > 0) {
+      const days = Math.max(1, Math.ceil(v.cooldownTicksLeft / 1440));
+      return {
+        kind: "cooldown" as const,
+        icon: "💤",
+        title: "Wohnung steht leer",
+        detail: `${days} ${days === 1 ? "Tag" : "Tage"} bis ein:e neue:r Bewohner:in einzieht`,
+        ratio: `${v.current}/${v.target}`,
+      };
+    }
+    if (v.open > 0) {
+      return {
+        kind: "vacant-residence" as const,
+        icon: "🪑",
+        title: "Freie Wohnplätze",
+        detail: `${v.open} ${v.open === 1 ? "Platz wartet" : "Plätze warten"} auf Einzug`,
+        ratio: `${v.current}/${v.target}`,
+      };
+    }
+    return null;
+  }
+  if (v.kind === "workplace" && v.open > 0) {
+    return {
+      kind: "vacant-workplace" as const,
+      icon: "🪧",
+      title: v.current === 0 ? "Stelle frei" : "Sucht Mitarbeiter:in",
+      detail: v.current === 0
+        ? `${v.target} ${v.target === 1 ? "Stelle" : "Stellen"} unbesetzt`
+        : `${v.open} von ${v.target} ${v.target === 1 ? "Stelle" : "Stellen"} offen`,
+      ratio: `${v.current}/${v.target}`,
+    };
+  }
+  return null;
 });
 
 const synergyMap = computed(() => computeSynergies(game.state.rooms));
@@ -317,6 +364,21 @@ function callOffWedding() {
       </div>
     </section>
 
+    <!-- Vacancy banner — surfaces empty apartments (cooldown after move-out)
+         and unstaffed workplaces, both of which cost the player rent. -->
+    <section
+      v-if="vacancyChip"
+      class="room-detail__vacancy"
+      :class="`room-detail__vacancy--${vacancyChip.kind}`"
+    >
+      <span class="room-detail__vacancy-icon">{{ vacancyChip.icon }}</span>
+      <div class="room-detail__vacancy-body">
+        <strong>{{ vacancyChip.title }}</strong>
+        <small>{{ vacancyChip.detail }}</small>
+      </div>
+      <span class="room-detail__vacancy-ratio">{{ vacancyChip.ratio }}</span>
+    </section>
+
     <!-- People associated with this room — clickable to open person details -->
     <section v-if="peopleHere.length > 0" class="room-detail__people">
       <small class="room-detail__people-label">
@@ -457,6 +519,64 @@ function callOffWedding() {
   border-radius: 2px;
   transition: width 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.room-detail__vacancy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid;
+  background: rgba(255, 255, 255, 0.03);
+  transition: background 200ms ease;
+}
+.room-detail__vacancy-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.2));
+}
+.room-detail__vacancy-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.room-detail__vacancy-body strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.room-detail__vacancy-body small {
+  font-size: 10px;
+  color: var(--c-text-dim, #b8b8b0);
+}
+.room-detail__vacancy-ratio {
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+.room-detail__vacancy--cooldown {
+  background: rgba(106, 138, 255, 0.10);
+  border-color: rgba(106, 138, 255, 0.4);
+}
+.room-detail__vacancy--cooldown strong { color: #a8c4ff; }
+.room-detail__vacancy--vacant-residence {
+  background: rgba(157, 230, 168, 0.08);
+  border-color: rgba(157, 230, 168, 0.32);
+}
+.room-detail__vacancy--vacant-residence strong { color: #c4ecbf; }
+.room-detail__vacancy--vacant-workplace {
+  background: rgba(255, 174, 90, 0.10);
+  border-color: rgba(255, 174, 90, 0.4);
+  box-shadow: 0 0 14px -6px rgba(255, 174, 90, 0.4);
+}
+.room-detail__vacancy--vacant-workplace strong { color: #ffce8a; }
+
 .room-detail__people {
   margin-top: 12px;
   padding-top: 12px;

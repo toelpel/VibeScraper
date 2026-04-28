@@ -2,6 +2,32 @@ import { z } from "zod";
 import { SAVE_SCHEMA_VERSION } from "./constants.js";
 import type { GameState } from "./game-state.js";
 
+/**
+ * Quest IDs that existed in the catalog at the moment v6 was introduced.
+ * Used by `migrateV5ToV6` to backfill `seenQuests` for legacy saves so the
+ * grandfather mechanic kicks in *only* for quests added after this version.
+ *
+ * DO NOT MUTATE — this is a frozen-in-time snapshot. Adding new quests to
+ * the catalog later must NOT extend this list, otherwise newly-added
+ * already-met quests will pay out for legacy saves instead of being
+ * silently grandfathered.
+ */
+const QUESTS_AT_V5_BASELINE = [
+  "first-office",
+  "home-sweet-home",
+  "move-people",
+  "food-and-retail",
+  "reach-3-stars",
+  "eco-pivot",
+  "datacenter-boom",
+  "millionaire",
+  "commute-30min",
+  "host-wedding",
+  "festive-rooftop",
+  "winter-warmth",
+  "shadow-night-peak",
+] as const;
+
 const placedRoomSchema = z.object({
   id: z.string(),
   kind: z.string(),
@@ -78,6 +104,7 @@ export const gameStateSchema = z.object({
   wedding: weddingSchema.nullable().optional(),
   completedAt: z.number().int().nullable().optional(),
   memories: z.array(memorySchema).optional(),
+  seenQuests: z.array(z.string()).optional(),
 });
 
 export class SaveMigrationError extends Error {
@@ -145,6 +172,36 @@ function migrateV4ToV5(data: GameState): GameState {
 }
 
 /**
+ * Migration v5 → v6: introduces `seenQuests` so future quest catalog
+ * additions don't retroactively flood the save with cash + tech-points.
+ *
+ * Backfill semantics: every quest currently in the catalog is marked as
+ * "seen" — including ones the player hasn't completed yet. The intent is
+ * "freeze in the catalog the player has already been playing with". Only
+ * NEW quests added in versions later than this migration will trigger
+ * the silent-grandfather path in `evaluateQuests`.
+ *
+ * Side effect of this design: an early-Phase-3.3 player whose save was
+ * loaded after the evergreen filler quests landed already had those
+ * quests auto-completed (and rewards banked) by the bug this migration
+ * shields against. We do NOT claw back those rewards — the migration
+ * only stops the bleeding. The unintended payout is bounded
+ * (≤ ~$1M cash, ≤ ~10 TP across 7 quests) and reversing it would feel
+ * worse than letting it stand.
+ */
+function migrateV5ToV6(data: GameState): GameState {
+  return {
+    ...data,
+    schemaVersion: 6,
+    // Use the frozen v5-baseline list, not the current QUESTS array — see
+    // QUESTS_AT_V5_BASELINE comment for why. Without this, every quest
+    // added to the catalog post-v6 would pay out retroactively for
+    // already-developed towers.
+    seenQuests: data.seenQuests ?? [...QUESTS_AT_V5_BASELINE],
+  };
+}
+
+/**
  * Parse a raw unknown value into a validated GameState, running migrations
  * forward as schemas evolve.
  */
@@ -170,6 +227,9 @@ export function loadGameState(raw: unknown): GameState {
   }
   if (data.schemaVersion < 5) {
     data = migrateV4ToV5(data);
+  }
+  if (data.schemaVersion < 6) {
+    data = migrateV5ToV6(data);
   }
   return data;
 }

@@ -1,14 +1,21 @@
 import cors from "@fastify/cors";
+import rateLimit from "@fastify/rate-limit";
 import sensible from "@fastify/sensible";
 import Fastify from "fastify";
 import { config } from "./config.js";
 import { playerIdPlugin } from "./plugins/player-id.js";
 import { registerHealthRoutes } from "./routes/health.js";
+import { registerPlayerRoutes } from "./routes/players.js";
 import { registerSaveRoutes } from "./routes/saves.js";
 
 export async function buildServer() {
   const isProd = config.NODE_ENV === "production";
   const app = Fastify({
+    // 2 MB hard cap. Authoritative `GameState` for a long-running tower with
+    // ~hundreds of rooms + persons sits at ~150–400 KB; 2 MB leaves headroom
+    // for a maxed-out album of 24 thumbnails (~96 KB each ≈ 2.3 MB worst-
+    // case but the album is FIFO-bounded long before that).
+    bodyLimit: 2 * 1024 * 1024,
     logger: isProd
       ? { level: "info" }
       : {
@@ -23,12 +30,38 @@ export async function buildServer() {
   await app.register(sensible);
   await app.register(cors, {
     origin: config.NODE_ENV === "production" ? false : true,
-    allowedHeaders: ["Content-Type", "X-Player-Id"],
+    allowedHeaders: ["Content-Type", "X-Player-Id", "If-Match"],
+    exposedHeaders: ["ETag"],
+  });
+
+  // Global rate limit. Keyed by `X-Player-Id` when present (so abusive bots
+  // can't bypass by IP-rotating), with the IP as a fallback for the
+  // unauthenticated /player/recover route. Numbers are sized for autosave
+  // every 20s × multiple tabs + occasional bursts during placement.
+  await app.register(rateLimit, {
+    global: true,
+    max: 120,
+    timeWindow: "1 minute",
+    keyGenerator: (req) => {
+      const raw = req.headers["x-player-id"];
+      const id = Array.isArray(raw) ? raw[0] : raw;
+      return id && /^[0-9a-f-]{36}$/i.test(id) ? `pid:${id.toLowerCase()}` : `ip:${req.ip}`;
+    },
+    errorResponseBuilder: (_req, ctx) => ({
+      error: "rate limit exceeded",
+      retryAfterSec: Math.ceil(ctx.ttl / 1000),
+    }),
   });
 
   await app.register(playerIdPlugin);
   await app.register(registerHealthRoutes);
-  await app.register(registerSaveRoutes, { prefix: "/api" });
+  await app.register(
+    async (scope) => {
+      await scope.register(registerSaveRoutes);
+      await scope.register(registerPlayerRoutes);
+    },
+    { prefix: "/api" },
+  );
 
   return app;
 }

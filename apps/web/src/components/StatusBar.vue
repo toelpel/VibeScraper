@@ -52,12 +52,33 @@ async function onBack() {
   clock.pause();
   if (session.activeSaveId != null) {
     try {
-      await api.updateSave(session.activeSaveId, game.state);
+      // Final flush before leaving. We deliberately skip If-Match here: the
+      // user has explicitly chosen to leave the game, so taking their copy
+      // is the right behavior even if another tab raced ahead.
+      const res = await api.updateSave(session.activeSaveId, game.state);
+      session.setEtag(res.etag ?? null);
     } catch {
       /* ignore: user keeps ≤20s of progress */
     }
   }
   session.backToStart();
+}
+
+function onBackup() {
+  const payload = {
+    name: session.activeSaveName ?? "tower",
+    state: game.state,
+    exportedAt: new Date().toISOString(),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const safeName = (session.activeSaveName ?? "tower").replace(/[^a-z0-9-_]+/gi, "_");
+  const stamp = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `${safeName}-${stamp}.vibescraper.json`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 </script>
 
@@ -107,12 +128,24 @@ async function onBack() {
       </button>
     </Tooltip>
 
+    <Tooltip placement="bottom" text="Lädt eine JSON-Sicherung des aktuellen Turms herunter (Backup für Browser-Wechsel)">
+      <button class="status-bar__menu" @click="onBackup">
+        <span>⤓</span>
+        <span class="status-bar__menu-label">Backup</span>
+      </button>
+    </Tooltip>
+
     <Tooltip placement="bottom" text="Speichert und kehrt zum Hauptmenü zurück">
       <button class="status-bar__menu" @click="onBack">
         <span>⟵</span>
         <span class="status-bar__menu-label">Menü</span>
       </button>
     </Tooltip>
+
+    <div v-if="session.saveConflict" class="status-bar__conflict" title="Ein anderer Tab hat zwischenzeitlich gespeichert. Auto-Save pausiert.">
+      <span>⚠</span>
+      <span class="status-bar__menu-label">Konflikt</span>
+    </div>
   </header>
 </template>
 
@@ -259,5 +292,24 @@ async function onBack() {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.18em;
+}
+
+.status-bar__conflict {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  margin: 4px 4px 4px 0;
+  border: 1px solid rgba(255, 138, 122, 0.5);
+  background: rgba(255, 138, 122, 0.08);
+  color: #ff8a7a;
+  border-radius: var(--r-sm);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  animation: conflict-pulse 1.6s ease-in-out infinite;
+}
+@keyframes conflict-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 138, 122, 0); }
+  50% { box-shadow: 0 0 0 2px rgba(255, 138, 122, 0.25); }
 }
 </style>

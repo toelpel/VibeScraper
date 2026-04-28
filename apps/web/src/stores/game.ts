@@ -61,6 +61,12 @@ export const useGameStore = defineStore("game", () => {
     state.starTechRewardsClaimed = next.starTechRewardsClaimed ?? [1];
     state.wedding = next.wedding ?? null;
     state.completedAt = next.completedAt ?? null;
+    // `seenQuests` is normally backfilled by the v5→v6 migration, but defend
+    // against a partially-shaped object in memory (e.g. loaded from a sub-
+    // system that bypasses save-io). Without this, the next evaluateQuests
+    // would treat every quest as "new" and silently mark already-completed
+    // ones — harmless, but also prevents legitimate payouts on first eval.
+    state.seenQuests = next.seenQuests ?? [];
     runPersonSync();
   }
 
@@ -349,10 +355,32 @@ export const useGameStore = defineStore("game", () => {
 
   function evaluateQuests() {
     state.completedQuests = state.completedQuests ?? [];
+    state.seenQuests = state.seenQuests ?? [];
+    const seen = new Set(state.seenQuests);
+    const completed = new Set(state.completedQuests);
     for (const q of QUESTS) {
-      if (state.completedQuests.includes(q.id)) continue;
+      // Phase 1: silently grandfather quests that are NEW to this player's
+      // save AND already satisfied. This stops a catalog expansion from
+      // retroactively flooding cash + TP for conditions the player passed
+      // long ago. We mark them seen + completed (so the panel shows them
+      // under "Erledigt") but skip the payout and toast.
+      if (!seen.has(q.id)) {
+        seen.add(q.id);
+        state.seenQuests.push(q.id);
+        if (state.stars >= q.minStars && isQuestComplete(q, state)) {
+          if (!completed.has(q.id)) {
+            completed.add(q.id);
+            state.completedQuests.push(q.id);
+          }
+        }
+        continue;
+      }
+      // Phase 2: normal completion path — pay out only the first time the
+      // condition flips true after the player has already seen the quest.
+      if (completed.has(q.id)) continue;
       if (state.stars < q.minStars) continue;
       if (isQuestComplete(q, state)) {
+        completed.add(q.id);
         state.completedQuests.push(q.id);
         state.cash += q.reward;
         const tp = questTechReward(q.reward);

@@ -106,6 +106,15 @@ interface PersonRuntime {
   hair: number;
   hasPet: boolean;
   petColor: number;
+  /** Pet world position — lerped toward target so it trails the owner softly
+   *  rather than appearing rigidly glued at a fixed offset. Lazy-initialised
+   *  on first render. */
+  petX: number;
+  petY: number;
+  petInitialized: boolean;
+  /** Independent oscillation phase for the pet — keeps it bobbing/sniffing
+   *  on its own rhythm instead of locked to the owner's stride. */
+  petPhase: number;
   /** Stable per-person routine traits (wake/lunch/bed/morning-style/...). */
   profile: RoutineProfile;
 }
@@ -128,6 +137,16 @@ interface ElevatorCab {
   stoppedMs: number;
   /** True while at a stop with doors transitioning/open. */
   isStopped: boolean;
+  /**
+   * Floor we most recently closed doors at. Excluded from the next direction +
+   * target search until the cab has moved >0.6 floors away. Without this the
+   * cab loops: a waiter who couldn't board (capacity full / destFloor outside
+   * cab range) re-adds their floor to `stops` every frame from the `waiting`
+   * state, the just-deleted stop comes right back, and `nextTargetFloorInDir`
+   * picks the current integer floor again — the cab snaps back, doors open,
+   * doors close, repeat.
+   */
+  justClosedFloor: number | null;
 }
 
 export interface PersonSimOptions {
@@ -330,6 +349,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
   const cabs = new Map<string, ElevatorCab>();
   const roomById = new Map<string, PlacedRoom>();
   let liveRooms: PlacedRoom[] = [];
+  // Tracks the rooms / persons array references so we can detect when the
+  // game store replaces them wholesale (e.g. after `loadState`) — the
+  // existing length-based reconciliation misses load events where the new
+  // save happens to have the same room or person count, leaving the cab
+  // map stale (cabs unbuilt or pointing at floors that no longer host the
+  // chain). Re-syncing on reference change keeps post-load reliable.
+  let lastRoomsRef: PlacedRoom[] | null = null;
+  let lastPersonsRef: Person[] | null = null;
 
   function rebuildRoomIndex(): void {
     roomById.clear();
@@ -413,6 +440,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       door: 0,
       stoppedMs: 0,
       isStopped: false,
+      justClosedFloor: null,
     });
   }
 
@@ -477,6 +505,10 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       hair,
       hasPet: p.hasPet,
       petColor,
+      petX: startX,
+      petY: floorY(startFloor),
+      petInitialized: false,
+      petPhase: r() * Math.PI * 2,
       profile: profileForPerson(p),
     };
     runtimes.set(p.id, rt);
@@ -733,21 +765,25 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           rt.state = "idle";
           return;
         }
-        const targetX = rt.shaftX * CELL_PX + CELL_PX / 2;
-        // Always (re-)request a stop while we're heading toward / waiting at
-        // the shaft — sets are idempotent, and the cab clears the stop on
-        // close so a waiting rider that didn't fit needs to keep asking.
-        for (const c of cabs.values()) {
-          if (c.shaftX === rt.shaftX &&
-              rt.floor >= c.lowFloor && rt.floor <= c.highFloor) {
-            c.stops.add(rt.floor);
-          }
-        }
+        // Stand at the shaft entrance on the side they came from instead of
+        // the dead center — keeps them visible next to the shaft column and
+        // looks like a real elevator queue. The cab door is in the cell mid.
+        const cellLeft = rt.shaftX * CELL_PX;
+        const cellMid = cellLeft + CELL_PX / 2;
+        const fromLeft = rt.x < cellMid;
+        const targetX = fromLeft ? cellLeft + 4 : cellLeft + CELL_PX - 4;
+        // Note: we no longer re-request a stop every frame while walking. The
+        // initial request happens once in beginTrip; once the person reaches
+        // the shaft and becomes `waiting`, that state re-summons if needed.
+        // Re-summoning during walking_exit caused an infinite door cycle
+        // (cab clears stop on close, walker re-adds it next frame, cab
+        // re-stops at the same floor — never letting the walker catch up).
         if (stepTowardX(rt, targetX, deltaMs)) rt.state = "waiting";
         return;
       }
       case "waiting": {
-        // Keep the stop requested while the cab is somewhere else.
+        // Re-summon if the cab cleared the stop without us being able to board
+        // (capacity, wrong direction, etc). Sets are idempotent.
         if (rt.shaftX !== null) {
           for (const c of cabs.values()) {
             if (c.shaftX === rt.shaftX &&
@@ -830,6 +866,16 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       const hereInt = Math.round(c.floor);
       const atIntegerFloor = Math.abs(c.floor - hereInt) < 0.02;
 
+      // Clear the just-closed cooldown once the cab has actually moved away.
+      // 0.6 is "far enough that we've left the floor band" (>0.5 = past the
+      // halfway gap to the next slab) so the floor is fair game again.
+      if (
+        c.justClosedFloor !== null &&
+        Math.abs(c.floor - c.justClosedFloor) > 0.6
+      ) {
+        c.justClosedFloor = null;
+      }
+
       if (c.isStopped) {
         // Tick door cycle: open → hold → close.
         c.stoppedMs += deltaMs;
@@ -847,6 +893,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           c.isStopped = false;
           c.stoppedMs = 0;
           c.stops.delete(hereInt);
+          c.justClosedFloor = hereInt;
           // After closing, ensure any in-cab riders that haven't been delivered
           // contribute their destination to stops (idempotent).
           for (const rid of c.riders) {
@@ -862,7 +909,18 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       // Moving: pick direction if undecided.
       if (c.direction === 0) c.direction = pickNextDirection(c);
       if (c.direction === 0) {
-        // Truly idle.
+        // Truly idle. But if a fresh summons names our exact parked floor we
+        // should snap into the door cycle so a parked-idle cab still serves
+        // people on its own floor. The justClosedFloor guard prevents an
+        // immediate re-open for someone who couldn't board last cycle.
+        if (
+          atIntegerFloor &&
+          c.stops.has(hereInt) &&
+          c.justClosedFloor !== hereInt
+        ) {
+          c.isStopped = true;
+          c.stoppedMs = 0;
+        }
         continue;
       }
 
@@ -890,6 +948,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     let above = false;
     let below = false;
     for (const f of c.stops) {
+      if (f === c.justClosedFloor) continue;
       if (f > here) above = true;
       if (f < here) below = true;
     }
@@ -906,12 +965,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     if (c.direction === 1) {
       let best: number | null = null;
       for (const f of c.stops) {
+        if (f === c.justClosedFloor) continue;
         if (f >= here - 0.001 && (best === null || f < best)) best = f;
       }
       return best;
     } else if (c.direction === -1) {
       let best: number | null = null;
       for (const f of c.stops) {
+        if (f === c.justClosedFloor) continue;
         if (f <= here + 0.001 && (best === null || f > best)) best = f;
       }
       return best;
@@ -942,8 +1003,18 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     //    reachable by this cab and there's room. We board regardless of cab
     //    direction — the SCAN scheduler will reverse course if needed once
     //    the rider's destination is added to the stop list.
+    //    Lenient: we also accept walking_exit persons who are within a cell
+    //    of the shaft center on this floor — they "hop in" rather than miss
+    //    the cab and have to wait another full round trip. This makes the
+    //    "almost made it" case feel responsive without door-hold extension
+    //    machinery.
+    const cabCx = c.shaftX * CELL_PX + CELL_PX / 2;
+    const HOP_IN_PX = CELL_PX * 0.75;
     for (const rt of runtimes.values()) {
-      if (rt.state !== "waiting") continue;
+      const eligibleState =
+        rt.state === "waiting" ||
+        (rt.state === "walking_exit" && Math.abs(rt.x - cabCx) <= HOP_IN_PX);
+      if (!eligibleState) continue;
       if (rt.shaftX !== c.shaftX) continue;
       if (rt.floor !== here) continue;
       if (rt.destFloor === null) continue;
@@ -979,16 +1050,18 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       const cx = c.shaftX * CELL_PX + CELL_PX / 2;
       const shaftTop = -(c.highFloor + 1) * FLOOR_PX;
       const shaftBottom = -c.lowFloor * FLOOR_PX;
-      // Shaft outline — slightly brighter so the player reads the elevator
-      // as a "real" piece of infrastructure rather than decoration.
+      // Shaft trace — single thin line at low alpha. The room-renderer's
+      // drawElevatorShaft already provides the strong shaft visual underneath
+      // (back-wall + guide rails + cable); this overlay is just a hint that
+      // the shaft chain is connected. Kept faint so it doesn't cover waiting
+      // sims standing near the shaft.
       cabsG
-        .rect(cx - 1, shaftTop, 2, shaftBottom - shaftTop)
-        .fill({ color: 0x2a3050, alpha: 0.85 });
-      cabsG
-        .rect(cx - 0.5, shaftTop, 1, shaftBottom - shaftTop)
-        .fill({ color: 0x6a7080, alpha: 0.5 });
+        .rect(cx - 0.4, shaftTop, 0.8, shaftBottom - shaftTop)
+        .fill({ color: 0x4a5070, alpha: 0.35 });
       // Wait-queue badges: one small dot per waiting person, stacked beside
       // the shaft on the appropriate floor. Capped at 6 so it stays readable.
+      // Stacked downward from a point near the shaft entrance so they sit
+      // in the floor band rather than floating above the next floor.
       for (let f = c.lowFloor; f <= c.highFloor; f++) {
         const wait = waitsByShaftFloor.get(`${c.shaftX}:${f}`) ?? 0;
         if (wait === 0) continue;
@@ -1138,6 +1211,45 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     const detailWeight = Math.max(0, Math.min(1, (zoom - 0.65) / 0.1));
     const dotWeight = 1 - detailWeight;
 
+    // --- Pet: independent target with soft lerp so it trails / wanders
+    // around the owner instead of appearing rigidly glued at a fixed offset.
+    // Visible during idle + walking states; hidden while riding / absent.
+    const petVisible = rt.hasPet && (
+      rt.state === "idle" ||
+      rt.state === "walking_in" ||
+      rt.state === "walking_exit" ||
+      rt.state === "spawning" ||
+      rt.state === "leaving"
+    );
+    if (petVisible) {
+      const side = (hashStr(rt.id) % 2 === 0) ? -1 : 1;
+      // Pet-phase advances on its own rhythm, slower than person's stride.
+      // Driven from elapsedMs so pause-state freezes it together with the sim.
+      rt.petPhase = (elapsedMs * 0.0017 + hashStr(rt.id) * 0.0001) % (Math.PI * 2);
+      const petBob = Math.sin(rt.petPhase) * 1.4;
+      // Target: trail behind owner during movement, wander loosely beside
+      // them during idle. Trail offset uses the wander-target direction so
+      // the pet ends up *behind* the walker, not in front.
+      let trailX = side * 3;
+      if (moving) {
+        const dir = Math.sign(rt.wanderTargetX - rt.x) || side;
+        trailX = -dir * 4;
+      }
+      const targetX = px + trailX + petBob;
+      const targetY = py + 0.8 + Math.sin(rt.petPhase * 1.4 + 1.0) * 0.35;
+      if (!rt.petInitialized) {
+        rt.petX = targetX;
+        rt.petY = targetY;
+        rt.petInitialized = true;
+      } else {
+        // Frame-rate-aware lerp toward target. Larger factor while moving so
+        // the pet keeps up; smaller while idle so it ambles around lazily.
+        const stiffness = moving ? 0.18 : 0.08;
+        rt.petX += (targetX - rt.petX) * stiffness;
+        rt.petY += (targetY - rt.petY) * stiffness;
+      }
+    }
+
     if (dotWeight > 0) {
       // Dot pass — tiny role-colored circle with a faint shadow underneath.
       // Drawn first so it sits behind the detail sprite during crossfade.
@@ -1145,10 +1257,9 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       const dotR = 1.4 + (rt.state === "waiting" ? 0.3 : 0);
       g.ellipse(px, py + 1.4, 1.6, 0.5).fill({ color: 0x000000, alpha: 0.28 * dotWeight * alpha });
       g.circle(px, py - 0.6, dotR).fill({ color: dotColor, alpha: dotWeight * alpha });
-      // Pet dot — small companion right next to the person, only above ~0.5 zoom.
-      if (rt.hasPet && rt.state === "idle" && zoom > 0.5) {
-        const side = (hashStr(rt.id) % 2 === 0) ? -1 : 1;
-        g.circle(px + side * 2.6, py - 0.2, 0.95).fill({ color: rt.petColor, alpha: dotWeight * alpha });
+      // Pet dot — small companion next to the person; only above ~0.5 zoom.
+      if (petVisible && zoom > 0.5) {
+        g.circle(rt.petX, rt.petY - 0.2, 0.95).fill({ color: rt.petColor, alpha: dotWeight * alpha });
       }
     }
 
@@ -1158,15 +1269,20 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     // smoothly into the dot beneath.
     const a = detailWeight * alpha;
     g.ellipse(px, py + 1.6, 2.1, 0.6).fill({ color: 0x000000, alpha: 0.34 * a });
-    if (rt.hasPet && rt.state === "idle") {
+    if (petVisible) {
       const side = (hashStr(rt.id) % 2 === 0) ? -1 : 1;
-      const petX = px + side * 3;
-      const petY = py + 0.7;
+      const petX = rt.petX;
+      const petY = rt.petY;
+      // Body crouches slightly while moving (trotting silhouette).
+      const bodyH = moving ? 1.3 : 1.5;
       g.ellipse(petX, petY + 0.7, 1.4, 0.4).fill({ color: 0x000000, alpha: 0.22 * a });
-      g.rect(petX - 1.2, petY - 0.6, 2.4, 1.5).fill({ color: rt.petColor, alpha: a });
-      g.circle(petX + side * 1.1, petY - 0.3, 0.85).fill({ color: rt.petColor, alpha: a });
-      const tailWag = Math.sin(rt.bobPhase * 2) * 0.5;
-      g.rect(petX - side * 1.5, petY - 0.6 + tailWag, 0.7, 0.5).fill({ color: rt.petColor, alpha: a });
+      g.rect(petX - 1.2, petY - 0.6, 2.4, bodyH).fill({ color: rt.petColor, alpha: a });
+      // Head — leads the body in the direction of movement.
+      const headDir = moving ? Math.sign(px - petX) || side : side;
+      g.circle(petX + headDir * 1.1, petY - 0.3, 0.85).fill({ color: rt.petColor, alpha: a });
+      // Tail wags from its own phase, opposite end from the head.
+      const tailWag = Math.sin(rt.petPhase * 2.4) * 0.6;
+      g.rect(petX - headDir * 1.5, petY - 0.6 + tailWag, 0.7, 0.5).fill({ color: rt.petColor, alpha: a });
     }
     const stride = moving ? Math.sin(rt.bobPhase * 1.5) * 0.8 : 0;
     g.rect(px - 1.1 + stride, py + 0.4, 0.6, 1.6).fill({ color: 0x1a1a24, alpha: a });
@@ -1198,11 +1314,46 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   // --- Public tick ---
   function tick(deltaMs: number, elapsedMs: number, simTick: number): void {
-    // Cab-cheap check: if state.persons grew/shrunk since last frame, reconcile.
-    // The store mutates state.persons asynchronously (hourly syncPersons), and
-    // we don't want to push a hook into every store callsite.
+    // 1. Detect a wholesale store-side replacement of the rooms array (load /
+    //    new tower / migration) and rebuild the cab map. Without this, a load
+    //    that keeps the same rooms.length leaves cabs from before-load (or
+    //    no cabs at all if the scene was created with the default empty
+    //    state) — visible to the player as elevators that never move.
+    if (opts.state.rooms !== lastRoomsRef) {
+      const isFirstSeen = lastRoomsRef === null;
+      lastRoomsRef = opts.state.rooms;
+      // On a wholesale replacement (load), per-cab runtime state from the
+      // prior session is meaningless — old riders are gone, old stop
+      // requests reference dead floors, and the door cycle may be frozen
+      // mid-hold. Reset cabs whose chain key survives recompute so they
+      // start clean on the new tower. Same logic for person runtimes:
+      // their currentRoomId / destRoomId / state may reference rooms or
+      // shafts from the prior save, so we drop them and let the next
+      // syncPersons rebuild them anchored to the new home rooms.
+      if (!isFirstSeen) {
+        for (const c of cabs.values()) {
+          c.stops.clear();
+          c.riders = [];
+          c.direction = 0;
+          c.door = 0;
+          c.isStopped = false;
+          c.stoppedMs = 0;
+          c.floor = c.lowFloor;
+          c.justClosedFloor = null;
+        }
+        runtimes.clear();
+      }
+      syncRooms();
+    }
+    // 2. Same idea for state.persons. The store replaces the array on every
+    //    runPersonSync, so we still also fall back to a length check below.
     const persons = opts.state.persons ?? [];
-    if (persons.length !== runtimes.size) syncPersons();
+    if (persons !== lastPersonsRef) {
+      lastPersonsRef = persons;
+      syncPersons();
+    } else if (persons.length !== runtimes.size) {
+      syncPersons();
+    }
     // While the sim is paused (clock.speed === 0) we freeze movement: cabs
     // hold their position + door state, persons hold their walk position.
     // Rendering still runs so newly-added rooms / removed rooms still reflect.

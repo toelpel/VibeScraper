@@ -7,6 +7,7 @@ import {
   previewSynergies,
   roomMeanHappiness,
   roomOccupancy,
+  roomVacancy,
   ROOM_SPECS,
   type GameState,
   type RivalTower,
@@ -360,6 +361,11 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const roomsOverlay = new Graphics(); // blackout / VIP-pulse — cached, redrawn on flag change
   const pulseRingGfx = new Graphics(); // ephemeral focus-pulse ring — cleared every frame
   const moodOverlay = new Graphics(); // per-room happiness heatmap (toggleable)
+  // Vacancy badges — a small icon over each room that has empty residence
+  // slots (cooldown after move-out, or just under-populated) or unstaffed
+  // workplace positions. Drawn on top of the heatmap so it stays visible
+  // when the heatmap is on.
+  const vacancyOverlay = new Graphics();
   // Person simulation layer — every named tenant becomes a runtime entity
   // with a real position and a state machine (walk → wait → ride elevator →
   // activity). The `tenantDots` Graphics now holds person sprites; the
@@ -399,7 +405,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // lampposts/trees in its footprint). Effects (smoke, fire, ghost preview,
   // floor labels) still render on top of streetLife so a fire's smoke etc.
   // remain visible above passing cars.
-  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, elevators, facadeFx.container, streetLife.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
+  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, vacancyOverlay, elevators, facadeFx.container, streetLife.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
 
   // Weather overlay is stage-fixed (falls across the screen regardless of pan)
   const weather = new Graphics();
@@ -1700,6 +1706,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // redraw when one of those changed — saves N×2 fills/strokes per frame
   // when the heatmap toggle is on.
   let moodCacheKey = "";
+  let vacancyCacheKey = "";
   // Event overlay's blackout pass is room-count × flags. The pulse pass needs
   // per-frame animation, so we keep them separate (blackout cached, pulse
   // redrawn).
@@ -2165,6 +2172,60 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   }
 
   /**
+   * Vacancy badges — small colored circles in the top-right of each room
+   * that has open positions. Three states with distinct colors so the
+   * player can scan the whole tower at a glance:
+   *   • blue  → residence in cooldown after a move-out
+   *   • green → residence with open slots (waiting for a tenant)
+   *   • amber → workplace with open slots (hiring)
+   *
+   * Cached by a key that bundles persons-count, rooms-count, current tick
+   * (cooldowns expire per tick) and the cooldown-room ids — so the redraw
+   * only fires when something actually changed. The badge layer's overall
+   * alpha is then animated each frame for a soft pulse.
+   */
+  function redrawVacancyOverlay() {
+    const cooldowns = opts.state.vacatedRoomCooldowns ?? {};
+    const cooldownIds = Object.keys(cooldowns).sort().join(",");
+    const persons = opts.state.persons ?? [];
+    const key = `${persons.length}|${opts.state.rooms.length}|${cooldownIds}|${opts.state.tick}`;
+    if (key !== vacancyCacheKey) {
+      vacancyCacheKey = key;
+      vacancyOverlay.clear();
+      for (const r of opts.state.rooms) {
+        const v = roomVacancy(r, opts.state);
+        if (v.kind === "none") continue;
+        let color: number;
+        if (v.kind === "residence" && v.cooldownTicksLeft > 0) {
+          color = 0x6a8aff; // sleep-blue: empty after move-out
+        } else if (v.kind === "residence" && v.open > 0) {
+          color = 0x9de6a8; // green: waiting for tenant
+        } else if (v.kind === "workplace" && v.open > 0) {
+          color = 0xff9d6a; // amber: hiring
+        } else {
+          continue;
+        }
+        const spec = ROOM_SPECS[r.kind];
+        // Top-right corner of the room — positioned just inside so it
+        // overlaps the room's stroke for legibility against any backdrop.
+        const cx = (r.x + spec.width) * CELL_PX - 9;
+        const cy = -(r.floor + spec.height) * FLOOR_PX + 8;
+        // Soft outer glow
+        vacancyOverlay.circle(cx, cy, 7).fill({ color, alpha: 0.20 });
+        // Dark base for contrast against any room interior
+        vacancyOverlay.circle(cx, cy, 4.5).fill({ color: 0x0a0e18, alpha: 0.85 });
+        // Colored stroke ring
+        vacancyOverlay.circle(cx, cy, 4.5).stroke({ color, width: 1.2, alpha: 0.95 });
+        // Inner colored dot
+        vacancyOverlay.circle(cx, cy, 1.8).fill({ color, alpha: 1 });
+      }
+    }
+    // Soft per-frame pulse so the eye notices new vacancies. Workplaces
+    // (amber) need the most attention; residences pulse softly.
+    vacancyOverlay.alpha = 0.78 + 0.22 * Math.sin(elapsed * 0.0034);
+  }
+
+  /**
    * Event overlay split into two passes:
    * - Blackout: static-while-active. Cached by `eventBlackoutCacheKey` so we
    *   don't redraw 300+ rects every frame during a blackout.
@@ -2249,6 +2310,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     }
     redrawEventOverlay();
     redrawMoodOverlay();
+    redrawVacancyOverlay();
     redrawFire();
     redrawWeather();
     // Fireworks: cheap when no show is running.

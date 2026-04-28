@@ -19,3 +19,15 @@ export function getOrCreatePlayerId(): string {
   }
   return id;
 }
+
+/**
+ * Overwrite the locally-cached player id. Used by the recovery flow after a
+ * successful `/api/player/recover` exchange so the new browser starts owning
+ * the original player's saves on the very next request.
+ */
+export function setPlayerId(next: string): void {
+  if (!/^[0-9a-f-]{36}$/i.test(next)) {
+    throw new Error("invalid player id");
+  }
+  localStorage.setItem(KEY, next.toLowerCase());
+}

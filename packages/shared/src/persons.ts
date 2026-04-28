@@ -1,4 +1,4 @@
-import type { GameState, PlacedRoom } from "./game-state.js";
+import { VACATED_COOLDOWN_TICKS, type GameState, type PlacedRoom } from "./game-state.js";
 import {
   computeHappiness,
   pickMoveOutReason,
@@ -232,23 +232,23 @@ function residentsPerRoom(kind: RoomKind): { min: number; max: number } {
 /** Rough employee count per workplace room kind. */
 function employeesPerRoom(kind: RoomKind): { min: number; max: number } {
   switch (kind) {
-    case "office": return { min: 2, max: 5 };
-    case "coworking": return { min: 3, max: 6 };
-    case "shop": return { min: 1, max: 3 };
-    case "restaurant": return { min: 2, max: 5 };
+    case "office": return { min: 2, max: 4 };
+    case "coworking": return { min: 2, max: 5 };
+    case "shop": return { min: 1, max: 2 };
+    case "restaurant": return { min: 2, max: 3 };
     case "data-center": return { min: 1, max: 2 };
     case "housekeeping": return { min: 1, max: 2 };
     case "security": return { min: 1, max: 2 };
-    case "cinema": return { min: 2, max: 4 };
-    case "party-hall": return { min: 2, max: 4 };
+    case "cinema": return { min: 1, max: 2 };
+    case "party-hall": return { min: 1, max: 2 };
     case "cafe": return { min: 1, max: 2 };
-    case "rooftop-bar": return { min: 1, max: 3 };
+    case "rooftop-bar": return { min: 1, max: 2 };
     case "podcast-studio": return { min: 1, max: 2 };
     case "art-gallery": return { min: 1, max: 2 };
     case "yoga-studio": return { min: 1, max: 2 };
-    case "clinic": return { min: 1, max: 3 };
+    case "clinic": return { min: 1, max: 2 };
     case "library": return { min: 1, max: 2 };
-    case "gym": return { min: 1, max: 3 };
+    case "gym": return { min: 1, max: 2 };
     default: return { min: 0, max: 0 };
   }
 }
@@ -327,6 +327,18 @@ export interface SyncPersonsResult {
 const GUEST_STAY_DAYS_MIN = 1;
 const GUEST_STAY_DAYS_MAX = 4;
 
+/**
+ * Probability per sync that an unfilled workplace slot actually attracts an
+ * off-tower employee. Below 1 means workplaces can have *real* open positions
+ * for one or two sim-hours before being filled — giving the player a window
+ * to attract a fitting resident (who would take the job first), and making
+ * the "Sucht Mitarbeiter:in" indicator on the room actually mean something.
+ *
+ * 0.6 → mean time-to-fill = 1/p ≈ 1.7 syncs (1.7 sim-hours). Long enough to
+ * be visible, short enough that a brand-new tower isn't perpetually empty.
+ */
+const OFF_TOWER_SPAWN_RATE = 0.6;
+
 export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
   const existing = state.persons ?? [];
   const byHome = new Map<string, Person[]>();
@@ -371,12 +383,28 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
     survivors.push(p);
   }
 
+  // Cooldown bookkeeping: expire entries past VACATED_COOLDOWN_TICKS, and
+  // drop entries for rooms that no longer exist (player demolished it).
+  // Mutates state.vacatedRoomCooldowns in place — the store treats it as
+  // reactive Pinia state.
+  const cooldowns = (state.vacatedRoomCooldowns ??= {});
+  const liveRoomIdSet = new Set(state.rooms.map((r) => r.id));
+  for (const roomId of Object.keys(cooldowns)) {
+    const since = cooldowns[roomId]!;
+    if (!liveRoomIdSet.has(roomId) || tick - since >= VACATED_COOLDOWN_TICKS) {
+      delete cooldowns[roomId];
+    }
+  }
+
   // Spawn residents/guests for existing residence rooms that don't yet have
-  // their full population.
+  // their full population — but skip any room whose cooldown is still active
+  // (a chronically-unhappy resident moved out recently and the slot must
+  // stay empty for a while as a real cost to the player).
   let nextIdSeq = pickNextIdSeq(survivors);
   for (const r of state.rooms) {
     const cap = residentsPerRoom(r.kind);
     if (cap.max === 0) continue;
+    if (cooldowns[r.id] !== undefined) continue; // slot held empty
     const have = (byHomeOf(survivors, r.id)).filter((p) => p.role === "resident" || p.role === "guest").length;
     const seedRng = mulberry32(hashStr(r.id) ^ state.seed ^ 0xa1b2c3);
     // Deterministic target population per room from seed.
@@ -449,8 +477,18 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
         candidate.workRoomId = r.id;
         continue;
       }
-      // No fitting resident → spawn off-tower with a fitting archetype.
-      const personSeed = (hashStr(r.id) ^ state.seed ^ (i * 0x85ebca6b) ^ (tick + 1)) >>> 0;
+      // No fitting resident → maybe spawn off-tower. Probabilistic so the
+      // position can stay open for a sim-hour or two before a recruit shows
+      // up — gives the player time to add condos / lure a fitting resident,
+      // who will get the job first on the next sync (residents are checked
+      // before off-tower fallback). Average fill time at p=0.6 is ≈ 1.7 syncs.
+      const slotSeed = (hashStr(r.id) ^ state.seed ^ (i * 0x85ebca6b) ^ (tick + 1)) >>> 0;
+      const slotRng = mulberry32(slotSeed);
+      if (slotRng() >= OFF_TOWER_SPAWN_RATE) {
+        // Slot stays open this sync — the next sync will roll again.
+        continue;
+      }
+      const personSeed = (slotSeed ^ 0x517cc1b7) >>> 0;
       const rng = mulberry32(personSeed);
       let label: string;
       let color: number;
@@ -553,6 +591,11 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
             person: p,
             reason: pickMoveOutReason(result),
           });
+          // Lock the slot empty for VACATED_COOLDOWN_TICKS — the player
+          // doesn't get an instant replacement; they lose this rent until
+          // the cooldown expires (or they fix the underlying happiness
+          // problem and the new tenant is happier).
+          if (p.homeRoomId) cooldowns[p.homeRoomId] = tick;
           continue; // drop this person from the tower
         }
       }
@@ -603,6 +646,92 @@ export function totalGuests(persons: Person[]): number {
 }
 export function totalEmployees(persons: Person[]): number {
   return persons.filter((p) => p.role === "employee").length;
+}
+
+/**
+ * Vacancy state for a single room. Used by RoomDetail and the in-canvas
+ * room-overlay layer to surface where the player has empty apartments
+ * (cooldown after move-out) or unstaffed workplaces (spawn-rate gap).
+ *
+ * `kind` distinguishes the slot category so the UI can pick the right
+ * label/icon ("💤 leer" vs "🪧 sucht Mitarbeiter:in").
+ */
+export interface RoomVacancyInfo {
+  kind: "residence" | "workplace" | "none";
+  /** Target slots from the deterministic per-room seed (e.g. 3 for a 3-bed condo). */
+  target: number;
+  /** Currently occupied slots. */
+  current: number;
+  /** Open slots = target - current. 0 means the room is fully filled. */
+  open: number;
+  /** Sim-ticks remaining on a move-out cooldown (only set for residences). */
+  cooldownTicksLeft: number;
+}
+
+/**
+ * Per-room target for residence slots — mirrors the deterministic seed used
+ * inside `syncPersons`, so the UI sees the same target the spawner does.
+ */
+function residenceTarget(room: PlacedRoom, seed: number): number {
+  const cap = residentsPerRoom(room.kind);
+  if (cap.max === 0) return 0;
+  const seedRng = mulberry32(hashStr(room.id) ^ seed ^ 0xa1b2c3);
+  return cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
+}
+
+function workplaceTarget(room: PlacedRoom, seed: number): number {
+  const cap = employeesPerRoom(room.kind);
+  if (cap.max === 0) return 0;
+  const seedRng = mulberry32(hashStr(room.id) ^ seed ^ 0xc3d4e5);
+  return cap.min + Math.floor(seedRng() * (cap.max - cap.min + 1));
+}
+
+/**
+ * Compute the vacancy state of a single room. Returns `kind: "none"` for
+ * rooms that aren't residences or workplaces (lobbies, elevators, ...).
+ */
+export function roomVacancy(
+  room: PlacedRoom,
+  state: GameState,
+): RoomVacancyInfo {
+  const persons = state.persons ?? [];
+  const cooldowns = state.vacatedRoomCooldowns ?? {};
+  // Residence?
+  if (residentsPerRoom(room.kind).max > 0) {
+    const target = residenceTarget(room, state.seed);
+    const current = persons.filter(
+      (p) =>
+        p.homeRoomId === room.id &&
+        (p.role === "resident" || p.role === "guest"),
+    ).length;
+    const cooldownTick = cooldowns[room.id];
+    const cooldownTicksLeft =
+      cooldownTick !== undefined
+        ? Math.max(0, VACATED_COOLDOWN_TICKS - (state.tick - cooldownTick))
+        : 0;
+    return {
+      kind: "residence",
+      target,
+      current,
+      open: Math.max(0, target - current),
+      cooldownTicksLeft,
+    };
+  }
+  // Workplace?
+  if (employeesPerRoom(room.kind).max > 0) {
+    const target = workplaceTarget(room, state.seed);
+    const current = persons.filter(
+      (p) => p.workRoomId === room.id && p.role === "employee",
+    ).length;
+    return {
+      kind: "workplace",
+      target,
+      current,
+      open: Math.max(0, target - current),
+      cooldownTicksLeft: 0,
+    };
+  }
+  return { kind: "none", target: 0, current: 0, open: 0, cooldownTicksLeft: 0 };
 }
 
 /**

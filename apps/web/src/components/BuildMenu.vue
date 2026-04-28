@@ -38,7 +38,14 @@ function nodeUnlockingRoom(kind: RoomKind): { id: string; title: string } | null
 const STORAGE_KEY = "vibescraper:build-menu-collapsed";
 const collapsed = ref<boolean>(false);
 try {
-  collapsed.value = localStorage.getItem(STORAGE_KEY) === "1";
+  const stored = localStorage.getItem(STORAGE_KEY);
+  if (stored !== null) collapsed.value = stored === "1";
+  // First load on a narrow viewport: start collapsed so the rail doesn't eat
+  // half the screen. Persisted right away so the choice is remembered.
+  else if (window.innerWidth < 900) {
+    collapsed.value = true;
+    localStorage.setItem(STORAGE_KEY, "1");
+  }
 } catch {
   /* storage unavailable */
 }

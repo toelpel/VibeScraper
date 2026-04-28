@@ -155,7 +155,7 @@ export function computeDemand(state: GameState): DemandItem[] {
     if (RES_KINDS.includes(r.kind)) continue;
     if (r.kind === "lobby" || r.kind === "stairs" || r.kind === "elevator-shaft") continue;
     const occ = roomOccupancy(r, state.tick, state.stars);
-    if (occ.fill >= 0.85) {
+    if (occ.fill >= 0.92) {
       out.push({
         id: `overcrowded-${r.id}`,
         kind: "overcrowded-room",

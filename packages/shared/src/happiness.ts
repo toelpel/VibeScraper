@@ -300,8 +300,36 @@ export function computeHappiness(
     reasons.push(`Wunsch erfüllt: ${wishLabel(person.wish)}`);
   }
 
+  // 9) Worklessness — a resident with no job in the tower drifts unhappy.
+  // Exempts retirees (Rentner:in *enjoy* not having a job) and anyone whose
+  // archetype is creatively coded as not employment-driven. Without this
+  // penalty the player has no reason to build offices/cafés once condos
+  // exist; with it, a fresh resident really needs a workplace.
+  if (isJobSeeker(person)) {
+    score -= WORKLESS_PENALTY;
+    reasons.push("Sucht einen Job");
+  }
+
   return { score: clamp(Math.round(score), HAPPINESS_MIN, HAPPINESS_MAX), reasons };
 }
+
+/**
+ * Whether this person is a "job seeker" — a resident who would feel happier
+ * if they had work in the tower. Retirees are exempt by archetype.
+ */
+function isJobSeeker(person: Person): boolean {
+  if (person.role !== "resident") return false;
+  if (person.workRoomId !== null) return false;
+  if (WORKLESS_EXEMPT_ARCHETYPES.has(person.archetype)) return false;
+  return true;
+}
+
+const WORKLESS_PENALTY = 8;
+
+/** Archetypes that don't expect a job — retirees etc. */
+const WORKLESS_EXEMPT_ARCHETYPES: ReadonlySet<string> = new Set([
+  "Rentner:in",
+]);
 
 /**
  * Sum of all tech-tree happiness bonuses applicable to this person, derived
@@ -337,7 +365,8 @@ export type HappinessFactorKind =
   | "pet"
   | "friend"
   | "tech"
-  | "wish";
+  | "wish"
+  | "workless";
 
 export interface HappinessFactor {
   kind: HappinessFactorKind;
@@ -480,6 +509,17 @@ export function computeHappinessReport(
     });
   }
 
+  // 7b) Worklessness penalty (residents who'd benefit from a job)
+  if (isJobSeeker(person)) {
+    score -= WORKLESS_PENALTY;
+    factors.push({
+      kind: "workless",
+      label: "Arbeitslos",
+      delta: -WORKLESS_PENALTY,
+      detail: `Sucht einen Job für ${person.archetype}`,
+    });
+  }
+
   // 8) Wish — show always so the player can see *which* unfulfilled wish
   // would lift this person if granted.
   if (person.wish) {
@@ -553,6 +593,7 @@ export function pickMoveOutReason(result: HappinessResult): string {
     if (r.startsWith("Pendelzeit")) return "Pendelzeit zu lang";
     if (r.startsWith("Unpassend")) return "Vibe passt nicht";
     if (r.startsWith("Etage")) return "Etage zu voll";
+    if (r.startsWith("Sucht einen Job")) return "Keinen Job gefunden";
     if (r.startsWith("Keine Annehmlichkeiten")) return "Zu wenige Annehmlichkeiten";
   }
   return "Unzufrieden";

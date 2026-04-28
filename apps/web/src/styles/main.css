@@ -423,9 +423,15 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   font-size: 15px;
 }
 .save-card__stars {
-  color: var(--c-accent);
   letter-spacing: 0.08em;
   font-size: 13px;
+}
+.save-card__star--on {
+  color: var(--c-accent);
+  text-shadow: 0 0 6px rgba(245, 196, 81, 0.55);
+}
+.save-card__star--off {
+  color: rgba(255, 255, 255, 0.18);
 }
 .save-card__meta {
   font-size: 12px;
@@ -1444,3 +1450,139 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   from { opacity: 0; transform: translate(-50%, 8px); }
   to   { opacity: 1; transform: translate(-50%, 0); }
 }
+
+/* ---------- Mobile / narrow-viewport polish (Phase 1) ----------
+   Targeted fixes so the start screen and the in-game StatusBar don't
+   overflow on phone viewports. The full HUD redesign (bottom-tab bar,
+   collapsible panels, etc.) is a separate Phase 2 task — these rules
+   only stop the bleeding so the game is testable on mobile.
+
+   Breakpoints:
+     ≤ 900 px  — phones in landscape and narrow tablets
+     ≤ 600 px  — phones in portrait                                          */
+
+@media (max-width: 900px) {
+  :root {
+    /* Less dead space around chrome on small screens. */
+    --edge: 8px;
+    /* Lighter rail so the canvas has room to breathe. The B-key and the
+       rail's chevron still expand it on demand. */
+    --rail-w: 184px;
+  }
+
+  /* Start-screen logo: tighten letter-spacing so VIBESCRAPER fits at the
+     clamp() floor of 44px without wrapping or clipping. */
+  .start__logo h1 {
+    letter-spacing: 0.08em;
+    font-size: clamp(36px, 11vw, 72px);
+  }
+  .start__logo .start__sub {
+    letter-spacing: 0.28em;
+  }
+  .start { padding: 16px; }
+  .start__menu {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 12px;
+    gap: 10px;
+    max-width: calc(100vw - 24px);
+  }
+  .menu-btn {
+    min-width: 0;
+    flex: 1 1 240px;
+    max-width: 100%;
+    padding: 14px 18px;
+    font-size: 14px;
+  }
+
+  /* StatusBar: drop the redundant title (visible in browser tab + start
+     screen anyway), drop dividers, and shrink stats. Tech + menu buttons
+     also lose their text labels — icons remain. */
+  .status-bar { padding: 4px; gap: 0; }
+  .status-bar__brand { padding: 4px 8px; }
+  .status-bar__title { display: none; }
+  .status-bar__divider { display: none; }
+  .status-bar__stat { padding: 4px 8px; }
+  .status-bar__stat small { font-size: 8px; letter-spacing: 0.12em; }
+  .status-bar__stat strong { font-size: 12px; }
+  .status-bar__tech-label,
+  .status-bar__menu-label { display: none; }
+  .status-bar__tech,
+  .status-bar__menu { padding: 0 8px; }
+
+  /* PulseBar (Menschen / Charakter / Pendelzeit) is a vital signs strip
+     under the clock — on mobile we want it but compacter. */
+  .pulse-bar { font-size: 10px !important; padding: 4px 8px !important; }
+
+  /* Build-menu compact widths when expanded — even when the rail is open
+     it shouldn't eat half the screen. */
+  .build-menu { width: 184px; padding: 10px 8px; }
+  .build-menu__grid { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .build-tile { padding: 4px 2px 3px; }
+  .build-tile__icon { font-size: 18px; }
+  .build-tile__cost { font-size: 9px; }
+
+  /* News ticker: cap width so it doesn't push toward the bottom-right stack. */
+  .news-ticker { max-width: calc(100vw - 220px); }
+
+  /* PulseBar: smaller cells so the strip fits under the clock without
+     spilling past the viewport. The bars and labels stay readable. */
+  .pulse-bar { padding: 6px 2px !important; }
+  .pulse-bar__cell { min-width: 0 !important; padding: 2px 8px !important; }
+  .pulse-bar__row { gap: 6px !important; }
+  .pulse-bar__label { font-size: 8px !important; letter-spacing: 0.12em !important; }
+  .pulse-bar__value { font-size: 11px !important; }
+  .pulse-bar__value--vibe { font-size: 11px !important; }
+  .pulse-bar__grade { display: none; }
+
+  /* VisualOptionsHud: hide labels (icons + tooltips remain). 8 icon-only
+     buttons fit well under 400 px. */
+  .visual-opts__label { display: none !important; }
+  .visual-opts__btn { padding: 6px 8px !important; }
+  .visual-opts { gap: 0 !important; padding: 4px !important; }
+}
+
+@media (max-width: 600px) {
+  /* StatusBar in portrait: stack stats vertically inside one slim chip
+     so the bar never wider than ~250 px. */
+  .status-bar { flex-direction: column; align-items: flex-start; }
+  .status-bar__brand,
+  .status-bar__stat,
+  .status-bar__tech,
+  .status-bar__menu {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .status-bar__stat {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  /* News ticker stays bottom-left but shrinks aggressively. */
+  .news-ticker { max-width: calc(100vw - 200px); }
+  .news-ticker__item { font-size: 11px; padding: 6px 9px; }
+
+  /* VisualOptionsHud: in portrait the bottom strip would still spill past
+     the viewport with 8 icon-only buttons + dividers. Cap the row width
+     and let it wrap to a second line so every toggle stays reachable. */
+  .visual-opts {
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px !important;
+  }
+
+  /* PulseBar: in portrait one cell would still push the chip wider than
+     the viewport. Drop the dividers and let the cells flex-wrap. */
+  .pulse-bar { flex-wrap: wrap; max-width: calc(100vw - 16px); }
+  .pulse-bar__divider { display: none; }
+
+  /* Toast banner: keep readable but narrower. */
+  .toast { left: 8px; right: 8px; transform: none; max-width: none; }
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+}
+

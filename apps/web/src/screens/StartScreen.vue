@@ -2,9 +2,11 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import MenuAudioToggle from "../components/MenuAudioToggle.vue";
 import NewTowerDialog from "../components/NewTowerDialog.vue";
+import RecoverDialog from "../components/RecoverDialog.vue";
+import RecoveryCodeDialog from "../components/RecoveryCodeDialog.vue";
 import SavesPanel from "../components/SavesPanel.vue";
 import StartScreenBg from "../components/StartScreenBg.vue";
-import { api } from "../lib/api.js";
+import { api, ApiError } from "../lib/api.js";
 import { useAudioStore } from "../stores/audio.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
@@ -42,6 +44,10 @@ onUnmounted(() => {
 
 const showSaves = ref(false);
 const showNewTower = ref(false);
+const showRecover = ref(false);
+const recoveryCode = ref<string | null>(null);
+/** Pending entry-into-game once the user has dismissed the recovery dialog. */
+let pendingEnter: { id: number; name: string } | null = null;
 const toast = ref<string | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -49,6 +55,26 @@ function say(msg: string) {
   toast.value = msg;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (toast.value = null), 2600);
+}
+
+/**
+ * Try to mint a recovery code for the current player. Silent when the player
+ * is already registered (409) — we never resurface the code after the first
+ * showing because we only have its hash. Surfaced inline as a modal because
+ * losing the only copy of localStorage means losing the tower.
+ */
+async function maybeOfferRecoveryCode() {
+  try {
+    const me = await api.player.me();
+    if (me.hasRecoveryCode) return;
+    const res = await api.player.register();
+    recoveryCode.value = res.recoveryCode;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) return;
+    // Non-fatal — the player can still play; the code can be regenerated
+    // later via a future settings panel. We just log and move on.
+    console.warn("recovery code registration failed:", e);
+  }
 }
 
 async function createTower(name: string, seed: number) {
@@ -61,10 +87,37 @@ async function createTower(name: string, seed: number) {
     // existing save (loadSave) intentionally does NOT trigger this so a
     // veteran isn't bothered when continuing their main tower.
     ui.tutorialReset();
-    session.enterGame(res.id, name);
     showNewTower.value = false;
+    // Defer entering the game until the player has dismissed the recovery
+    // dialog (if any) — the StartScreen needs to stay mounted while the
+    // modal is open since it owns the modal.
+    await maybeOfferRecoveryCode();
+    if (recoveryCode.value) {
+      pendingEnter = { id: res.id, name };
+    } else {
+      session.enterGame(res.id, name);
+    }
   } catch (e) {
     say(e instanceof Error ? e.message : "Fehler beim Erstellen");
+  }
+}
+
+function dismissRecoveryDialog() {
+  recoveryCode.value = null;
+  if (pendingEnter) {
+    session.enterGame(pendingEnter.id, pendingEnter.name);
+    pendingEnter = null;
+  }
+}
+
+async function onRecovered(_playerId: string) {
+  showRecover.value = false;
+  say("Willkommen zurück — Türme übernommen.");
+  // Refresh the saves list against the new identity so the panel doesn't
+  // show the empty state from the previous browser-local UUID.
+  if (showSaves.value) {
+    const { useSavesStore } = await import("../stores/saves.js");
+    await useSavesStore().refresh();
   }
 }
 
@@ -76,7 +129,7 @@ async function loadSave(id: number, name: string) {
     // doesn't pop the moment the player returns to a finished tower. They
     // can still throw a fresh wedding from the cathedral to see it again.
     ui.resetEndgameAck();
-    session.enterGame(id, name);
+    session.enterGame(id, name, full.etag ?? null);
     showSaves.value = false;
   } catch (e) {
     say(e instanceof Error ? e.message : "Fehler beim Laden");
@@ -132,6 +185,10 @@ function onImport() {
         Import
         <small>JSON-Save laden</small>
       </button>
+      <button class="menu-btn" @click="showRecover = true">
+        Code eingeben
+        <small>Türme von anderem Gerät</small>
+      </button>
     </nav>
 
     <div class="start__version">v0.0.1 · phase 0</div>
@@ -147,6 +204,18 @@ function onImport() {
       v-if="showNewTower"
       @close="showNewTower = false"
       @create="createTower"
+    />
+
+    <RecoverDialog
+      v-if="showRecover"
+      @close="showRecover = false"
+      @recovered="onRecovered"
+    />
+
+    <RecoveryCodeDialog
+      v-if="recoveryCode"
+      :code="recoveryCode"
+      @close="dismissRecoveryDialog"
     />
 
     <div v-if="toast" class="toast">{{ toast }}</div>

@@ -28,7 +28,7 @@ import DemandHud from "../components/DemandHud.vue";
 import { useAudioStore } from "../stores/audio.js";
 import { usePhotoStore } from "../stores/photo.js";
 import { useUiStore } from "../stores/ui.js";
-import { api } from "../lib/api.js";
+import { api, ConflictError } from "../lib/api.js";
 import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
@@ -194,11 +194,52 @@ onMounted(() => {
   window.addEventListener("pointerdown", startAudioOnce, { once: true });
   window.addEventListener("keydown", startAudioOnce, { once: true });
   autosaveTimer = setInterval(() => {
-    if (session.activeSaveId != null) {
-      void api.updateSave(session.activeSaveId, game.state).catch(() => {});
-    }
+    void runAutosave();
   }, 20_000);
 });
+
+/**
+ * Cheap dirty-check signature. The autosave loop skips the network round-trip
+ * entirely when this hasn't changed since the last successful write —
+ * `tick + cash + rooms.length + persons.length + events.length` covers every
+ * meaningful state mutation (placement, demolition, sim progress, move-ins,
+ * events) without needing to JSON-stringify the whole tree.
+ */
+function autosaveSignature(): string {
+  const s = game.state;
+  return `${s.tick}|${s.cash}|${s.rooms.length}|${(s.persons ?? []).length}|${(s.events ?? []).length}|${(s.unlockedNodes ?? []).length}|${(s.completedQuests ?? []).length}`;
+}
+
+let lastSavedSignature = "";
+
+async function runAutosave() {
+  if (session.activeSaveId == null) return;
+  if (session.saveConflict) return; // wait for the user to resolve
+  const sig = autosaveSignature();
+  if (sig === lastSavedSignature) return;
+  try {
+    const res = await api.updateSave(session.activeSaveId, game.state, {
+      etag: session.activeSaveEtag,
+    });
+    session.setEtag(res.etag ?? null);
+    lastSavedSignature = sig;
+  } catch (e) {
+    if (e instanceof ConflictError) {
+      session.markConflict();
+      toasts.push(
+        {
+          kind: "warn",
+          title: "Save-Konflikt",
+          message: "Ein anderer Tab hat zwischenzeitlich gespeichert. Auto-Save pausiert — entscheide im Menü.",
+          icon: "⚠",
+        },
+        9000,
+      );
+    }
+    // Other errors (network blip, 5xx) — silently retry next tick. The
+    // next signature change will reattempt on its own.
+  }
+}
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onGlobalKey);

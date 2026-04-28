@@ -29,10 +29,10 @@ const CAPACITY: Record<RoomKind, number> = {
   shop: 15,
   housekeeping: 4,
   security: 3,
-  cinema: 80,
-  "party-hall": 100,
+  cinema: 55,
+  "party-hall": 70,
   metro: 60,
-  cathedral: 120,
+  cathedral: 80,
   stairs: 2,
   "elevator-shaft": 6,
   "rooftop-garden": 20,
@@ -41,7 +41,7 @@ const CAPACITY: Record<RoomKind, number> = {
   "ev-charger": 8,
   warehouse: 6,
   gym: 22,
-  cafe: 18,
+  cafe: 22,
   library: 16,
   clinic: 12,
   "rooftop-bar": 36,
@@ -71,7 +71,11 @@ export function roomOccupancy(room: PlacedRoom, tick: number, stars: number): Ro
   const seed = hashSeed(room.id);
   const phaseOffset = (seed % 360) * (Math.PI / 180);
   const wave = 0.5 + 0.5 * Math.sin((minutes / (24 * 60)) * Math.PI * 2 + phaseOffset);
-  const base = active ? 0.35 + wave * 0.55 : 0.05 + wave * 0.1;
+  // Peak fill ~0.62 at 1★ (was 0.90). Avoids the early-game effect where a
+  // few cafés/cinemas alone reported "100+ people in tower" via inflated
+  // anonymous-visitor counts, and stops most rooms from constantly tripping
+  // the demand-hud "platzt" overcrowded warning at every peak hour.
+  const base = active ? 0.22 + wave * 0.40 : 0.04 + wave * 0.08;
   const starBonus = 1 + (stars - 1) * 0.08;
   const fill = Math.max(0, Math.min(1, base * starBonus));
   return { roomId: room.id, fill, people: Math.round(fill * cap) };

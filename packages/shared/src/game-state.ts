@@ -52,6 +52,15 @@ export interface GameState {
   events?: WorldEvent[];
   /** IDs of quests the player has completed (and banked the reward for). */
   completedQuests?: string[];
+  /**
+   * IDs of quests the player has already encountered in the catalog. New
+   * quests added to {@link QUESTS} after a save was created are NOT in here
+   * — on first eval they get pushed in, and if their condition happens to
+   * already be satisfied, they're silently grandfathered into
+   * {@link completedQuests} without payout or toast. Prevents post-update
+   * reward floods when the catalog grows. Added in schema v6.
+   */
+  seenQuests?: string[];
   /** Persistent named-tenant population — added in schema v2. */
   persons?: Person[];
   /** Spendable tech-tree currency — added in schema v3. */
@@ -78,10 +87,28 @@ export interface GameState {
    * see {@link MEMORY_CAP}. Added in schema v5.
    */
   memories?: MemoryEntry[];
+  /**
+   * Map roomId → sim-tick at which a resident moved out. The room's residence
+   * slot is held empty for {@link VACATED_COOLDOWN_TICKS} before a fresh
+   * tenant is allowed to spawn. Turns a chronically unhappy move-out into a
+   * *real* loss of rent rather than a free instant respawn — the player has
+   * time to actually fix the underlying problem.
+   *
+   * Optional / additive — older saves migrate transparently with `{}`.
+   */
+  vacatedRoomCooldowns?: Record<string, number>;
 }
 
 /** Soft cap on `state.memories` — the oldest non-pinned entry is dropped. */
 export const MEMORY_CAP = 24;
+
+/**
+ * After a resident moves out of unhappiness, this many sim-ticks must pass
+ * before that room can host a new tenant. Tuned so the player gets ~3 sim-
+ * days of "empty apartment, no rent" to react — long enough to feel like a
+ * loss, short enough that the tower self-heals once the cause is removed.
+ */
+export const VACATED_COOLDOWN_TICKS = 3 * 1440;
 
 /**
  * New towers open on a fresh spring morning rather than at the year's
@@ -96,7 +123,7 @@ export const NEW_TOWER_START_TICK = 7 * 24 * 60;
 
 export function createInitialState(seed: number = Date.now()): GameState {
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     seed,
     tick: NEW_TOWER_START_TICK,
     stars: 1,
@@ -106,6 +133,10 @@ export function createInitialState(seed: number = Date.now()): GameState {
     ],
     events: [],
     completedQuests: [],
+    // A fresh tower hasn't seen any quests yet — `evaluateQuests` will
+    // populate this on first run. Nothing to grandfather since the lobby
+    // alone meets no quest condition.
+    seenQuests: [],
     persons: [],
     techPoints: STARTING_TECH_POINTS,
     unlockedNodes: [],

@@ -63,8 +63,11 @@ export interface StreetLifeLayer {
   destroy: () => void;
 }
 
-const MAX_WALKERS = 7;
-const MAX_VEHICLES = 3;
+// Crowd density tuned to feel "city alive" without overwhelming the canvas.
+// Reduced from 7 walkers + 3 cars after playtest feedback that the street
+// looked too busy compared to the meditative pace of the tower interior.
+const MAX_WALKERS = 5;
+const MAX_VEHICLES = 2;
 
 /**
  * Coordinate system: floor 0's slab line is at world y=0; positive y extends
