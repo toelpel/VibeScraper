@@ -31,40 +31,40 @@ export interface RoomEconomy {
  *   - Cathedral has 0 rent because it's purely a star goal (5★ win).
  */
 export const ROOM_ECONOMY: Record<RoomKind, RoomEconomy> = {
-  // 2026-04 Option-1 balance pass: rents lifted ~+40% across the board.
-  // Per-real-minute income at 1× felt glacial — players ran the sim
-  // permanently at 9× to keep up. Maintenance kept flat so the buff shows
-  // up directly in net income. Office/condo ratio preserved: condo wins
-  // raw daily net (24/7 + no weekend hit) but office wins cost-adjusted
-  // ROI (half the build cost), so the residential-vs-workplace tension
-  // stays meaningful instead of collapsing into "build only condos".
+  // 2026-04 second-pass: the +40% Option-1 buff was too generous — money
+  // piled up faster than the player could spend it. Walked back ~32% from
+  // the buffed values, which lands us roughly at the pre-buff baseline
+  // (a touch below for some kinds, a touch above for others). The
+  // structural office/condo ratio stays intact: condo wins raw daily net
+  // via 24/7 + no weekend hit, office wins cost-adjusted ROI thanks to
+  // half the build cost.
   lobby: { rent: 0, maintenance: 1, activeHours: [0, 24] },
-  office: { rent: 22, maintenance: 3, activeHours: [8, 19], weekendMul: 0.25 },
-  condo: { rent: 15, maintenance: 2, activeHours: [0, 24] },
-  hotel: { rent: 27, maintenance: 4, activeHours: [18, 30], weekendMul: 1.4 },
-  restaurant: { rent: 70, maintenance: 8, activeHours: [11, 23], weekendMul: 1.35 },
-  shop: { rent: 31, maintenance: 4, activeHours: [9, 21], weekendMul: 1.2 },
+  office: { rent: 15, maintenance: 3, activeHours: [8, 19], weekendMul: 0.25 },
+  condo: { rent: 10, maintenance: 2, activeHours: [0, 24] },
+  hotel: { rent: 18, maintenance: 4, activeHours: [18, 30], weekendMul: 1.4 },
+  restaurant: { rent: 48, maintenance: 8, activeHours: [11, 23], weekendMul: 1.35 },
+  shop: { rent: 21, maintenance: 4, activeHours: [9, 21], weekendMul: 1.2 },
   housekeeping: { rent: 0, maintenance: 5, activeHours: [6, 22] },
   security: { rent: 0, maintenance: 5, activeHours: [0, 24] },
-  cinema: { rent: 133, maintenance: 18, activeHours: [13, 24], weekendMul: 1.5 },
-  "party-hall": { rent: 196, maintenance: 22, activeHours: [18, 30], weekendMul: 1.7 },
-  metro: { rent: 45, maintenance: 10, activeHours: [5, 24], weekendMul: 0.8 },
+  cinema: { rent: 90, maintenance: 18, activeHours: [13, 24], weekendMul: 1.5 },
+  "party-hall": { rent: 133, maintenance: 22, activeHours: [18, 30], weekendMul: 1.7 },
+  metro: { rent: 31, maintenance: 10, activeHours: [5, 24], weekendMul: 0.8 },
   cathedral: { rent: 0, maintenance: 25, activeHours: [0, 24] },
   stairs: { rent: 0, maintenance: 0.2, activeHours: [0, 24] },
   "elevator-shaft": { rent: 0, maintenance: 1, activeHours: [0, 24] },
-  "rooftop-garden": { rent: 22, maintenance: 3, activeHours: [6, 22], weekendMul: 1.3 },
-  coworking: { rent: 25, maintenance: 4, activeHours: [8, 20], weekendMul: 0.7 },
-  "data-center": { rent: 59, maintenance: 12, activeHours: [0, 24] },
-  "ev-charger": { rent: 10, maintenance: 1, activeHours: [0, 24], weekendMul: 1.15 },
-  warehouse: { rent: 11, maintenance: 2, activeHours: [0, 24], weekendMul: 0.6 },
-  gym: { rent: 39, maintenance: 6, activeHours: [6, 23], weekendMul: 1.25 },
-  cafe: { rent: 33, maintenance: 4, activeHours: [7, 19], weekendMul: 1.15 },
-  library: { rent: 20, maintenance: 4, activeHours: [9, 21], weekendMul: 1.1 },
-  clinic: { rent: 39, maintenance: 6, activeHours: [8, 20], weekendMul: 0.4 },
-  "rooftop-bar": { rent: 109, maintenance: 14, activeHours: [17, 30], weekendMul: 1.55 },
-  "yoga-studio": { rent: 31, maintenance: 4, activeHours: [6, 22], weekendMul: 1.3 },
-  "podcast-studio": { rent: 45, maintenance: 5, activeHours: [9, 23], weekendMul: 0.85 },
-  "art-gallery": { rent: 50, maintenance: 7, activeHours: [10, 21], weekendMul: 1.25 },
+  "rooftop-garden": { rent: 15, maintenance: 3, activeHours: [6, 22], weekendMul: 1.3 },
+  coworking: { rent: 17, maintenance: 4, activeHours: [8, 20], weekendMul: 0.7 },
+  "data-center": { rent: 40, maintenance: 12, activeHours: [0, 24] },
+  "ev-charger": { rent: 7, maintenance: 1, activeHours: [0, 24], weekendMul: 1.15 },
+  warehouse: { rent: 7, maintenance: 2, activeHours: [0, 24], weekendMul: 0.6 },
+  gym: { rent: 27, maintenance: 6, activeHours: [6, 23], weekendMul: 1.25 },
+  cafe: { rent: 22, maintenance: 4, activeHours: [7, 19], weekendMul: 1.15 },
+  library: { rent: 14, maintenance: 4, activeHours: [9, 21], weekendMul: 1.1 },
+  clinic: { rent: 27, maintenance: 6, activeHours: [8, 20], weekendMul: 0.4 },
+  "rooftop-bar": { rent: 74, maintenance: 14, activeHours: [17, 30], weekendMul: 1.55 },
+  "yoga-studio": { rent: 21, maintenance: 4, activeHours: [6, 22], weekendMul: 1.3 },
+  "podcast-studio": { rent: 31, maintenance: 5, activeHours: [9, 23], weekendMul: 0.85 },
+  "art-gallery": { rent: 34, maintenance: 7, activeHours: [10, 21], weekendMul: 1.25 },
 };
 
 /**

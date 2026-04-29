@@ -16,7 +16,7 @@ import {
   type TowerStars,
   type Vibe,
 } from "@vibescraper/shared";
-import { Application, BlurFilter, Container, Graphics, Sprite, Text, type FederatedPointerEvent } from "pixi.js";
+import { Application, BlurFilter, Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from "pixi.js";
 import { createEffects, type Effects } from "./effects.js";
 import {
   getCachedDecorTexture,
@@ -2965,9 +2965,17 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       // Force a render pass before extracting so any in-flight ticker work
       // (e.g. just-placed rooms, just-fired effects) is visible in the snap.
       app.renderer.render(app.stage);
+      // Constrain extraction to the visible viewport — `extract.base64` with
+      // just `target: stage` uses the stage's full scene-graph bounds, which
+      // span the entire world container (every floor × every cell). On a
+      // medium tower that allocation can exceed GPU texture limits and
+      // throws "Array buffer allocation failed". The screen rect (in stage-
+      // local coords, since stage has no transform) gives us exactly what
+      // the player sees.
       return await app.renderer.extract.base64({
         target: app.stage,
         format: "png",
+        frame: new Rectangle(0, 0, app.screen.width, app.screen.height),
       });
     },
     placeAtScreen: (clientX: number, clientY: number): boolean => {

@@ -873,18 +873,17 @@ export function researchNode(
 
 /**
  * Tech-point reward awarded when a quest of given cash reward is completed.
- * Bands are coarse so the rule is legible. 2026-04 pacing pass: bumped each
- * band by +1 (1→2, 2→3, 3→4, 4→6) — tech-points were too scarce, players
- * would stall for sim-hours waiting for a single quest to unlock the next
- * mid-tier node. The catalog also got more ladder-quests (population,
- * nodes-researched, cash) so there's almost always a "next TP" goal in
- * sight, not just one-shot completions.
+ * Bands are coarse so the rule is legible: small quests pay 1 TP, medium 2,
+ * large 3, huge 4. (Briefly bumped to 2/3/4/6 in 2026-04 to fight perceived
+ * TP scarcity — turned out to be too generous; reverted to original bands.
+ * The new ladder-quests added in that same pass stayed, so the player still
+ * has more "next TP" goals than before, just at the original per-quest rate.)
  */
 export function questTechReward(cashReward: number): number {
-  if (cashReward >= 400_000) return 6;
-  if (cashReward >= 250_000) return 4;
-  if (cashReward >= 150_000) return 3;
-  return 2;
+  if (cashReward >= 400_000) return 4;
+  if (cashReward >= 250_000) return 3;
+  if (cashReward >= 150_000) return 2;
+  return 1;
 }
 
 /**
