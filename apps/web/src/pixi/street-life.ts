@@ -1,5 +1,12 @@
 import { CELL_PX } from "@vibescraper/shared";
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Sprite } from "pixi.js";
+import {
+  getCachedVehicleTexture,
+  getVehicleAssets,
+  hasVehicleAssets,
+  warmVehicleAssets,
+  type VehicleAsset,
+} from "./vehicle-asset-loader.js";
 
 /**
  * Street-life layer — sidewalk pedestrians + a sparse car flow.
@@ -35,14 +42,17 @@ interface Vehicle {
   vx: number;
   /** Lane y-offset; positive lanes drive left→right, negative right→left. */
   laneY: number;
-  /** Body length (px). */
+  /** Body length (px) — matches the asset's intended display width. */
   len: number;
-  body: number;
-  /** Headlight tint — distinguishes taxi (warm gold) from a regular car (white-blue). */
+  /** Asset descriptor; `null` until at least one vehicle PNG has loaded. */
+  asset: VehicleAsset | null;
+  /** Headlight tint for the at-night light cone (sprite has its own bulb baked in). */
   headlight: number;
   taillight: number;
-  /** True for emergency vehicles → blue/red flasher. */
+  /** True for emergency vehicles → blue/red flasher overlay. */
   emergency: boolean;
+  /** Sprite mounted in the vehicles container, or null if the asset isn't loaded yet. */
+  sprite: Sprite | null;
   alive: boolean;
 }
 
@@ -67,7 +77,10 @@ export interface StreetLifeLayer {
 // Reduced from 7 walkers + 3 cars after playtest feedback that the street
 // looked too busy compared to the meditative pace of the tower interior.
 const MAX_WALKERS = 5;
-const MAX_VEHICLES = 2;
+// Bumped from 2 → 4 so both directions are visibly populated. With 50/50
+// direction roll on spawn and 4 simultaneous vehicles, every street scene
+// has at least one going each way ~94% of the time (1 - 2 × 0.5⁴).
+const MAX_VEHICLES = 4;
 
 /**
  * Coordinate system: floor 0's slab line is at world y=0; positive y extends
@@ -91,7 +104,8 @@ const CAR_SPEED_PX_MS = 0.18;          // ~ 1 cell / 180 ms — feels brisk
 
 const PALETTE_BODY = [0xc66a3a, 0x4a7ab0, 0x6a8a3a, 0x9a4070, 0xb86a8a, 0x4a3a6a, 0xc8a85a];
 const PALETTE_HAIR = [0x2a1810, 0x6a4028, 0xa07252, 0xd0a878, 0x8a8a8a];
-const PALETTE_VEHICLE = [0x3a4658, 0x6a3a3a, 0x4a4a4a, 0x2a3a4a, 0x5a4a3a, 0x4a5a3a];
+// Vehicle bodies are now sprite-based (see vehicle-asset-loader.ts), so
+// the procedural color palette is no longer needed.
 
 function pick<T>(arr: readonly T[], r: number): T {
   return arr[Math.floor(r * arr.length) % arr.length]!;
@@ -104,11 +118,19 @@ function rand(): number {
 export function createStreetLife(): StreetLifeLayer {
   const container = new Container();
   const walkersGfx = new Graphics();
-  const vehiclesGfx = new Graphics();
+  // Sprite-based vehicles. Each Vehicle owns one Sprite child here.
+  // Cars facing right use scale.x = 1; cars facing left use scale.x = -1.
+  const vehiclesContainer = new Container();
+  // Cast shadows + cosmetic outlines drawn underneath the sprites.
+  const vehicleShadowsGfx = new Graphics();
   // Headlight cones use additive blend for a real "lamp" feel at night.
   const lightsGfx = new Graphics();
   lightsGfx.blendMode = "add";
-  container.addChild(walkersGfx, vehiclesGfx, lightsGfx);
+  container.addChild(walkersGfx, vehicleShadowsGfx, vehiclesContainer, lightsGfx);
+
+  // Kick off async asset load. While loading, the street will be empty
+  // for ~1 sec on first run (acceptable trade-off vs. mixing graphics+sprites).
+  void warmVehicleAssets();
 
   const walkers: Walker[] = [];
   const vehicles: Vehicle[] = [];
@@ -133,28 +155,82 @@ export function createStreetLife(): StreetLifeLayer {
     };
   }
 
+  /**
+   * Pick a sprite asset for a new vehicle, weighted so common cars dominate
+   * but bus/ambulance still show up occasionally for visual variety.
+   */
+  function pickVehicleAsset(): VehicleAsset | null {
+    const all = getVehicleAssets();
+    if (all.length === 0) return null;
+    // Weight by kind. Sedan/hatchback/sports_car are common; taxi+van are
+    // mid-frequency; bus+ambulance are rare specials. The weight is per-
+    // ASSET, so if we have e.g. 3 sedan variants they'll collectively get
+    // 3× the weight of a single bus asset — which matches reality.
+    const KIND_WEIGHT: Record<VehicleAsset["kind"], number> = {
+      sedan: 5,
+      hatchback: 4,
+      sports_car: 3,
+      taxi: 3,
+      delivery_van: 2,
+      pickup_truck: 2,
+      motorcycle: 2,
+      bus: 1,
+      ambulance: 1,
+      food_truck: 1,
+    };
+    const weighted: VehicleAsset[] = [];
+    for (const a of all) {
+      const w = KIND_WEIGHT[a.kind];
+      for (let i = 0; i < w; i++) weighted.push(a);
+    }
+    return weighted[Math.floor(rand() * weighted.length)] ?? all[0]!;
+  }
+
   function spawnVehicle(viewMinX: number, viewMaxX: number): Vehicle {
     const goingRight = rand() < 0.5;
     const margin = 200;
-    const isEmergency = rand() < 0.05; // 5% chance per spawn
-    const isTaxi = !isEmergency && rand() < 0.18;
-    const len = isEmergency ? 22 : (rand() < 0.2 ? 30 : 18); // bus / car / sedan
+    const asset = pickVehicleAsset();
+    const isEmergency = asset?.kind === "ambulance";
+    const isTaxi = asset?.kind === "taxi";
     return {
       x: goingRight ? viewMinX - margin : viewMaxX + margin,
       vx: (goingRight ? 1 : -1) * (CAR_SPEED_PX_MS * (0.7 + rand() * 0.6)),
-      // Two-lane road, both lanes kept inside the asphalt strip (y ∈ [-4, 0]).
-      // Right-going lane sits 1 px closer to the camera (larger y) than the
-      // left-going lane to suggest depth without leaving the road surface —
-      // the previous ±4 offset shoved the right-going lane down into the
-      // dirt so its wheels rendered below ground.
-      laneY: ROAD_Y + (goingRight ? 1 : -1),
-      len,
-      body: isTaxi ? 0xf5c451 : (isEmergency ? 0xf5f5f0 : pick(PALETTE_VEHICLE, rand())),
+      // Both directions sit on the same asphalt y. The previous ±1 lane
+      // offset was a depth cue that worked for the procedural-graphics
+      // era, but with sprite-rendered cars it became visibly an "left-
+      // going cars float 2 px higher" bug. Keeping a single y eliminates
+      // that asymmetry; depth is implied by car sizes + parallax instead.
+      laneY: ROAD_Y,
+      len: asset?.displayLen ?? 18,
+      asset,
       headlight: isTaxi ? 0xffd079 : 0xfff0c0,
       taillight: isEmergency ? 0xff3a1a : 0xff5a3a,
       emergency: isEmergency,
+      sprite: null,
       alive: true,
     };
+  }
+
+  function ensureVehicleSprite(v: Vehicle): void {
+    if (v.sprite || !v.asset) return;
+    const tex = getCachedVehicleTexture(v.asset.url);
+    if (!tex) return; // Asset still loading — try again next frame.
+    const sp = new Sprite(tex);
+    // Scale so the sprite's display width matches v.len in world px.
+    const scale = v.len / sp.width;
+    sp.scale.set(scale);
+    // Anchor at horizontal center, vertical bottom — places the wheels on
+    // the road surface.
+    sp.anchor.set(0.5, 1);
+    v.sprite = sp;
+    vehiclesContainer.addChild(sp);
+  }
+
+  function disposeVehicleSprite(v: Vehicle): void {
+    if (v.sprite) {
+      v.sprite.destroy();
+      v.sprite = null;
+    }
   }
 
   function update(params: {
@@ -174,7 +250,11 @@ export function createStreetLife(): StreetLifeLayer {
     // Spawning still runs while paused so that loading a save (or pausing
     // mid-game) doesn't show an empty street. The agents just stand frozen.
     while (walkers.length < MAX_WALKERS) walkers.push(spawnWalker(viewMinX, viewMaxX));
-    while (vehicles.length < MAX_VEHICLES) vehicles.push(spawnVehicle(viewMinX, viewMaxX));
+    // Only spawn vehicles once at least one sprite is loaded — avoids the
+    // visible "ghost car" frame between spawn and texture-ready.
+    if (hasVehicleAssets()) {
+      while (vehicles.length < MAX_VEHICLES) vehicles.push(spawnVehicle(viewMinX, viewMaxX));
+    }
 
     // --- Step + cull walkers ---
     for (const w of walkers) {
@@ -197,7 +277,13 @@ export function createStreetLife(): StreetLifeLayer {
         (v.vx < 0 && v.x < viewMinX - margin - 80);
       if (offScreen) v.alive = false;
     }
-    for (let i = vehicles.length - 1; i >= 0; i--) if (!vehicles[i]!.alive) vehicles.splice(i, 1);
+    for (let i = vehicles.length - 1; i >= 0; i--) {
+      const v = vehicles[i]!;
+      if (!v.alive) {
+        disposeVehicleSprite(v);
+        vehicles.splice(i, 1);
+      }
+    }
 
     // --- Render walkers ---
     walkersGfx.clear();
@@ -221,190 +307,49 @@ export function createStreetLife(): StreetLifeLayer {
     }
 
     // --- Render vehicles ---
-    // Side-view silhouette: every car has a low chassis spanning the full
-    // length, a smaller cabin sitting on top, and visible wheels at front
-    // and back. The cabin is shifted toward the REAR of the vehicle so
-    // there is always a visible hood pointing in the direction of travel —
-    // this is the cue that tells the eye "this is a car driving sideways"
-    // instead of "a featureless box facing the camera". Sedans get a
-    // sloped windshield wedge; buses get a long cabin with a row of
-    // windows; emergency vans get a tall boxy cabin with a roof light bar.
-    vehiclesGfx.clear();
+    // Sprite-based: each Vehicle owns a Sprite child of `vehiclesContainer`.
+    // We just set position + horizontal flip per frame. Shadows + headlight
+    // glow + emergency flasher remain Graphics-based (cheap, work great at
+    // any zoom, and don't need to flip with the sprite).
+    vehicleShadowsGfx.clear();
     lightsGfx.clear();
     const nightFactor = Math.max(0, Math.min(1, 1 - dayPhase * 1.3));
     for (const v of vehicles) {
+      ensureVehicleSprite(v); // mount sprite once texture is ready
       const px = v.x;
       const py = v.laneY;
       const halfLen = v.len / 2;
       const goingRight = v.vx > 0;
       const dir = goingRight ? 1 : -1;
-      const isBus = v.len >= 28;
-      const isVan = v.emergency; // emergency = ambulance/police van shape
-      const isAmbulance = v.emergency && v.body === 0xf5f5f0;
 
-      // Wheels — drawn first so the body sits on top and partly covers them.
-      const wheelR = isBus ? 1.7 : 1.4;
-      const wheelInset = isBus ? 5 : 4;
-      const wheelY = py + 5;
-      const wheelFront = goingRight ? px + halfLen - wheelInset : px - halfLen + wheelInset;
-      const wheelRear = goingRight ? px - halfLen + wheelInset : px + halfLen - wheelInset;
-      vehiclesGfx.circle(wheelFront, wheelY, wheelR).fill({ color: 0x0a0a0a });
-      vehiclesGfx.circle(wheelRear, wheelY, wheelR).fill({ color: 0x0a0a0a });
-      vehiclesGfx.circle(wheelFront, wheelY, wheelR * 0.45).fill({ color: 0x4a4a4a });
-      vehiclesGfx.circle(wheelRear, wheelY, wheelR * 0.45).fill({ color: 0x4a4a4a });
-
-      // Chassis — full-length lower body, sits on the wheels.
-      const chassisH = 3.2;
-      const chassisTop = py + 1.6;
-      const chassisBot = chassisTop + chassisH;
-      vehiclesGfx
-        .roundRect(px - halfLen, chassisTop, v.len, chassisH, 0.8)
-        .fill({ color: v.body });
-
-      // Cabin layout — depends on vehicle type. `cabinTop` is recorded so
-      // the headlight cone / emergency flasher can position relative to it.
-      let cabinTop = chassisTop;
-      if (isBus) {
-        // Bus: cabin spans nearly the full length, taller, with a row of
-        // narrow windows that only makes sense in side-view.
-        const cabinW = v.len - 1.2;
-        const cabinX = px - halfLen + 0.6;
-        const cabinH = 4.8;
-        cabinTop = chassisTop - cabinH;
-        vehiclesGfx
-          .roundRect(cabinX, cabinTop, cabinW, cabinH, 1)
-          .fill({ color: v.body });
-        // Windshield (slightly larger, at the front)
-        const wsW = 2.2;
-        const wsX = goingRight ? cabinX + cabinW - wsW - 0.6 : cabinX + 0.6;
-        vehiclesGfx
-          .rect(wsX, cabinTop + 1, wsW, cabinH - 2.2)
-          .fill({ color: 0x8aa8c0, alpha: 0.95 });
-        // Side window strip with pillars between panes.
-        const sideStartX = goingRight ? cabinX + 1 : cabinX + wsW + 1;
-        const sideEndX = goingRight ? cabinX + cabinW - wsW - 1 : cabinX + cabinW - 1;
-        const sideW = sideEndX - sideStartX;
-        if (sideW > 2) {
-          const winCount = 4;
-          const slot = sideW / winCount;
-          for (let i = 0; i < winCount; i++) {
-            vehiclesGfx
-              .rect(sideStartX + i * slot + 0.25, cabinTop + 1.1, Math.max(0.4, slot - 0.55), cabinH - 2.4)
-              .fill({ color: 0x6a8aa0, alpha: 0.9 });
-          }
-        }
-      } else if (isVan) {
-        // Van/ambulance: tall boxy cabin spanning most of the body. Front
-        // windshield is narrow; the cargo area shows a small square window.
-        const cabinW = v.len - 2;
-        const cabinX = px - halfLen + 1;
-        const cabinH = 4.6;
-        cabinTop = chassisTop - cabinH;
-        vehiclesGfx
-          .roundRect(cabinX, cabinTop, cabinW, cabinH, 0.7)
-          .fill({ color: v.body });
-        // Windshield at the front
-        const wsW = 2.4;
-        const wsX = goingRight ? cabinX + cabinW - wsW - 0.6 : cabinX + 0.6;
-        vehiclesGfx
-          .rect(wsX, cabinTop + 1, wsW, 2.2)
-          .fill({ color: 0x6a8aa0, alpha: 0.95 });
-        // Cargo window further back
-        const cwW = 2;
-        const cwX = goingRight ? cabinX + 1 : cabinX + cabinW - 1 - cwW;
-        vehiclesGfx
-          .rect(cwX, cabinTop + 1.2, cwW, 1.8)
-          .fill({ color: 0x6a8aa0, alpha: 0.7 });
-        // Red cross marker on ambulances (only when body is white).
-        if (isAmbulance) {
-          const crX = goingRight ? cabinX + cabinW * 0.45 : cabinX + cabinW * 0.55;
-          vehiclesGfx.rect(crX - 0.4, cabinTop + 1.5, 0.8, 1.8).fill({ color: 0xff3a1a });
-          vehiclesGfx.rect(crX - 1.1, cabinTop + 2.0, 2.2, 0.8).fill({ color: 0xff3a1a });
-        }
-      } else {
-        // Sedan: cabin is ~55% of length, shifted toward the rear so a
-        // visible hood points forward. Sloped windshield (a wedge) plus a
-        // short rear window — that asymmetry is what makes the silhouette
-        // unmistakably side-view.
-        const cabinW = v.len * 0.55;
-        const cabinH = 3.4;
-        const cabinShift = -dir * v.len * 0.12; // shift toward rear
-        const cabinCenter = px + cabinShift;
-        const cabinX = cabinCenter - cabinW / 2;
-        cabinTop = chassisTop - cabinH;
-        // Tapered cabin: front edge slopes inward (windshield slope) more
-        // than the rear edge (slight rake), giving an unmistakable car
-        // profile.
-        const frontSlope = 1.4;
-        const rearSlope = 0.8;
-        const frontTopX = goingRight ? cabinX + cabinW - frontSlope : cabinX + frontSlope;
-        const frontBotX = goingRight ? cabinX + cabinW : cabinX;
-        const rearTopX = goingRight ? cabinX + rearSlope : cabinX + cabinW - rearSlope;
-        const rearBotX = goingRight ? cabinX : cabinX + cabinW;
-        vehiclesGfx
-          .moveTo(rearBotX, chassisTop)
-          .lineTo(rearTopX, cabinTop)
-          .lineTo(frontTopX, cabinTop)
-          .lineTo(frontBotX, chassisTop)
-          .closePath()
-          .fill({ color: v.body });
-        // Side glass — inset from the cabin outline so the body forms a
-        // visible roof and pillars.
-        const glassInsetX = 0.9;
-        const glassTop = cabinTop + 0.7;
-        const glassBot = chassisTop - 0.3;
-        const glassFrontTop = goingRight ? frontTopX - glassInsetX : frontTopX + glassInsetX;
-        const glassFrontBot = goingRight ? frontBotX - glassInsetX - 0.4 : frontBotX + glassInsetX + 0.4;
-        const glassRearTop = goingRight ? rearTopX + glassInsetX : rearTopX - glassInsetX;
-        const glassRearBot = goingRight ? rearBotX + glassInsetX + 0.4 : rearBotX - glassInsetX - 0.4;
-        vehiclesGfx
-          .moveTo(glassRearBot, glassBot)
-          .lineTo(glassRearTop, glassTop)
-          .lineTo(glassFrontTop, glassTop)
-          .lineTo(glassFrontBot, glassBot)
-          .closePath()
-          .fill({ color: 0x6a8aa0, alpha: 0.95 });
-        // B-pillar splitting front and rear glass.
-        const pillarX = cabinCenter - 0.25;
-        vehiclesGfx
-          .rect(pillarX, glassTop, 0.5, glassBot - glassTop)
-          .fill({ color: v.body });
-        // Door handle hint on the chassis.
-        vehiclesGfx
-          .rect(cabinCenter - 1.2, chassisTop + 0.7, 2.4, 0.3)
-          .fill({ color: 0x000000, alpha: 0.35 });
+      // Position + horizontal flip the sprite. Anchor (0.5, 1) puts the
+      // sprite's wheels right on the road surface (py + 6 ≈ kerb top).
+      if (v.sprite) {
+        v.sprite.position.set(px, py + 6);
+        v.sprite.scale.x = (goingRight ? 1 : -1) * (v.len / v.sprite.texture.width);
       }
 
-      // Front bumper / grille darkening at the leading edge — reinforces
-      // direction-of-travel cue.
-      const frontEdgeX = goingRight ? px + halfLen : px - halfLen;
-      vehiclesGfx
-        .rect(frontEdgeX - dir * 1.2 - 0.25, chassisBot - 1.4, 1.2, 1.4)
-        .fill({ color: 0x000000, alpha: 0.32 });
-
-      // Body shadow on the asphalt directly under the car.
-      vehiclesGfx
+      // Soft elliptical drop shadow on the asphalt under the car.
+      vehicleShadowsGfx
         .ellipse(px, py + 6.4, halfLen + 1.2, 0.7)
         .fill({ color: 0x000000, alpha: 0.45 });
 
-      // --- Lights at night ---
-      // Two-stage cone (a brighter near-cone + a softer long throw) plus a
-      // ground-glow puddle on the asphalt where the beam lands. The cone
-      // uses additive blend (lightsGfx.blendMode = "add") so it brightens
-      // whatever it crosses instead of just sitting on top — that's what
-      // sells "the headlights are actually illuminating the road".
+      // --- Headlight cones at night ---
+      // Two-stage cone (bright near-cone + soft long throw) plus a ground-
+      // glow puddle on the asphalt where the beam lands. Additive blend
+      // makes it actually "illuminate" whatever it crosses.
       if (nightFactor > 0.05) {
         const headX = goingRight ? px + halfLen : px - halfLen;
         const tailX = goingRight ? px - halfLen : px + halfLen;
-        const lampY = chassisTop + 1.4; // low-mounted lamps, like real cars
-        // Headlight bulb — a bright core with a soft halo around it.
+        const lampY = py + 4; // approx height of headlights on a car body
+        // Headlight halo
         lightsGfx
           .circle(headX, lampY, 2.2)
           .fill({ color: v.headlight, alpha: 0.28 * nightFactor });
         lightsGfx
           .circle(headX, lampY, 1.0)
-          .fill({ color: v.headlight, alpha: 0.95 * nightFactor });
-        // Long throw: a 38 px soft cone that fades to nothing at the tip.
+          .fill({ color: v.headlight, alpha: 0.85 * nightFactor });
+        // Long-throw beam cone
         const longLen = 38 * dir;
         lightsGfx
           .moveTo(headX, lampY)
@@ -412,7 +357,7 @@ export function createStreetLife(): StreetLifeLayer {
           .lineTo(headX + longLen, lampY + 4.0)
           .closePath()
           .fill({ color: v.headlight, alpha: 0.22 * nightFactor });
-        // Bright near-cone: shorter and stronger, gives the beam a clear core.
+        // Bright near-cone core
         const nearLen = 16 * dir;
         lightsGfx
           .moveTo(headX, lampY)
@@ -420,30 +365,28 @@ export function createStreetLife(): StreetLifeLayer {
           .lineTo(headX + nearLen, lampY + 2.6)
           .closePath()
           .fill({ color: v.headlight, alpha: 0.38 * nightFactor });
-        // Ground-glow puddle — an ellipse on the asphalt where the beam
-        // lands. Sits on chassisBot+1 (just below the wheel line) so it
-        // reads as a lit patch of road, not a floating disc.
+        // Ground puddle where the beam lands
         const puddleX = headX + dir * 14;
         lightsGfx
-          .ellipse(puddleX, chassisBot + 1.2, 12, 1.6)
+          .ellipse(puddleX, py + 6.6, 12, 1.6)
           .fill({ color: v.headlight, alpha: 0.32 * nightFactor });
-        // Taillight bulb + soft red halo.
+        // Taillight halo
         lightsGfx
           .circle(tailX, lampY, 1.8)
           .fill({ color: v.taillight, alpha: 0.30 * nightFactor });
         lightsGfx
           .circle(tailX, lampY, 0.85)
-          .fill({ color: v.taillight, alpha: 0.95 * nightFactor });
+          .fill({ color: v.taillight, alpha: 0.85 * nightFactor });
       }
 
-      // Emergency flasher (always visible, even in daytime). Driven by the
-      // pause-aware `visualClock` so a paused game shows a frozen strobe.
+      // Emergency flasher overlay — always visible, even in daytime.
+      // Driven by the pause-aware `visualClock` so a paused game shows
+      // a frozen strobe.
       if (v.emergency) {
         const t = (visualClock * 0.005) % 1;
         const blueFirst = t < 0.5;
         const flashColor = blueFirst ? 0x4a8cff : 0xff4a4a;
-        // Roof light bar mounted on top of the cabin.
-        const barY = cabinTop - 0.8;
+        const barY = py - 4;
         lightsGfx
           .rect(px - 3.2, barY, 6.4, 0.9)
           .fill({ color: flashColor, alpha: 0.95 });

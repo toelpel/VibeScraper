@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import { CELL_PX, DEMOLITION_REFUND_RATIO, FLOOR_PX, computeVibe, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
+import {
+  CELL_PX,
+  DEMOLITION_REFUND_RATIO,
+  FLOOR_PX,
+  computeTechModifiers,
+  computeVibe,
+  emptyTechModifiers,
+  isEventActive,
+  ROOM_ECONOMY,
+  ROOM_SPECS,
+  type TechModifiers,
+} from "@vibescraper/shared";
 // Used by the MiniStackMap focus watcher below.
 import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useBuildStore } from "../stores/build.js";
@@ -24,6 +35,24 @@ const clock = useClockStore();
 const elevator = useElevatorStore();
 const occupancy = useOccupancyStore();
 let scene: GameScene | null = null;
+
+/**
+ * Tech-mod cache for the elevator getter — `computeTechModifiers` walks
+ * every researched node, which we don't want to repeat 60×/sec. The cache
+ * is keyed on the `unlockedNodes` array reference: the game store
+ * replaces the array whole each time a node is researched, so reference
+ * inequality is the cheapest precise change-signal.
+ */
+let cachedTechMods: TechModifiers = emptyTechModifiers();
+let cachedTechNodesRef: readonly string[] | null = null;
+function getElevatorTechMods(): TechModifiers {
+  const nodes = game.state.unlockedNodes ?? [];
+  if (nodes !== cachedTechNodesRef) {
+    cachedTechNodesRef = nodes;
+    cachedTechMods = computeTechModifiers(nodes);
+  }
+  return cachedTechMods;
+}
 
 function roomAtCell(floor: number, x: number) {
   for (const r of game.state.rooms) {
@@ -118,6 +147,7 @@ onMounted(async () => {
         icon: "🛠️",
       }, 6000);
     },
+    getElevatorMods: getElevatorTechMods,
     onShaftLoadSnapshot: (queueByShaft) => {
       // Feeds the Pendelzeit / commute calc so the HUD chip honestly
       // degrades while a shaft is overloaded right now.

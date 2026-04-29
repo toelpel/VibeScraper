@@ -280,3 +280,45 @@ export function diagnoseRoute(route: ElevatorRoute): string {
       return route.walkCells === 0 ? "Direkt am Arbeitsplatz" : `Selbe Etage · ${route.walkCells} Zellen Lauf`;
   }
 }
+
+/**
+ * Find the contiguous shaft-cell run (`elevator-shaft` rooms at column
+ * `shaftX`) that contains the given floor, and report its span.
+ *
+ * Returns null when the (column, floor) doesn't actually contain a shaft
+ * cell — the caller passed coordinates of a non-shaft room or the room
+ * was just demolished. Used by RoomDetail to label the per-shaft stats
+ * (chain low/high floor, length, expected cab count) so the player can
+ * tell at a glance "this shaft serves 8 floors, with 2 cabs thanks to
+ * Doppelschacht".
+ */
+export function chainStatsForShaftCell(
+  rooms: readonly PlacedRoom[],
+  shaftX: number,
+  shaftFloor: number,
+): { chainLow: number; chainHigh: number; chainLength: number } | null {
+  const floors: number[] = [];
+  for (const r of rooms) {
+    if (r.kind === "elevator-shaft" && r.x === shaftX) floors.push(r.floor);
+  }
+  if (floors.length === 0) return null;
+  floors.sort((a, b) => a - b);
+  let runStart = floors[0]!;
+  let runEnd = floors[0]!;
+  for (let i = 1; i < floors.length; i++) {
+    const f = floors[i]!;
+    if (f === runEnd + 1) {
+      runEnd = f;
+    } else {
+      if (shaftFloor >= runStart && shaftFloor <= runEnd) {
+        return { chainLow: runStart, chainHigh: runEnd, chainLength: runEnd - runStart + 1 };
+      }
+      runStart = f;
+      runEnd = f;
+    }
+  }
+  if (shaftFloor >= runStart && shaftFloor <= runEnd) {
+    return { chainLow: runStart, chainHigh: runEnd, chainLength: runEnd - runStart + 1 };
+  }
+  return null;
+}

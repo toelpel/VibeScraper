@@ -22,6 +22,7 @@ import DemandBar from "../DemandBar.vue";
 import MobileBottomNav from "./MobileBottomNav.vue";
 import MobileBuildSheet from "./MobileBuildSheet.vue";
 import MobileMoreSheet from "./MobileMoreSheet.vue";
+import MobileNotifyStack from "./MobileNotifyStack.vue";
 import MobilePeopleSheet from "./MobilePeopleSheet.vue";
 import MobileQuestsSheet from "./MobileQuestsSheet.vue";
 import MobileTechSheet from "./MobileTechSheet.vue";
@@ -178,6 +179,11 @@ function endDrag() {
   </Transition>
 
   <MobileBottomNav />
+
+  <!-- Right-edge notification stream — replaces the desktop full-card toasts
+       on mobile with collapsing icon-chips. The desktop `<Toasts>` is still
+       in the DOM but its mobile positioning is suppressed via main.css. -->
+  <MobileNotifyStack />
 
   <MobileBuildSheet
     :open="ui.mobileTab === 'build'"

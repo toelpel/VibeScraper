@@ -144,6 +144,9 @@ function effectIcon(e: TechEffect): string {
     case "happiness-bonus": return "❤️";
     case "happiness-tower": return "✨";
     case "pet-rate": return "🐾";
+    case "cab-capacity-bonus": return "👥";
+    case "cab-speed-mul": return "⚡";
+    case "cab-extra": return "🛗";
   }
 }
 
@@ -171,6 +174,14 @@ function effectLabel(e: TechEffect): string {
       const pct = Math.round((e.mul - 1) * 100);
       return `${pct >= 0 ? "+" : ""}${pct}% Haustier-Quote`;
     }
+    case "cab-capacity-bonus":
+      return `+${e.bonus} Plätze pro Aufzug-Kabine`;
+    case "cab-speed-mul": {
+      const pct = Math.round((e.mul - 1) * 100);
+      return `${pct >= 0 ? "+" : ""}${pct}% Kabinen-Geschwindigkeit`;
+    }
+    case "cab-extra":
+      return `+1 Kabine in Schächten ab ${e.minChainLength} Etagen`;
   }
 }
 

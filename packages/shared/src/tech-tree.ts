@@ -85,7 +85,18 @@ export type TechEffect =
   /** Flat happiness bonus tower-wide. */
   | { kind: "happiness-tower"; bonus: number }
   /** Multiplier on the deterministic pet-adoption rate. */
-  | { kind: "pet-rate"; mul: number };
+  | { kind: "pet-rate"; mul: number }
+  /** Adds to the per-cab capacity (base 8 in `packages/shared/src/constants`). */
+  | { kind: "cab-capacity-bonus"; bonus: number }
+  /** Multiplies cab travel speed (1.20 = +20% faster between floors). */
+  | { kind: "cab-speed-mul"; mul: number }
+  /**
+   * Adds an extra elevator cab in any contiguous shaft that reaches at
+   * least `minChainLength` cells. Stacks: each "cab-extra" effect adds
+   * one further cab if its threshold is met. Caller caps total cabs at
+   * 4 for visual readability.
+   */
+  | { kind: "cab-extra"; minChainLength: number };
 
 export interface TechNode {
   id: string;
@@ -405,16 +416,47 @@ export const TECH_NODES: readonly TechNode[] = [
   {
     id: "tech-elev", branch: "tech", tier: 2, icon: "🛗",
     title: "Hochleistungsaufzug",
-    blurb: "Direktantrieb, Magnetschiene: −25% Aufzugskosten.",
+    blurb: "Direktantrieb, Magnetschiene: −25% Aufzugskosten, +2 Plätze pro Kabine.",
     cost: 4, prereqs: ["tech-cowork"],
-    effects: [{ kind: "cost-mul", category: "transport", mul: 0.75 }],
+    effects: [
+      { kind: "cost-mul", category: "transport", mul: 0.75 },
+      { kind: "cab-capacity-bonus", bonus: 2 },
+    ],
   },
   {
     id: "tech-fast-elev", branch: "tech", tier: 3, icon: "⚡",
     title: "Smart-Lift-Routing",
-    blurb: "ML-Routing für Aufzug-Cluster: −20% Wartung Transport.",
+    blurb: "ML-Routing für Aufzug-Cluster: −20% Wartung Transport, +20% Kabinen-Geschwindigkeit.",
     cost: 5, prereqs: ["tech-elev"],
-    effects: [{ kind: "maint-mul", category: "transport", mul: 0.8 }],
+    effects: [
+      { kind: "maint-mul", category: "transport", mul: 0.8 },
+      { kind: "cab-speed-mul", mul: 1.2 },
+    ],
+  },
+  {
+    id: "tech-double-shaft", branch: "tech", tier: 4, icon: "🚪",
+    title: "Doppelschacht",
+    blurb: "Zweite Kabine in Schächten ab 4 Etagen — halbiert die Wartezeit am Berufsverkehr.",
+    cost: 8, prereqs: ["tech-fast-elev"],
+    effects: [{ kind: "cab-extra", minChainLength: 4 }],
+  },
+  {
+    id: "tech-triple-shaft", branch: "tech", tier: 5, icon: "🏢",
+    title: "Drei-Cab-Bündel",
+    blurb: "Dritte Kabine in Schächten ab 8 Etagen — Stoßzeit im Hochhaus läuft flüssig.",
+    cost: 12, prereqs: ["tech-double-shaft"],
+    effects: [{ kind: "cab-extra", minChainLength: 8 }],
+  },
+  {
+    id: "tech-quad-shaft", branch: "tech", tier: 6, icon: "🚄",
+    title: "Express-Bündel",
+    blurb: "Vierte Kabine in Schächten ab 14 Etagen, +2 Plätze, +10% Geschwindigkeit.",
+    cost: 16, prereqs: ["tech-triple-shaft"],
+    effects: [
+      { kind: "cab-extra", minChainLength: 14 },
+      { kind: "cab-capacity-bonus", bonus: 2 },
+      { kind: "cab-speed-mul", mul: 1.1 },
+    ],
   },
   {
     id: "tech-data", branch: "tech", tier: 3, icon: "🖥️",
@@ -649,6 +691,18 @@ export interface TechModifiers {
   happinessTower: number;
   petRateMul: number;
   unlockedRooms: Set<RoomKind>;
+  /** Sum of `cab-capacity-bonus` effects — added to the base cab capacity. */
+  cabCapacityBonus: number;
+  /** Product of `cab-speed-mul` effects — multiplies base cab travel speed. */
+  cabSpeedMul: number;
+  /**
+   * Min-chain-length thresholds from each `cab-extra` effect researched.
+   * Each entry adds one extra cab to any shaft that reaches that length.
+   * E.g. `[6, 12]` means: shafts ≥ 6 cells get a 2nd cab; shafts ≥ 12
+   * get a 3rd cab too. Order doesn't matter — `cabsForChain` walks the
+   * whole array.
+   */
+  cabExtras: number[];
 }
 
 export function emptyTechModifiers(): TechModifiers {
@@ -660,6 +714,9 @@ export function emptyTechModifiers(): TechModifiers {
     happinessTower: 0,
     petRateMul: 1,
     unlockedRooms: new Set(),
+    cabCapacityBonus: 0,
+    cabSpeedMul: 1,
+    cabExtras: [],
   };
 }
 
@@ -699,10 +756,48 @@ export function computeTechModifiers(unlockedNodes: readonly string[]): TechModi
         case "pet-rate":
           mods.petRateMul *= e.mul;
           break;
+        case "cab-capacity-bonus":
+          mods.cabCapacityBonus += e.bonus;
+          break;
+        case "cab-speed-mul":
+          mods.cabSpeedMul *= e.mul;
+          break;
+        case "cab-extra":
+          mods.cabExtras.push(e.minChainLength);
+          break;
       }
     }
   }
   return mods;
+}
+
+/**
+ * Number of cabs to install in a single contiguous elevator-shaft chain.
+ * Always at least 1 (the base cab); each researched `cab-extra` whose
+ * `minChainLength` is met adds another. Capped at 4 because the cab
+ * renderer side-by-sides them in a 32-pixel cell — beyond 4 each cab
+ * would be < 6px wide and unreadable.
+ */
+export function cabsForChain(chainLength: number, mods: TechModifiers): number {
+  let count = 1;
+  for (const min of mods.cabExtras) {
+    if (chainLength >= min) count++;
+  }
+  return Math.min(count, 4);
+}
+
+/**
+ * Effective passengers-per-cab capacity given the player's tech.
+ * Imported by RoomDetail (display) and person-sim (gameplay) — kept here
+ * so both stay in sync.
+ */
+export function effectiveCabCapacity(baseCapacity: number, mods: TechModifiers): number {
+  return baseCapacity + mods.cabCapacityBonus;
+}
+
+/** Effective cab travel speed multiplier (1.0 = base, 1.32 with full tech). */
+export function effectiveCabSpeedMul(mods: TechModifiers): number {
+  return mods.cabSpeedMul;
 }
 
 /** "Any" multipliers stack on top of the per-category ones. */

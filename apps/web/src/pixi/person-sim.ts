@@ -1,12 +1,16 @@
 import {
   CELL_PX,
+  cabsForChain,
+  computeTechModifiers,
   ELEVATOR_CAB_CAPACITY,
+  emptyTechModifiers,
   FLOOR_PX,
   ROOM_SPECS,
   type GameState,
   type PlacedRoom,
   type Person,
   type RoomKind,
+  type TechModifiers,
 } from "@vibescraper/shared";
 import { Graphics } from "pixi.js";
 import {
@@ -41,7 +45,13 @@ import {
 
 // --- Speeds (real-time ms) ---
 const WALK_SPEED_PX_MS = 0.05;       // ~640ms per cell (32px)
-const CAB_SPEED_PX_MS = 0.045;       // ~800ms per floor (36px) — feels weighty
+/** Base cab travel speed. Multiplied by tech-derived `cabSpeedMul` per
+ *  frame — 1.20 ⇒ ~545ms/floor, 1.32 (Smart-Lift + Express-Bündel) ⇒ ~495ms.
+ *  Bumped 0.045 → 0.055 in 2026-04-29 alongside the base-capacity buff so
+ *  the morning-rush queue at the lobby drains fast enough that small
+ *  towers (2-3 single-shaft floors of offices) don't immediately trip
+ *  the congestion alert. */
+const BASE_CAB_SPEED_PX_MS = 0.055;  // ~655ms per floor at speedMul=1
 const DOOR_OPEN_MS = 320;            // door open animation
 const DOOR_HOLD_MS = 900;            // doors held open at a stop
 const WANDER_TARGET_MS = 2200;       // re-pick a wander target every ~2.2s
@@ -56,7 +66,10 @@ const PET_PALETTE = [0xa07252, 0x6a4a36, 0xd0a878, 0x4a3424, 0xe8d4a8];
 const HAIR_PALETTE = [0x2a1810, 0x6a4028, 0xa07252, 0xd0a878, 0x8a8a8a, 0xb84a30];
 
 // --- Capacity ---
-const CAB_CAPACITY = ELEVATOR_CAB_CAPACITY;
+/** Base cab capacity. Tech `cab-capacity-bonus` effects add on top via
+ *  `effectiveCabCapacity()`; without research the per-cab limit stays at
+ *  this number. */
+const BASE_CAB_CAPACITY = ELEVATOR_CAB_CAPACITY;
 
 // --- Anti-deadlock tuning ---
 /** How long after a door-close the just-closed floor is excluded from
@@ -171,6 +184,13 @@ interface ElevatorCab {
   shaftX: number;            // cell index
   lowFloor: number;
   highFloor: number;
+  /** 0..(slotsTotal-1). Renders side-by-side inside the same shaft cell.
+   *  Slot 0 is the original "single cab"; subsequent slots come from the
+   *  Doppelschacht / Drei-Cab-Bündel / Express-Bündel tech nodes. */
+  slot: number;
+  /** How many cabs share this chain right now. Drives the renderer's
+   *  cab-width split (`(CELL_PX - 8) / slotsTotal`). */
+  slotsTotal: number;
   /** Float floor — animates between integer floors during travel. */
   floor: number;
   direction: 1 | -1 | 0;
@@ -274,6 +294,15 @@ export interface PersonSimOptions {
    * pure flavor text, never wired to an actual recovery.
    */
   onCabRecovered?: (info: { shaftX: number; atFloor: number }) => void;
+  /**
+   * Returns the currently-researched tech's elevator-relevant modifiers.
+   * The returned object is read every frame; on reference change of the
+   * underlying `unlockedNodes` array (i.e. after research completes), the
+   * cab map is recomputed so newly-unlocked extra cabs appear in long
+   * shafts immediately. If unset, defaults are used (8-rider capacity,
+   * 1× speed, 1 cab per chain).
+   */
+  getElevatorMods?: () => TechModifiers;
 }
 
 /** A snapshot of a single elevator-shaft chain's queue pressure. */
@@ -289,6 +318,10 @@ export interface ShaftPressure {
   waiting: number;
   /** Per-floor wait counts (sparse map; only floors with waiters appear). */
   byFloor: Map<number, number>;
+  /** Number of cabs serving this chain (1 base, ≤ 4 with research).
+   *  Used by the congestion-alert threshold so a Doppelschacht doesn't
+   *  fire warnings at the same waiter count a single-cab shaft would. */
+  cabCount: number;
 }
 
 export interface PersonSimLayer {
@@ -464,6 +497,48 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
   // chain). Re-syncing on reference change keeps post-load reliable.
   let lastRoomsRef: PlacedRoom[] | null = null;
   let lastPersonsRef: Person[] | null = null;
+  /**
+   * Cache of the most recent tech-modifier projection so we don't recompute
+   * `computeTechModifiers` every frame. Refreshed when the tech mods getter
+   * returns a different reference (i.e. the player just researched a node).
+   */
+  let cachedTechMods: TechModifiers = emptyTechModifiers();
+  let lastTechModsRef: TechModifiers | null = null;
+  /** Fingerprint of the elevator-relevant slice of tech mods. When this
+   *  changes, `recomputeCabs` is re-run so newly-unlocked extra cabs
+   *  appear immediately (and removed-cabs are GC'd cleanly). */
+  let lastElevatorFingerprint = "";
+
+  function refreshTechMods(): boolean {
+    const next = opts.getElevatorMods?.();
+    if (next === undefined) {
+      // No getter → use empty (defaults: 0 capacity bonus, 1× speed, no extras).
+      if (lastTechModsRef !== null) {
+        cachedTechMods = emptyTechModifiers();
+        lastTechModsRef = null;
+        const fp = "0:1:";
+        const changed = fp !== lastElevatorFingerprint;
+        lastElevatorFingerprint = fp;
+        return changed;
+      }
+      return false;
+    }
+    if (next === lastTechModsRef) return false;
+    cachedTechMods = next;
+    lastTechModsRef = next;
+    const fp = `${next.cabCapacityBonus}:${next.cabSpeedMul}:${[...next.cabExtras].sort((a, b) => a - b).join(",")}`;
+    const changed = fp !== lastElevatorFingerprint;
+    lastElevatorFingerprint = fp;
+    return changed;
+  }
+
+  function effectiveCabCapacity(): number {
+    return BASE_CAB_CAPACITY + cachedTechMods.cabCapacityBonus;
+  }
+
+  function effectiveCabSpeed(): number {
+    return BASE_CAB_SPEED_PX_MS * cachedTechMods.cabSpeedMul;
+  }
 
   function rebuildRoomIndex(): void {
     roomById.clear();
@@ -476,7 +551,10 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   /**
    * Group elevator-shaft rooms by their x column into contiguous vertical
-   * "chains". Each chain becomes one cab.
+   * "chains". Each chain becomes one or more cabs depending on chain
+   * length and researched `cab-extra` tech effects (Doppelschacht / Drei-
+   * Cab-Bündel / Express-Bündel). Cabs share the chain's vertical span;
+   * the renderer side-by-sides them inside the 32-pixel shaft cell.
    */
   function recomputeCabs(): void {
     rebuildRoomIndex();
@@ -488,6 +566,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       arr.push(r.floor);
       byColumn.set(r.x, arr);
     }
+    const installRun = (x: number, rs: number, re: number) => {
+      const chainLen = re - rs + 1;
+      const numCabs = cabsForChain(chainLen, cachedTechMods);
+      for (let slot = 0; slot < numCabs; slot++) {
+        installCab(x, rs, re, slot, numCabs);
+        chainsByKey.add(`${x}:${rs}:${re}:${slot}`);
+      }
+    };
     for (const [x, floors] of byColumn) {
       floors.sort((a, b) => a - b);
       let runStart = floors[0]!;
@@ -497,16 +583,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
         if (f === runEnd + 1) {
           runEnd = f;
         } else {
-          installCab(x, runStart, runEnd);
-          chainsByKey.add(`${x}:${runStart}:${runEnd}`);
+          installRun(x, runStart, runEnd);
           runStart = f;
           runEnd = f;
         }
       }
-      installCab(x, runStart, runEnd);
-      chainsByKey.add(`${x}:${runStart}:${runEnd}`);
+      installRun(x, runStart, runEnd);
     }
-    // Drop cabs whose chain disappeared.
+    // Drop cabs whose chain (or slot) disappeared.
     for (const id of [...cabs.keys()]) {
       if (!chainsByKey.has(id)) {
         const c = cabs.get(id)!;
@@ -526,21 +610,31 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     }
   }
 
-  function installCab(x: number, lowFloor: number, highFloor: number): void {
-    const id = `${x}:${lowFloor}:${highFloor}`;
+  function installCab(x: number, lowFloor: number, highFloor: number, slot: number, slotsTotal: number): void {
+    const id = `${x}:${lowFloor}:${highFloor}:${slot}`;
     if (cabs.has(id)) {
-      // Update span if it grew; preserve floor/direction state.
+      // Update span / slot count if they changed; preserve floor/direction state.
       const c = cabs.get(id)!;
       c.lowFloor = lowFloor;
       c.highFloor = highFloor;
+      c.slotsTotal = slotsTotal;
       return;
     }
+    // Stagger initial floor across slots so a brand-new pair of cabs starts
+    // at opposite ends of the shaft instead of stacked at the bottom — when
+    // the morning rush hits, both are immediately responsive.
+    const span = Math.max(0, highFloor - lowFloor);
+    const initialFloor = slotsTotal <= 1
+      ? lowFloor
+      : Math.round(lowFloor + (span * slot) / Math.max(1, slotsTotal - 1));
     cabs.set(id, {
       id,
       shaftX: x,
       lowFloor,
       highFloor,
-      floor: lowFloor,
+      slot,
+      slotsTotal,
+      floor: initialFloor,
       direction: 0,
       stops: new Set(),
       riders: [],
@@ -550,22 +644,39 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       justClosedFloor: null,
       justClosedAt: 0,
       unprogressedMs: 0,
-      prevFloor: lowFloor,
+      prevFloor: initialFloor,
       prevStoppedMs: 0,
       emptyCycles: 0,
       movedThisStop: false,
     });
   }
 
-  /** Find a cab whose span covers both `fromFloor` and `toFloor`. */
+  /**
+   * Find the best cab for a trip. With multi-cab shafts (Doppelschacht /
+   * Drei-Cab-Bündel / Express-Bündel) several cabs may cover the same
+   * range — we score each by:
+   *   - distance from the cab's current floor to the rider's pickup floor
+   *   - how loaded it is (each existing rider adds 0.6 floor-equivalents
+   *     of "expected wait")
+   *   - a small extra cost when the cab is moving in the *opposite*
+   *     direction of the trip (because SCAN means it'll have to finish
+   *     the current run before picking us up)
+   * Lowest score wins. If no cab covers the trip, returns null.
+   */
   function findCabForTrip(fromFloor: number, toFloor: number): ElevatorCab | null {
     let best: ElevatorCab | null = null;
     let bestDist = Infinity;
+    const tripDir = Math.sign(toFloor - fromFloor);
     for (const c of cabs.values()) {
       if (fromFloor < c.lowFloor || fromFloor > c.highFloor) continue;
       if (toFloor < c.lowFloor || toFloor > c.highFloor) continue;
-      // Prefer closest-currently cab (lower expected wait).
-      const dist = Math.abs(c.floor - fromFloor) + c.riders.length * 0.5;
+      let dist = Math.abs(c.floor - fromFloor) + c.riders.length * 0.6;
+      // Wrong-direction penalty: if cab is heading away from us, expect
+      // a longer wait (it has to finish its current SCAN sweep first).
+      if (c.direction !== 0 && tripDir !== 0 && c.direction !== tripDir) {
+        const span = c.highFloor - c.lowFloor;
+        dist += Math.max(2, span * 0.3);
+      }
       if (dist < bestDist) {
         bestDist = dist;
         best = c;
@@ -1398,7 +1509,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       }
 
       const desiredFloor = target;
-      const stepFloors = (CAB_SPEED_PX_MS * deltaMs) / FLOOR_PX;
+      const stepFloors = (effectiveCabSpeed() * deltaMs) / FLOOR_PX;
       if (Math.abs(c.floor - desiredFloor) <= stepFloors) {
         c.floor = desiredFloor;
         // Arrived — open doors.
@@ -1519,7 +1630,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       if (rt.floor !== here) continue;
       if (rt.destFloor === null) continue;
       if (rt.destFloor < c.lowFloor || rt.destFloor > c.highFloor) continue;
-      if (c.riders.length >= CAB_CAPACITY) break;
+      if (c.riders.length >= effectiveCabCapacity()) break;
       c.riders.push(rt.id);
       c.stops.add(rt.destFloor);
       rt.cabId = c.id;
@@ -1608,58 +1719,82 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       const cx = c.shaftX * CELL_PX + CELL_PX / 2;
       const shaftTop = -(c.highFloor + 1) * FLOOR_PX;
       const shaftBottom = -c.lowFloor * FLOOR_PX;
-      // Shaft trace — single thin line at low alpha. The room-renderer's
-      // drawElevatorShaft already provides the strong shaft visual underneath
-      // (back-wall + guide rails + cable); this overlay is just a hint that
-      // the shaft chain is connected. Kept faint so it doesn't cover waiting
-      // sims standing near the shaft.
-      cabsG
-        .rect(cx - 0.4, shaftTop, 0.8, shaftBottom - shaftTop)
-        .fill({ color: 0x4a5070, alpha: 0.35 });
-      // Wait-queue badges: one small dot per waiting person, stacked beside
-      // the shaft on the appropriate floor. Capped at 6 so it stays readable.
-      // Stacked downward from a point near the shaft entrance so they sit
-      // in the floor band rather than floating above the next floor.
-      for (let f = c.lowFloor; f <= c.highFloor; f++) {
-        const wait = waitsByShaftFloor.get(`${c.shaftX}:${f}`) ?? 0;
-        if (wait === 0) continue;
-        const dots = Math.min(wait, 6);
-        const dotY = -f * FLOOR_PX - 3;
-        const sideX = cx - CELL_PX / 2 - 2; // left of shaft
-        for (let i = 0; i < dots; i++) {
-          cabsG
-            .circle(sideX - i * 1.6, dotY, 0.7)
-            .fill({ color: 0xf5c451, alpha: 0.85 });
+      // Shaft trace + wait badges are *chain-level* visuals — drawing them
+      // once per cab in a multi-cab chain would just overdraw at full
+      // alpha. Restrict to slot 0 (the original cab) so they show up
+      // exactly once regardless of how many cabs the chain owns.
+      const isPrimarySlot = c.slot === 0;
+      if (isPrimarySlot) {
+        // Shaft trace — single thin line at low alpha. The room-renderer's
+        // drawElevatorShaft already provides the strong shaft visual underneath
+        // (back-wall + guide rails + cable); this overlay is just a hint that
+        // the shaft chain is connected. Kept faint so it doesn't cover waiting
+        // sims standing near the shaft.
+        cabsG
+          .rect(cx - 0.4, shaftTop, 0.8, shaftBottom - shaftTop)
+          .fill({ color: 0x4a5070, alpha: 0.35 });
+        // Wait-queue badges: one small dot per waiting person, stacked beside
+        // the shaft on the appropriate floor. Capped at 6 so it stays readable.
+        // Stacked downward from a point near the shaft entrance so they sit
+        // in the floor band rather than floating above the next floor.
+        for (let f = c.lowFloor; f <= c.highFloor; f++) {
+          const wait = waitsByShaftFloor.get(`${c.shaftX}:${f}`) ?? 0;
+          if (wait === 0) continue;
+          const dots = Math.min(wait, 6);
+          const dotY = -f * FLOOR_PX - 3;
+          const sideX = cx - CELL_PX / 2 - 2; // left of shaft
+          for (let i = 0; i < dots; i++) {
+            cabsG
+              .circle(sideX - i * 1.6, dotY, 0.7)
+              .fill({ color: 0xf5c451, alpha: 0.85 });
+          }
         }
       }
-      // Cab geometry
+      // Cab geometry — split the shaft cell into `slotsTotal` side-by-side
+      // cabs. With slotsTotal=1 we recover the original full-width cab; at
+      // 4 each cab is ≈ 5px wide which is right at the edge of readability
+      // (the `cabsForChain` cap is 4 for that reason).
+      const slots = Math.max(1, c.slotsTotal);
+      const totalW = CELL_PX - 8;
+      const slotGap = slots > 1 ? 1 : 0;
+      const cabW = (totalW - slotGap * (slots - 1)) / slots;
+      const cabXLeft = cx - totalW / 2 + c.slot * (cabW + slotGap);
+      const slotCx = cabXLeft + cabW / 2;
       const cabH = FLOOR_PX - 8;
-      const cabW = CELL_PX - 8;
       const cabY = -(c.floor + 1) * FLOOR_PX + 4;
       // Cab body
       cabsG
-        .rect(cx - cabW / 2, cabY, cabW, cabH)
+        .rect(cabXLeft, cabY, cabW, cabH)
         .fill({ color: 0x1a2238 })
         .stroke({ color: 0xf5c451, width: 1, alpha: 0.55 });
-      // Warm interior glow
-      cabsG
-        .rect(cx - cabW / 2 + 2, cabY + 2, cabW - 4, cabH - 4)
-        .fill({ color: 0xffd079, alpha: 0.22 });
+      // Warm interior glow (skip if cab is too narrow to look right)
+      if (cabW > 6) {
+        cabsG
+          .rect(cabXLeft + 2, cabY + 2, cabW - 4, cabH - 4)
+          .fill({ color: 0xffd079, alpha: 0.22 });
+      } else {
+        cabsG
+          .rect(cabXLeft + 0.6, cabY + 1.6, cabW - 1.2, cabH - 3.2)
+          .fill({ color: 0xffd079, alpha: 0.28 });
+      }
       // Doors — two halves that slide outward into the cab walls as `c.door`
       // increases from 0 (fully closed, doors meet in the middle) to 1 (fully
-      // open, doors retracted to the walls).
-      const halfDoorW = (1 - c.door) * (cabW / 2 - 0.5);
+      // open, doors retracted to the walls). The narrow-cab branch shrinks
+      // the door-thickness margins so the doors stay visible at slot widths
+      // ≤ 6px.
+      const doorMargin = cabW > 6 ? 0.5 : 0.3;
+      const halfDoorW = (1 - c.door) * (cabW / 2 - doorMargin);
       if (halfDoorW > 0.2) {
         cabsG
-          .rect(cx - cabW / 2 + 0.5, cabY + 3, halfDoorW, cabH - 6)
+          .rect(cabXLeft + doorMargin, cabY + 3, halfDoorW, cabH - 6)
           .fill({ color: 0x0a0e18, alpha: 0.92 });
         cabsG
-          .rect(cx + cabW / 2 - 0.5 - halfDoorW, cabY + 3, halfDoorW, cabH - 6)
+          .rect(cabXLeft + cabW - doorMargin - halfDoorW, cabY + 3, halfDoorW, cabH - 6)
           .fill({ color: 0x0a0e18, alpha: 0.92 });
         // Vertical seam highlight where the doors meet (gives a metallic look).
         if (c.door < 0.05) {
           cabsG
-            .rect(cx - 0.4, cabY + 3, 0.8, cabH - 6)
+            .rect(slotCx - 0.4, cabY + 3, 0.8, cabH - 6)
             .fill({ color: 0xf5c451, alpha: 0.35 });
         }
       }
@@ -1667,19 +1802,24 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       if (c.direction !== 0 && !c.isStopped) {
         const arrowY = cabY - 2.5;
         const dy = c.direction === 1 ? -2 : 2;
+        const arrowHalfW = Math.min(2, cabW / 3);
         cabsG
-          .moveTo(cx - 2, arrowY - dy)
-          .lineTo(cx, arrowY + dy)
-          .lineTo(cx + 2, arrowY - dy)
+          .moveTo(slotCx - arrowHalfW, arrowY - dy)
+          .lineTo(slotCx, arrowY + dy)
+          .lineTo(slotCx + arrowHalfW, arrowY - dy)
           .closePath()
           .fill({ color: 0xf5c451, alpha: 0.85 });
       }
-      // Capacity indicator: tiny dots inside the cab when riders present
+      // Capacity indicator: tiny dots inside the cab when riders present.
+      // Cap at 3 in narrow multi-cabs so they actually fit; the in-cab
+      // rider sprites (drawn from the runtime loop below) carry the rest.
       const inside = c.riders.length;
       if (inside > 0) {
-        const dotsRow = Math.min(inside, 4);
+        const maxDots = cabW > 10 ? 4 : cabW > 6 ? 3 : 2;
+        const dotsRow = Math.min(inside, maxDots);
+        const dotSpacing = Math.min(2.4, (cabW - 4) / Math.max(1, maxDots));
         for (let i = 0; i < dotsRow; i++) {
-          const dx = cx - cabW / 2 + 4 + i * 2.4;
+          const dx = cabXLeft + 2 + i * dotSpacing;
           avatars
             .circle(dx, cabY + cabH - 4, 0.9)
             .fill({ color: 0xffe4a8, alpha: 0.85 });
@@ -1693,18 +1833,25 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     const cullMargin = 64; // world px buffer so avatars near edge don't pop.
     for (const rt of runtimes.values()) {
       if (rt.state === "absent") continue;
-      // Cab-glued position when riding.
+      // Cab-glued position when riding. With multi-cab shafts each cab
+      // has its own slot in the cell, so we glue to the slot's center,
+      // not the shaft's center — otherwise riders in slots 1+ would
+      // float over the (empty) primary slot.
       if (rt.state === "riding" && rt.cabId) {
         const c = cabs.get(rt.cabId);
         if (c) {
-          // Distribute riders across cab interior.
+          const cx = c.shaftX * CELL_PX + CELL_PX / 2;
+          const slots = Math.max(1, c.slotsTotal);
+          const totalW = CELL_PX - 8;
+          const slotGap = slots > 1 ? 1 : 0;
+          const slotW = (totalW - slotGap * (slots - 1)) / slots;
+          const slotCx = cx - totalW / 2 + c.slot * (slotW + slotGap) + slotW / 2;
+          // Distribute riders across the cab's own width.
           const idx = c.riders.indexOf(rt.id);
-          const cabCx = c.shaftX * CELL_PX + CELL_PX / 2;
-          const cabW = CELL_PX - 8;
-          const slotsAcross = 3;
-          const slot = idx % slotsAcross;
-          const offsetX = (slot - 1) * (cabW / 4);
-          rt.x = cabCx + offsetX;
+          const slotsAcross = slotW > 14 ? 3 : 2;
+          const innerSlot = idx % slotsAcross;
+          const offsetX = (innerSlot - (slotsAcross - 1) / 2) * (slotW / (slotsAcross + 1));
+          rt.x = slotCx + offsetX;
           rt.floor = c.floor;
           rt.y = -(c.floor) * FLOOR_PX - 5;
         }
@@ -1872,6 +2019,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   // --- Public tick ---
   function tick(deltaMs: number, elapsedMs: number, simTick: number): void {
+    // 0. Refresh tech mods (caches by reference; cheap when unchanged). If
+    //    the elevator-relevant slice changed (player just researched a node
+    //    like Doppelschacht), force a cab-map rebuild so the new cab(s)
+    //    appear immediately in long shafts.
+    const elevatorChanged = refreshTechMods();
+    if (elevatorChanged && lastRoomsRef !== null) {
+      recomputeCabs();
+    }
     // 1. Detect a wholesale store-side replacement of the rooms array (load /
     //    new tower / migration) and rebuild the cab map. Without this, a load
     //    that keeps the same rooms.length leaves cabs from before-load (or
@@ -1945,6 +2100,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
         highFloor: cab.highFloor,
         waiting: 0,
         byFloor: new Map(),
+        cabCount: cab.slotsTotal,
       });
     }
     for (const rt of runtimes.values()) {
@@ -1952,8 +2108,12 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       if (rt.shaftX === null) continue;
       // A waiting person doesn't carry the cab id (it picks one when boarding),
       // but its shaftX uniquely identifies the chain that contains its floor.
+      // We always credit slot 0 of each chain so the per-shaft total is
+      // counted once even with multi-cab shafts (later cabs always have
+      // waiting=0 in the snapshot — slot 0 is the chain's "rep").
       for (const cab of cabs.values()) {
         if (cab.shaftX !== rt.shaftX) continue;
+        if (cab.slot !== 0) continue;
         if (rt.floor < cab.lowFloor || rt.floor > cab.highFloor) continue;
         const sp = byCab.get(cab.id)!;
         sp.waiting++;

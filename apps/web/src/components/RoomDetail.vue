@@ -5,10 +5,14 @@ import {
   ELEVATOR_CAB_CAPACITY,
   ROOM_ECONOMY,
   ROOM_SPECS,
+  cabsForChain,
   canScheduleWedding,
+  chainStatsForShaftCell,
   computeSynergies,
   computeTechModifiers,
   computeVibe,
+  effectiveCabCapacity,
+  effectiveCabSpeedMul,
   eventsAffectingRoom,
   getRoomStats,
   getSeason,
@@ -181,9 +185,52 @@ const occupancyDisplay = computed(() => {
   if (!r) return { label: "Belegung", count: 0, cap: 0 };
   const count = livePeople.value;
   if (r.kind === "elevator-shaft") {
-    return { label: "Im Aufzug", count, cap: ELEVATOR_CAB_CAPACITY };
+    // Tech-aware capacity — Hochleistungsaufzug + Express-Bündel each add
+    // 2 seats. Without this the modal kept reading "X/8" while the actual
+    // cab boarded 12 riders, confusing the player about whether tech is
+    // even doing anything.
+    return {
+      label: "Im Aufzug",
+      count,
+      cap: effectiveCabCapacity(ELEVATOR_CAB_CAPACITY, techMods.value),
+    };
   }
   return { label: "Belegung", count, cap: details.value?.cap ?? 0 };
+});
+
+/**
+ * For elevator-shaft cells: derive the chain stats (which contiguous
+ * shaft run this cell belongs to + how many cabs it spawns under the
+ * current tech). Drives the "Schacht: X Etagen · 2 Kabinen · +20%
+ * Geschwindigkeit · +10% Plätze" line in the modal so the player can
+ * see what their research has actually unlocked here.
+ *
+ * `nextCabUnlock` is the smallest `cab-extra` threshold the player has
+ * researched but the chain doesn't yet meet — used for a hint line
+ * "verlängere auf N Etagen für die nächste Kabine".
+ */
+const elevatorShaftStats = computed(() => {
+  const r = room.value;
+  if (!r || r.kind !== "elevator-shaft") return null;
+  const stats = chainStatsForShaftCell(game.state.rooms, r.x, r.floor);
+  if (!stats) return null;
+  const mods = techMods.value;
+  const cabs = cabsForChain(stats.chainLength, mods);
+  const speedMul = effectiveCabSpeedMul(mods);
+  const capacity = effectiveCabCapacity(ELEVATOR_CAB_CAPACITY, mods);
+  // What's the next cab-extra threshold above this chain's length?
+  const sortedExtras = [...mods.cabExtras].sort((a, b) => a - b);
+  const nextThreshold = sortedExtras.find((m) => m > stats.chainLength) ?? null;
+  return {
+    chainLow: stats.chainLow,
+    chainHigh: stats.chainHigh,
+    chainLength: stats.chainLength,
+    cabs,
+    speedMul,
+    capacity,
+    capacityBonus: mods.cabCapacityBonus,
+    nextThreshold,
+  };
 });
 
 /**
@@ -447,6 +494,53 @@ function callOffWedding() {
           <span class="room-detail__capacity-icon" aria-hidden="true">👥</span>
           <span class="room-detail__capacity-label">Besucher max.</span>
           <span class="room-detail__capacity-value">{{ details.stats.visitors }}</span>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Aufzug-Info: chain extent, cab count, tech-derived stats. Replaces
+         the generic capacity block for elevator-shaft cells so the player
+         can see at a glance what their tech research has unlocked here. -->
+    <section v-if="elevatorShaftStats" class="room-detail__capacity">
+      <ul>
+        <li :title="`Schacht reicht von Etage ${elevatorShaftStats.chainLow + 1} bis ${elevatorShaftStats.chainHigh + 1}`">
+          <span class="room-detail__capacity-icon" aria-hidden="true">📏</span>
+          <span class="room-detail__capacity-label">Schacht-Höhe</span>
+          <span class="room-detail__capacity-value">
+            {{ elevatorShaftStats.chainLength }} Etagen
+          </span>
+        </li>
+        <li :title="`${elevatorShaftStats.cabs} Kabine(n) bedienen diesen Schacht parallel`">
+          <span class="room-detail__capacity-icon" aria-hidden="true">🛗</span>
+          <span class="room-detail__capacity-label">Kabinen</span>
+          <span class="room-detail__capacity-value">
+            {{ elevatorShaftStats.cabs }}<span v-if="elevatorShaftStats.cabs > 1" style="opacity: 0.6"> parallel</span>
+          </span>
+        </li>
+        <li title="Plätze pro Kabine (Basis 8 + Tech-Boni)">
+          <span class="room-detail__capacity-icon" aria-hidden="true">👥</span>
+          <span class="room-detail__capacity-label">Plätze / Kabine</span>
+          <span class="room-detail__capacity-value">
+            {{ elevatorShaftStats.capacity }}<span v-if="elevatorShaftStats.capacityBonus > 0" style="color: #9de6a8"> (+{{ elevatorShaftStats.capacityBonus }})</span>
+          </span>
+        </li>
+        <li v-if="elevatorShaftStats.speedMul > 1" title="Tech-Geschwindigkeitsbonus auf alle Kabinen">
+          <span class="room-detail__capacity-icon" aria-hidden="true">⚡</span>
+          <span class="room-detail__capacity-label">Geschwindigkeit</span>
+          <span class="room-detail__capacity-value" style="color: #9de6a8">
+            +{{ Math.round((elevatorShaftStats.speedMul - 1) * 100) }}%
+          </span>
+        </li>
+        <li
+          v-if="elevatorShaftStats.nextThreshold"
+          :title="`Verlängere den Schacht auf ${elevatorShaftStats.nextThreshold} Etagen — die nächste Tech-Stufe wartet bereits auf eine zusätzliche Kabine`"
+          style="opacity: 0.75"
+        >
+          <span class="room-detail__capacity-icon" aria-hidden="true">⬆️</span>
+          <span class="room-detail__capacity-label">Nächste Kabine ab</span>
+          <span class="room-detail__capacity-value">
+            {{ elevatorShaftStats.nextThreshold }} Etagen
+          </span>
         </li>
       </ul>
     </section>

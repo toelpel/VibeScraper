@@ -1511,16 +1511,10 @@ body.is-mobile .person-detail::before {
   pointer-events: none;
 }
 body.is-mobile .toasts {
-  /* Toasts float just above the bottom-nav, full-width with breathing room. */
-  top: auto !important;
-  right: 8px !important;
-  left: 8px !important;
-  bottom: calc(82px + env(safe-area-inset-bottom));
-  align-items: stretch;
-}
-body.is-mobile .toast-card {
-  min-width: 0;
-  max-width: none;
+  /* On mobile the desktop full-card toasts are replaced by the right-edge
+     MobileNotifyStack (collapsing icon chips). Hide the desktop carrier
+     entirely so the same toast doesn't render twice. */
+  display: none !important;
 }
 body.is-mobile .clock-hud-holiday {
   /* Floating below the top-bar (which has ~52 px). */

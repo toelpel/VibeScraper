@@ -171,6 +171,15 @@ export interface GameSceneOptions {
    */
   onCabRecovered?: (info: { shaftX: number; atFloor: number }) => void;
   /**
+   * Returns the player's current tech-derived modifiers — re-read each
+   * frame, with cheap reference-equality caching inside `personSim`. The
+   * elevator-relevant slice (`cabCapacityBonus`, `cabSpeedMul`,
+   * `cabExtras`) drives per-cab capacity, travel speed, and how many
+   * cabs each shaft chain spawns. When the slice changes (player
+   * researched a node), `personSim` immediately recomputes its cab map.
+   */
+  getElevatorMods?: () => import("@vibescraper/shared").TechModifiers;
+  /**
    * Per-shaft live queue depth, refreshed when it actually changes. Wired
    * into the Pendelzeit/commute calc so the HUD chip reflects what's
    * happening in front of the player's eyes — not just the static
@@ -1743,13 +1752,33 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   let lastCameraReport = -1000;
   let lastReportedMinFloor = Number.NaN;
   let lastReportedMaxFloor = Number.NaN;
-  // Elevator-stress book-keeping: per-shaft sustained-overload start tick
-  // (in sim-minutes from `getClockTick()`). After 5 sim-minutes of >= 8
-  // waiters the per-shaft entry shows up in `onCongestionSnapshot`, which
-  // the host upserts as a sticky toast that auto-clears the moment the
-  // queue drains. Replaces the old 30 sim-minute toast-spawn cooldown that
-  // pushed a fresh card on top of the HUD every half hour.
+  // Elevator-stress book-keeping (per shaft chain id):
+  //  - `stressOverloadSinceTick`: sim-minute when the shaft first crossed
+  //    the alert threshold and started accumulating sustained-overload
+  //    time. Cleared once the queue drains below the *clear* threshold
+  //    (hysteresis).
+  //  - `stressLastFireTick`: sim-minute of the most recent snapshot that
+  //    actually emitted an alert for this shaft. Anchors the rearm
+  //    cooldown so a flickering 7↔8 queue can't immediately re-fire a
+  //    toast every minute.
+  // Tunables (sim-minutes):
+  //  - ARM_DURATION: must stay ≥ ALERT_THRESHOLD this long before firing
+  //  - ALERT_THRESHOLD: queue size that arms the alert
+  //  - ALARM_THRESHOLD: queue size that bumps the toast to "alarm" tone
+  //  - CLEAR_THRESHOLD: queue must drop below this to disarm (hysteresis)
+  //  - REFIRE_COOLDOWN: after disarming, this long with no fire required
+  //    before we'll re-arm (so a brief lull doesn't immediately re-toast)
   const stressOverloadSinceTick = new Map<string, number>();
+  const stressLastFireTick = new Map<string, number>();
+  const ALERT_ARM_DURATION = 8;
+  // Thresholds tuned against the 2026-04-29 base-capacity buff (8 → 10
+  // riders) — the cab now clears 10 waiters in one round trip, so a
+  // queue of 9 isn't urgent. Scaled up from 8/14/6 so a single-cab
+  // shaft only alerts when it's genuinely behind.
+  const ALERT_THRESHOLD = 10;
+  const ALARM_THRESHOLD = 18;
+  const ALERT_CLEAR_THRESHOLD = 7;
+  const ALERT_REFIRE_COOLDOWN = 12;
   // Cached fingerprint of the last congestion snapshot. The redraw fires
   // every frame; we only call back into Vue when the snapshot actually
   // *changes* so the toast layer doesn't churn on each tick.
@@ -2035,27 +2064,54 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
             .fill({ color: 0xc6e8ff, alpha: 0.85 });
         }
       }
-      // Sustained-overload tracking: 5 sim-minutes of >= 8 waiters arms
-      // the alert. Once armed, the snapshot below carries it so the host
-      // shows a sticky toast that auto-clears the moment the queue drops.
-      if (sp.waiting >= 8) {
+      // Sustained-overload tracking with hysteresis + refire cooldown:
+      //  - Need >= ALERT_THRESHOLD (8) for ARM_DURATION (8 sim-min) before
+      //    a toast fires.
+      //  - Queue oscillating between 7 and 8 keeps `stressOverloadSinceTick`
+      //    set (we only delete below CLEAR_THRESHOLD=6).
+      //  - After the queue clears, REFIRE_COOLDOWN (12 sim-min) of quiet
+      //    is required before a fresh spike can re-arm.
+      //  - The `waiting` count fed into the snapshot is rounded down to
+      //    the nearest 2 so 9↔10↔11 fluctuations don't churn the toast
+      //    text every minute (sticky toasts dedup by key, but message
+      //    updates would still flicker).
+      // Scale thresholds with the number of cabs on this chain — a Doppel-
+      // schacht handles roughly twice the throughput, so the same waiter
+      // count is half as urgent. Without this, every multi-cab shaft would
+      // still fire warnings at exactly 8 even though the player just paid
+      // 8 TP for the upgrade specifically to suppress them.
+      const cabScale = Math.max(1, sp.cabCount);
+      const scaledAlert = ALERT_THRESHOLD * cabScale;
+      const scaledAlarm = ALARM_THRESHOLD * cabScale;
+      const scaledClear = ALERT_CLEAR_THRESHOLD * cabScale;
+      if (sp.waiting >= scaledAlert) {
+        if (!stressOverloadSinceTick.has(sp.id)) {
+          // Block re-arming until the post-clear cooldown has elapsed.
+          const lastFire = stressLastFireTick.get(sp.id) ?? -Infinity;
+          if (tick - lastFire >= ALERT_REFIRE_COOLDOWN) {
+            stressOverloadSinceTick.set(sp.id, tick);
+          }
+        }
         const since = stressOverloadSinceTick.get(sp.id);
-        if (since === undefined) {
-          stressOverloadSinceTick.set(sp.id, tick);
-        } else if (tick - since >= 5) {
+        if (since !== undefined && tick - since >= ALERT_ARM_DURATION) {
           const floorLabel = sp.byFloor.size === 1
             ? `Etage ${[...sp.byFloor.keys()][0]! + 1}`
             : `Schacht bei x=${sp.shaftX}`;
+          // Coarsen waiting count so 9 vs 10 vs 11 doesn't churn the toast.
+          const coarse = Math.max(scaledAlert, Math.floor(sp.waiting / 2) * 2);
           congestionAlerts.push({
             shaftX: sp.shaftX,
-            waiting: sp.waiting,
+            waiting: coarse,
             floorLabel,
-            severity: sp.waiting >= 12 ? "alarm" : "warn",
+            severity: sp.waiting >= scaledAlarm ? "alarm" : "warn",
           });
+          stressLastFireTick.set(sp.id, tick);
         }
-      } else {
+      } else if (sp.waiting < scaledClear) {
         stressOverloadSinceTick.delete(sp.id);
       }
+      // else: in the hysteresis band [CLEAR_THRESHOLD, ALERT_THRESHOLD).
+      // Keep tracking state as-is — neither arm fresh nor disarm.
     }
     // Snapshot the host once per *change*: same alert content frame-after-
     // frame is suppressed via fingerprint. Empty array still gets through
@@ -2733,6 +2789,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     },
     getCameraZoom: () => camera.zoom,
     ...(opts.onCabRecovered ? { onCabRecovered: opts.onCabRecovered } : {}),
+    ...(opts.getElevatorMods ? { getElevatorMods: opts.getElevatorMods } : {}),
   });
   redrawRooms();
   applyCamera();

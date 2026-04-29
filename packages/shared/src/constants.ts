@@ -25,8 +25,14 @@ export const DEMOLITION_REFUND_RATIO = 0.75;
  * Max riders an elevator cab can carry simultaneously. The static
  * `ROOM_CAPACITY[elevator-shaft] = 6` value is the *comfort load* used by
  * `elevator.ts` for routing — over 6 riders, the per-floor cost ramps up
- * linearly; the cab still fits up to 8 before refusing to board. This
+ * linearly; the cab still fits this many before refusing to board. This
  * constant is the physical-fit ceiling, used by RoomDetail's "Im Aufzug"
  * readout and by person-sim's boarding logic.
+ *
+ * Bumped 8 → 10 in 2026-04-29 after early-game playtesting showed a
+ * single-cab shaft already saturating at ~6 offices + 6 condos
+ * (≈ 30 commuters all pushing through the lobby in the morning rush).
+ * Tech `cab-capacity-bonus` stacks on top: Hochleistungsaufzug +2,
+ * Express-Bündel +2 → up to 14 with full research.
  */
-export const ELEVATOR_CAB_CAPACITY = 8;
+export const ELEVATOR_CAB_CAPACITY = 10;
