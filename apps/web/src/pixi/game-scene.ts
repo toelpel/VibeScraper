@@ -16,8 +16,19 @@ import {
   type TowerStars,
   type Vibe,
 } from "@vibescraper/shared";
-import { Application, BlurFilter, Container, Graphics, Text, type FederatedPointerEvent } from "pixi.js";
+import { Application, BlurFilter, Container, Graphics, Sprite, Text, type FederatedPointerEvent } from "pixi.js";
 import { createEffects, type Effects } from "./effects.js";
+import {
+  getCachedDecorTexture,
+  getDecorAssetsForSeason,
+  warmDecorAssets,
+  type DecorAsset,
+} from "./street-decor-asset-loader.js";
+import {
+  getCachedVehicleTexture,
+  getVehicleAssets,
+  type VehicleAsset,
+} from "./vehicle-asset-loader.js";
 import { createFacadeFX, type FacadeFXLayer } from "./facade-fx.js";
 import { createFireworks, type FireworksLayer } from "./fireworks.js";
 import { createPersonSim, type PersonSimLayer } from "./person-sim.js";
@@ -387,10 +398,22 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
 
   const groundWorld = new Graphics();
   // Street-level "city furniture" — trees, parked cars, streetlamps, hydrants,
-  // benches. Lives in a dedicated Graphics so we can clear + repaint cheaply
-  // whenever the player places or removes a ground-floor room (decorations
-  // disappear from cells that get built over).
-  const streetDecor = new Graphics();
+  // benches, bus stops. The Container holds:
+  //   - streetDecorGfx: a single Graphics child for procedural pieces
+  //     (drop-shadows under sprites, lamp halos at night, fallbacks while
+  //     PixelLab assets are still warming up).
+  //   - Sprite children: tree/lamp/bus_stop/hydrant/bench/trash/bicycle_rack
+  //     etc. mounted by `redrawStreetDecor()`. We track them in
+  //     `streetDecorSprites` so we can destroy them all on each rebuild.
+  // Re-rendered cheaply on placement / demolition; not re-rendered every
+  // frame, so the alloc-and-destroy pattern is safe.
+  const streetDecor = new Container();
+  const streetDecorGfx = new Graphics();
+  streetDecor.addChild(streetDecorGfx);
+  const streetDecorSprites: Sprite[] = [];
+  // Trigger asset warmup; once the PNGs land we redraw so the first scene
+  // doesn't sit on procedural fallbacks for the whole session.
+  void warmDecorAssets().then(() => redrawStreetDecor());
   const grid = new Graphics();
   const frame = new Graphics();
   const roomShadows = new Graphics(); // cast shadows under each room (drawn before rooms)
@@ -929,10 +952,71 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
    * Called on initial setup, on resize (`rebuildStatic`), and from
    * `redrawRooms` so placement/demolition immediately reflects.
    */
+  /**
+   * Mount a sprite from a DecorAsset at world position (cx, baselineY) with
+   * its visible silhouette scaled to `targetHeight` world px and the bottom
+   * snapped to baselineY. Returns the mounted sprite (already added to
+   * `streetDecor` and tracked in `streetDecorSprites`), or null if the
+   * asset hasn't loaded yet — caller should fall back to procedural draw.
+   */
+  function mountDecorSprite(
+    asset: DecorAsset,
+    cx: number,
+    baselineY: number,
+    targetHeight: number,
+    flipH: boolean = false,
+  ): Sprite | null {
+    const tex = getCachedDecorTexture(asset.url);
+    if (!tex) return null;
+    const sp = new Sprite(tex);
+    sp.anchor.set(0.5, 1);
+    const scale = targetHeight / sp.height;
+    sp.scale.set(scale * (flipH ? -1 : 1), scale);
+    sp.position.set(cx, baselineY);
+    streetDecor.addChild(sp);
+    streetDecorSprites.push(sp);
+    return sp;
+  }
+
+  /**
+   * Mount a vehicle sprite (parked car) at (cx, baselineY) with its
+   * visible width scaled to `targetLen`. Reuses the same vehicle texture
+   * pool as moving cars so the visual style matches.
+   */
+  function mountParkedCar(
+    asset: VehicleAsset,
+    cx: number,
+    baselineY: number,
+    targetLen: number,
+    flipH: boolean,
+  ): Sprite | null {
+    const tex = getCachedVehicleTexture(asset.url);
+    if (!tex) return null;
+    const sp = new Sprite(tex);
+    sp.anchor.set(0.5, 1);
+    const scale = targetLen / sp.width;
+    sp.scale.set(scale * (flipH ? -1 : 1), scale);
+    sp.position.set(cx, baselineY);
+    streetDecor.addChild(sp);
+    streetDecorSprites.push(sp);
+    return sp;
+  }
+
+  function pickFromSeed<T>(arr: readonly T[], seed: number): T | null {
+    if (arr.length === 0) return null;
+    return arr[Math.floor(seed * arr.length) % arr.length] ?? arr[0]!;
+  }
+
   function redrawStreetDecor() {
-    streetDecor.clear();
+    // Reset both layers: clear the procedural Graphics + dispose all sprite
+    // children (kept tracked in `streetDecorSprites` for exactly this).
+    streetDecorGfx.clear();
+    for (const sp of streetDecorSprites) sp.destroy();
+    streetDecorSprites.length = 0;
+
     const GROUND_EXTENT = 4000;
     const cellsHalfRange = Math.ceil(GROUND_EXTENT / CELL_PX);
+    const season = getSeason(opts.getClockTick());
 
     // Build occupancy: every cell that a ground-floor room covers.
     const occupied = new Set<number>();
@@ -942,153 +1026,183 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       for (let dx = 0; dx < spec.width; dx++) occupied.add(r.x + dx);
     }
 
+    // Resolve seasonal asset pools once per redraw — cheap-but-non-trivial
+    // filter, no point repeating per cell.
+    const treeAssets = getDecorAssetsForSeason("tree", season);
+    const lampAssets = getDecorAssetsForSeason("lamp", season);
+    const busStopAssets = getDecorAssetsForSeason("bus_stop", season);
+    const benchAssets = getDecorAssetsForSeason("bench", season);
+    const hydrantAssets = getDecorAssetsForSeason("hydrant", season);
+    const trashAssets = getDecorAssetsForSeason("trash_bin", season);
+    const bicycleAssets = getDecorAssetsForSeason("bicycle_rack", season);
+    const vehicleAssets = getVehicleAssets();
+
     for (let c = -cellsHalfRange; c < cellsHalfRange; c++) {
       if (occupied.has(c)) continue;
       const cx = c * CELL_PX + CELL_PX / 2;
       // Lamps anchor a regular rhythm every 5 cells so the eye sees a beat
       // along the street; everything else is per-cell roulette.
       if (Math.abs(c % 5) === 0) {
-        drawStreetLamp(cx);
+        drawStreetLamp(cx, lampAssets, c);
+        continue;
+      }
+      // Bus stops are a rare every-17th-cell anchor so they read as a
+      // notable landmark rather than a frequent prop. Skip if no asset yet.
+      if (busStopAssets.length > 0 && Math.abs(c) % 17 === 7) {
+        drawBusStop(cx, busStopAssets, c);
         continue;
       }
       const r = decorRng(c, 1);
-      if (r < 0.28) drawTree(cx, decorRng(c, 7));
-      else if (r < 0.52) drawCar(cx, decorRng(c, 13));
-      else if (r < 0.58) drawHydrant(cx);
-      else if (r < 0.66) drawBench(cx);
-      else if (r < 0.72) drawTrashBin(cx);
+      // New roulette weights: a slot for bicycle racks (4%) replaces some
+      // of the old "empty sidewalk" tail. Trees/cars/etc retain the same
+      // visual frequency they had with procedural draws.
+      if (r < 0.28) drawTree(cx, treeAssets, c);
+      else if (r < 0.52) drawCar(cx, vehicleAssets, c);
+      else if (r < 0.58) drawHydrant(cx, hydrantAssets, c);
+      else if (r < 0.66) drawBench(cx, benchAssets, c);
+      else if (r < 0.72) drawTrashBin(cx, trashAssets, c);
+      else if (r < 0.76) drawBicycleRack(cx, bicycleAssets, c);
       // remainder: empty sidewalk
     }
   }
 
-  function drawStreetLamp(cx: number) {
-    // Pole — slim, with a slight taper-feel via two strokes.
-    streetDecor.rect(cx - 0.5, -32, 1, 32).fill({ color: 0x2a2418, alpha: 0.92 });
-    // Decorative base
-    streetDecor.rect(cx - 1.6, -3, 3.2, 3).fill({ color: 0x1a1410, alpha: 0.95 });
-    // Head — a tiny bracket holding the bulb
-    streetDecor.rect(cx - 5, -34, 10, 3).fill({ color: 0x2a2418, alpha: 0.95 });
-    streetDecor.rect(cx - 5, -31, 10, 1).fill({ color: 0x1a1410, alpha: 0.85 });
-    // Bulb housing
-    streetDecor.circle(cx, -30, 1.8).fill({ color: 0xffe4a8, alpha: 0.98 });
-    // Warm halo (3 falloff rings)
-    streetDecor.circle(cx, -30, 4).fill({ color: 0xffd079, alpha: 0.22 });
-    streetDecor.circle(cx, -30, 8).fill({ color: 0xffd079, alpha: 0.10 });
-    streetDecor.circle(cx, -30, 14).fill({ color: 0xffd079, alpha: 0.04 });
-    // Tiny pool of light on the sidewalk below
-    streetDecor.ellipse(cx, -1, 12, 2.5).fill({ color: 0xffd079, alpha: 0.08 });
+  function drawStreetLamp(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 23));
+    let postTopY = -30; // halo center, procedural-fallback default
+    let mounted = false;
+    if (asset) {
+      const sp = mountDecorSprite(asset, cx, 0, asset.displayHeight);
+      if (sp) {
+        // Bulb housing sits near the top of the sprite — push the halo a
+        // few px down from the absolute top so it surrounds the bulb, not
+        // empty air above it.
+        postTopY = -asset.displayHeight + 4;
+        mounted = true;
+      }
+    }
+    if (!mounted) {
+      // Procedural fallback (only triggers before the lamp PNG has loaded).
+      streetDecorGfx.rect(cx - 0.5, -32, 1, 32).fill({ color: 0x2a2418, alpha: 0.92 });
+      streetDecorGfx.rect(cx - 1.6, -3, 3.2, 3).fill({ color: 0x1a1410, alpha: 0.95 });
+      streetDecorGfx.rect(cx - 5, -34, 10, 3).fill({ color: 0x2a2418, alpha: 0.95 });
+      streetDecorGfx.rect(cx - 5, -31, 10, 1).fill({ color: 0x1a1410, alpha: 0.85 });
+      streetDecorGfx.circle(cx, -30, 1.8).fill({ color: 0xffe4a8, alpha: 0.98 });
+    }
+    // Warm halo always rendered procedurally on top of the sprite — additive
+    // glow doesn't bake well into the source PNG, and we want it to react
+    // to the day/night cycle (currently static, but the layer is here).
+    // Sprite-bulb sits offset from the post centerline (the lamp's curved
+    // arm hangs the bulb slightly to the lower-left), so the halo follows:
+    // -4 px horizontal, +5 px down from the cropped sprite's top corner.
+    const haloX = cx - 4;
+    const haloY = postTopY + 5;
+    streetDecorGfx.circle(haloX, haloY, 4).fill({ color: 0xffd079, alpha: 0.22 });
+    streetDecorGfx.circle(haloX, haloY, 8).fill({ color: 0xffd079, alpha: 0.10 });
+    streetDecorGfx.circle(haloX, haloY, 14).fill({ color: 0xffd079, alpha: 0.04 });
+    // Pool of light on the sidewalk below the bulb (also shifted left).
+    streetDecorGfx.ellipse(haloX, -1, 12, 2.5).fill({ color: 0xffd079, alpha: 0.08 });
   }
 
-  function drawTree(cx: number, r: number) {
-    // Trunk — 4 px tall, 1.4 px wide, slight bow at the base
-    streetDecor.rect(cx - 0.7, -8, 1.4, 8).fill({ color: 0x2a1d12 });
-    streetDecor.rect(cx - 1, -8, 0.5, 8).fill({ color: 0x1a1108, alpha: 0.6 });
-    // Foliage canopy — stack of 4 ellipses, slightly varied per tree
-    const lush = r < 0.5;
+  function drawTree(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    // Soft ground shadow always procedural — it adapts to the kerb tone
+    // without baking shadow tone into every tree PNG.
+    streetDecorGfx.ellipse(cx, -0.5, 6, 1.2).fill({ color: 0x000000, alpha: 0.3 });
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 7));
+    if (asset && mountDecorSprite(asset, cx, 0, asset.displayHeight)) {
+      return;
+    }
+    // Procedural fallback while the PNG warms up.
+    streetDecorGfx.rect(cx - 0.7, -8, 1.4, 8).fill({ color: 0x2a1d12 });
+    streetDecorGfx.rect(cx - 1, -8, 0.5, 8).fill({ color: 0x1a1108, alpha: 0.6 });
+    const lush = decorRng(cellIdx, 7) < 0.5;
     const canopyBase = lush ? 0x2c4828 : 0x344a2a;
     const canopyMid = lush ? 0x3e5e36 : 0x466234;
     const canopyTop = lush ? 0x547a44 : 0x5a8246;
-    streetDecor.ellipse(cx, -10, 8, 5).fill({ color: canopyBase });
-    streetDecor.ellipse(cx - 3, -13, 6, 5).fill({ color: canopyMid });
-    streetDecor.ellipse(cx + 3, -13, 6, 5).fill({ color: canopyMid });
-    streetDecor.ellipse(cx, -16, 7, 5).fill({ color: canopyTop });
-    streetDecor.ellipse(cx + 1, -19, 4, 3).fill({ color: canopyTop });
-    // Subtle warm rim where moonlight catches the upper canopy
-    streetDecor.circle(cx + 2, -18, 1.2).fill({ color: 0xfff0c0, alpha: 0.18 });
-    streetDecor.circle(cx - 2, -14, 0.9).fill({ color: 0xfff0c0, alpha: 0.10 });
-    // Tiny shadow disc at base
-    streetDecor.ellipse(cx, -0.5, 6, 1.2).fill({ color: 0x000000, alpha: 0.3 });
+    streetDecorGfx.ellipse(cx, -10, 8, 5).fill({ color: canopyBase });
+    streetDecorGfx.ellipse(cx - 3, -13, 6, 5).fill({ color: canopyMid });
+    streetDecorGfx.ellipse(cx + 3, -13, 6, 5).fill({ color: canopyMid });
+    streetDecorGfx.ellipse(cx, -16, 7, 5).fill({ color: canopyTop });
+    streetDecorGfx.ellipse(cx + 1, -19, 4, 3).fill({ color: canopyTop });
   }
 
-  function drawCar(cx: number, r: number) {
-    // Picked palette per car — body color + a darker variant for cabin/shadow
-    const palettes: Array<[number, number]> = [
-      [0xc94632, 0x8a2c1e], // red
-      [0x2c5d9a, 0x183b6c], // blue
-      [0x3a7a4a, 0x1f4a2c], // green
-      [0xeac24a, 0xa4862a], // taxi yellow
-      [0x2a2a2e, 0x14141a], // black
-      [0xc8cad0, 0x7a7c84], // silver
-    ];
-    const [body, dark] = palettes[Math.floor(r * palettes.length)] ?? palettes[0]!;
-    // Wheel wells (drawn first so body covers them at the top)
-    streetDecor.circle(cx - 7, -1.6, 2.4).fill({ color: 0x0a0a0c });
-    streetDecor.circle(cx + 7, -1.6, 2.4).fill({ color: 0x0a0a0c });
-    // Lower body
-    streetDecor.rect(cx - 11, -7, 22, 5).fill({ color: body });
-    // Side trim
-    streetDecor.rect(cx - 11, -3.5, 22, 0.6).fill({ color: dark });
-    // Cabin (raised roof)
-    streetDecor
-      .moveTo(cx - 7, -7)
-      .lineTo(cx - 5, -11)
-      .lineTo(cx + 5, -11)
-      .lineTo(cx + 7, -7)
-      .closePath()
-      .fill({ color: dark });
-    // Side windows — split front/back
-    streetDecor.rect(cx - 6, -10.3, 4.5, 3).fill({ color: 0x6aa8d0, alpha: 0.85 });
-    streetDecor.rect(cx + 1.5, -10.3, 4.5, 3).fill({ color: 0x6aa8d0, alpha: 0.85 });
-    // Window frame divider
-    streetDecor.rect(cx - 0.4, -11, 0.8, 4).fill({ color: dark });
-    // Wheels (rim over hub)
-    streetDecor.circle(cx - 7, -1.6, 1.5).fill({ color: 0x2a2a2e });
-    streetDecor.circle(cx + 7, -1.6, 1.5).fill({ color: 0x2a2a2e });
-    streetDecor.circle(cx - 7, -1.6, 0.6).fill({ color: 0x6a6a72 });
-    streetDecor.circle(cx + 7, -1.6, 0.6).fill({ color: 0x6a6a72 });
-    // Headlight (right-facing) + taillight (left)
-    streetDecor.rect(cx + 10.4, -5.5, 1.4, 1.4).fill({ color: 0xfff5d0 });
-    streetDecor.circle(cx + 11.2, -4.8, 2.4).fill({ color: 0xffe4a8, alpha: 0.18 });
-    streetDecor.rect(cx - 11.6, -5.5, 1.2, 1.4).fill({ color: 0xc83a2a, alpha: 0.85 });
-    // Shadow under the car
-    streetDecor.ellipse(cx, -0.4, 12, 1.4).fill({ color: 0x000000, alpha: 0.35 });
+  function drawBusStop(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 31));
+    if (!asset) return;
+    // Bus stops face either left or right; the sprite is drawn facing
+    // right by default. Flip half of them by cell parity for visual mix.
+    const flip = (cellIdx & 1) === 0;
+    mountDecorSprite(asset, cx, 0, asset.displayHeight, flip);
+    // Tiny ground shadow under the shelter base.
+    streetDecorGfx.ellipse(cx, -0.4, 14, 1.4).fill({ color: 0x000000, alpha: 0.25 });
   }
 
-  function drawHydrant(cx: number) {
-    // Body
-    streetDecor.rect(cx - 1.8, -8, 3.6, 8).fill({ color: 0xc83828 });
-    // Top cap (wider)
-    streetDecor.rect(cx - 2.6, -10, 5.2, 2).fill({ color: 0xc83828 });
-    // Mid band (darker)
-    streetDecor.rect(cx - 2.4, -5.5, 4.8, 0.9).fill({ color: 0x8a2418 });
-    // Side nozzles
-    streetDecor.rect(cx - 3.2, -6.5, 0.8, 1.4).fill({ color: 0x8a2418 });
-    streetDecor.rect(cx + 2.4, -6.5, 0.8, 1.4).fill({ color: 0x8a2418 });
-    // Top bolt
-    streetDecor.circle(cx, -10, 0.7).fill({ color: 0xffd079 });
-    // Highlight stripe
-    streetDecor.rect(cx - 1.4, -8, 0.5, 8).fill({ color: 0xff8a78, alpha: 0.45 });
+  function drawCar(cx: number, assets: readonly VehicleAsset[], cellIdx: number) {
+    // Reuse the vehicle sprite pool for parked cars. Excluded kinds are
+    // the ones that "rarely park on a city street" — they're either in
+    // active service (taxi, ambulance, bus) or only appear at events
+    // (food_truck). Sedans, hatchbacks, sports cars, pickups, vans, and
+    // motorcycles all read fine as residential street parking.
+    const pool = assets.filter(
+      (a) =>
+        a.kind !== "ambulance" &&
+        a.kind !== "food_truck" &&
+        a.kind !== "bus" &&
+        a.kind !== "taxi",
+    );
+    if (pool.length === 0) return;
+    const asset = pool[Math.floor(decorRng(cellIdx, 13) * pool.length)] ?? pool[0]!;
+    const flip = decorRng(cellIdx, 17) < 0.5;
+    // Shadow rendered first — visible even before the texture loads.
+    streetDecorGfx.ellipse(cx, -0.4, asset.displayLen * 0.55, 1.4).fill({ color: 0x000000, alpha: 0.35 });
+    mountParkedCar(asset, cx, 0, asset.displayLen, flip);
   }
 
-  function drawBench(cx: number) {
-    // Legs
-    streetDecor.rect(cx - 6, -3, 1, 3).fill({ color: 0x3a2a1c });
-    streetDecor.rect(cx + 5, -3, 1, 3).fill({ color: 0x3a2a1c });
-    // Seat
-    streetDecor.rect(cx - 7, -4, 14, 1.2).fill({ color: 0x6a4a30 });
-    // Backrest
-    streetDecor.rect(cx - 7, -8, 14, 1).fill({ color: 0x6a4a30 });
-    // Backrest spokes
+  function drawHydrant(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 41));
+    if (asset && mountDecorSprite(asset, cx, 0, asset.displayHeight)) return;
+    // Procedural fallback.
+    streetDecorGfx.rect(cx - 1.8, -8, 3.6, 8).fill({ color: 0xc83828 });
+    streetDecorGfx.rect(cx - 2.6, -10, 5.2, 2).fill({ color: 0xc83828 });
+    streetDecorGfx.rect(cx - 2.4, -5.5, 4.8, 0.9).fill({ color: 0x8a2418 });
+    streetDecorGfx.rect(cx - 3.2, -6.5, 0.8, 1.4).fill({ color: 0x8a2418 });
+    streetDecorGfx.rect(cx + 2.4, -6.5, 0.8, 1.4).fill({ color: 0x8a2418 });
+    streetDecorGfx.circle(cx, -10, 0.7).fill({ color: 0xffd079 });
+    streetDecorGfx.rect(cx - 1.4, -8, 0.5, 8).fill({ color: 0xff8a78, alpha: 0.45 });
+  }
+
+  function drawBench(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 53));
+    if (asset && mountDecorSprite(asset, cx, 0, asset.displayHeight)) return;
+    // Procedural fallback.
+    streetDecorGfx.rect(cx - 6, -3, 1, 3).fill({ color: 0x3a2a1c });
+    streetDecorGfx.rect(cx + 5, -3, 1, 3).fill({ color: 0x3a2a1c });
+    streetDecorGfx.rect(cx - 7, -4, 14, 1.2).fill({ color: 0x6a4a30 });
+    streetDecorGfx.rect(cx - 7, -8, 14, 1).fill({ color: 0x6a4a30 });
     for (let i = -6; i <= 5; i += 3) {
-      streetDecor.rect(cx + i, -8, 0.5, 4).fill({ color: 0x4a3422 });
+      streetDecorGfx.rect(cx + i, -8, 0.5, 4).fill({ color: 0x4a3422 });
     }
-    // Plank shading
-    streetDecor.rect(cx - 7, -3.4, 14, 0.4).fill({ color: 0x2a1d12, alpha: 0.7 });
+    streetDecorGfx.rect(cx - 7, -3.4, 14, 0.4).fill({ color: 0x2a1d12, alpha: 0.7 });
   }
 
-  function drawTrashBin(cx: number) {
-    // Body
-    streetDecor.rect(cx - 2.4, -8, 4.8, 8).fill({ color: 0x2a3a3e });
-    // Lid
-    streetDecor.rect(cx - 3, -9.4, 6, 1.6).fill({ color: 0x1a2528 });
-    // Top rim
-    streetDecor.rect(cx - 3, -9.6, 6, 0.5).fill({ color: 0x4a5a5e });
-    // Recycling stripes
-    streetDecor.rect(cx - 1.4, -6, 2.8, 0.6).fill({ color: 0x6a8a4a });
-    streetDecor.rect(cx - 1.4, -4, 2.8, 0.6).fill({ color: 0x6a8a4a });
-    // Highlight
-    streetDecor.rect(cx - 2, -8, 0.6, 8).fill({ color: 0x4a5a5e, alpha: 0.5 });
+  function drawTrashBin(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 67));
+    if (asset && mountDecorSprite(asset, cx, 0, asset.displayHeight)) return;
+    // Procedural fallback.
+    streetDecorGfx.rect(cx - 2.4, -8, 4.8, 8).fill({ color: 0x2a3a3e });
+    streetDecorGfx.rect(cx - 3, -9.4, 6, 1.6).fill({ color: 0x1a2528 });
+    streetDecorGfx.rect(cx - 3, -9.6, 6, 0.5).fill({ color: 0x4a5a5e });
+    streetDecorGfx.rect(cx - 1.4, -6, 2.8, 0.6).fill({ color: 0x6a8a4a });
+    streetDecorGfx.rect(cx - 1.4, -4, 2.8, 0.6).fill({ color: 0x6a8a4a });
+    streetDecorGfx.rect(cx - 2, -8, 0.6, 8).fill({ color: 0x4a5a5e, alpha: 0.5 });
   }
+
+  function drawBicycleRack(cx: number, assets: readonly DecorAsset[], cellIdx: number) {
+    const asset = pickFromSeed(assets, decorRng(cellIdx, 79));
+    if (!asset) return; // No procedural fallback — feature is sprite-only.
+    const flip = (cellIdx & 1) === 1;
+    mountDecorSprite(asset, cx, 0, asset.displayHeight, flip);
+  }
+
 
   function redrawRooms() {
     rooms.clear();
@@ -2015,7 +2129,14 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       severity: "warn" | "alarm";
     }> = [];
     for (const sp of pressures) {
-      if (sp.waiting < 4) {
+      // Stress aura tiers scale with the number of cabs serving the chain
+      // — a Doppelschacht has roughly 2× throughput, so it shouldn't
+      // glow red at the same waiter count a single-cab shaft does.
+      const auraCabScale = Math.max(1, sp.cabCount);
+      const auraStart = 5 * auraCabScale;
+      const auraRed = 10 * auraCabScale;
+      const auraAlarm = 18 * auraCabScale;
+      if (sp.waiting < auraStart) {
         // Clear sustained-overload tracking so we re-arm after the rush dies.
         stressOverloadSinceTick.delete(sp.id);
         continue;
@@ -2025,12 +2146,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       const highY = -(sp.highFloor + 1) * FLOOR_PX;
       const top = Math.min(lowY, highY);
       const height = Math.abs(lowY - highY);
-      // Color + intensity ramp: amber 4..7, red 8..11, alarm-red 12+.
+      // Color + intensity ramp: amber early, red middle, alarm-red worst.
       let color = 0xffae5a;
       let baseAlpha = 0.18;
-      if (sp.waiting >= 12) { color = 0xff5050; baseAlpha = 0.36; }
-      else if (sp.waiting >= 8) { color = 0xff7a3a; baseAlpha = 0.28; }
-      const pulse = sp.waiting >= 8
+      if (sp.waiting >= auraAlarm) { color = 0xff5050; baseAlpha = 0.36; }
+      else if (sp.waiting >= auraRed) { color = 0xff7a3a; baseAlpha = 0.28; }
+      const pulse = sp.waiting >= auraRed
         ? 0.5 + 0.5 * Math.sin(elapsed * 0.0048)
         : 0.7 + 0.3 * Math.sin(elapsed * 0.003);
       const alpha = baseAlpha * pulse;
@@ -2042,14 +2163,14 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       elevatorStress
         .roundRect(cx - CELL_PX / 2 - padX / 2, top - 3, CELL_PX + padX, height + 6, 6)
         .fill({ color, alpha: alpha * 0.7 });
-      // Pulsing edge ring at >= 8 waiters — tight stroke around the shaft column.
-      if (sp.waiting >= 8) {
+      // Pulsing edge ring once the shaft hits the red tier.
+      if (sp.waiting >= auraRed) {
         elevatorStress
           .roundRect(cx - CELL_PX / 2 - 3, top, CELL_PX + 6, height, 4)
           .stroke({ color, alpha: Math.min(0.95, alpha * 1.6), width: 1.5 });
       }
-      // Sweat-drop icons over the most-loaded floor at >= 12 waiters.
-      if (sp.waiting >= 12) {
+      // Sweat-drop icons over the most-loaded floor at the alarm tier.
+      if (sp.waiting >= auraAlarm) {
         let worstFloor = sp.lowFloor;
         let worstCount = 0;
         for (const [f, c] of sp.byFloor) {
@@ -2064,15 +2185,18 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
             .fill({ color: 0xc6e8ff, alpha: 0.85 });
         }
       }
-      // Sustained-overload tracking with hysteresis + refire cooldown:
-      //  - Need >= ALERT_THRESHOLD (8) for ARM_DURATION (8 sim-min) before
-      //    a toast fires.
-      //  - Queue oscillating between 7 and 8 keeps `stressOverloadSinceTick`
-      //    set (we only delete below CLEAR_THRESHOLD=6).
+      // Sustained-overload tracking with hysteresis + refire cooldown.
+      // Thresholds scale with cab count (Doppelschacht-Schächte tolerate
+      // proportionally more before alerting):
+      //  - Need >= ALERT_THRESHOLD × cabs for ARM_DURATION (8 sim-min)
+      //    before a toast fires.
+      //  - Queue oscillating in the hysteresis band keeps
+      //    `stressOverloadSinceTick` set (we only delete below
+      //    CLEAR_THRESHOLD × cabs).
       //  - After the queue clears, REFIRE_COOLDOWN (12 sim-min) of quiet
       //    is required before a fresh spike can re-arm.
       //  - The `waiting` count fed into the snapshot is rounded down to
-      //    the nearest 2 so 9↔10↔11 fluctuations don't churn the toast
+      //    the nearest 2 so small fluctuations don't churn the toast
       //    text every minute (sticky toasts dedup by key, but message
       //    updates would still flicker).
       // Scale thresholds with the number of cabs on this chain — a Doppel-

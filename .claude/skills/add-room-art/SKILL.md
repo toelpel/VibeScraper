@@ -1,11 +1,64 @@
 ---
 name: add-room-art
-description: Generate sprite-based artwork for a VibeScraper room kind via PixelLab MCP and wire it into the layered sprite renderer. Use when the user asks to "add art for X", "generate sprites for Y room", or after a new room kind has been scaffolded with /add-room and now needs visuals beyond the legacy vector path. Captures the full pipeline (which PixelLab tools to use, what NOT to generate, how to add per-instance diversity) so each new room takes ~5 PixelLab calls and feels distinct from its neighbours.
+description: Generate sprite-based artwork for a VibeScraper room kind (or street-level decor / vehicles / pedestrians) via PixelLab MCP and wire it into the layered sprite renderer. Use when the user asks to "add art for X", "generate sprites for Y room", or after a new room kind has been scaffolded with /add-room and now needs visuals beyond the legacy vector path. Captures the full pipeline (which PixelLab tools to use, what NOT to generate, how to add per-instance diversity).
 ---
 
-# /add-room-art — generate + wire sprite artwork for a room kind
+# /add-room-art — generate + wire sprite artwork
 
-Companion to `/add-room` (which only scaffolds spec/economy/legacy renderer). Use this *after* the room exists and you want it to render via the sprite path.
+Companion to `/add-room` (which only scaffolds spec/economy/legacy renderer). Use this *after* the room exists and you want it to render via the sprite path. The same pipeline is reused for street-level assets (vehicles, trees, lamps, pedestrians, props) — they live under `apps/web/src/assets/<family>/` with a flat folder layout instead of `assets/rooms/<family>/`.
+
+## Quota budget (2026-04)
+
+- **PixelLab subscription:** 2000 generations / month. Burn rate matters but isn't dire.
+- **Concurrency cap:** 8 in-flight jobs at once (server-side). When you hit `429 ConcurrencyLimit`, use `ScheduleWakeup` for ~60s rather than tight-polling.
+- **Per-feature budget guideline:** ~3–5 calls per room. Polish passes (street decor, vehicles, vibes) ~10–15 calls. Use the headroom for *polishing the whole game*, not for hero rooms only.
+- The previous "40/day" cap is gone — but still be deliberate. Failed regens and one-off "what if" experiments add up.
+
+## Which API to use
+
+- **`mcp__pixellab__create_object`** with `directions=1, n_frames=1, view="side"` — current default for all 2D side-view assets (rooms, vehicles, pedestrians, decor). Returns one finished frame.
+- **`mcp__pixellab__create_map_object`** — older API, still works but background-removal is more aggressive (eats uniform textures and faint shadows). Prefer `create_object` for new work.
+- **`mcp__pixellab__get_object`** to poll completion. ~30–90s typical. Object `status` becomes `completed` when ready; URLs are inside `rotations[]`.
+- **`mcp__pixellab__animate_object`** to attach a walk-cycle / motion-cycle to a completed 1-direction object. Frame counts: 4, 6, 8, 10, 12, 14, 16. **A `frame_count=4` job actually returns 5 frames** — index 4 is a duplicate of index 0 to close the cycle. Animation jobs occasionally fail outright ("Generation failed") with no useful reason; retry once with a slightly reworded prompt and it usually succeeds. Each animation costs 1 generation regardless of frame count.
+
+## Animation download URL pattern
+
+The animation download is **not** exposed through the obvious `/mcp/objects/{id}/download` endpoint or any documented MCP tool — that just returns the static rotation. To actually fetch frame PNGs, hit Backblaze direct:
+
+```
+https://backblaze.pixellab.ai/file/pixellab-characters/objects/{root}/{object_id}/animations/{animation_id}/{direction}/{frame}.png
+```
+
+- `{root}` is the storage root in the `Storage URLs` line of `get_object` (currently `9b5a87b3-e049-4bcc-b1be-1e7bad295b44` for our account).
+- `{direction}` is `unknown` for 1-direction objects (or `south`, `north-east`, etc. for 8-dir).
+- `{frame}` is a 0-indexed integer; only frames `0..frame_count-1` need to be downloaded — the `frame_count`th frame is the cycle-closing duplicate.
+
+The `Download` link in `get_object`'s response is **only** for the static base. Animation frames must be pulled via the URL above.
+
+### Frame 0 == static base
+
+For 1-direction walk-cycle animations, `frame_0.png` is byte-identical to the original static rotation (the rest pose). Don't be confused into thinking the animation skipped a frame.
+
+## Animation file convention
+
+Frames are saved alongside the base asset in the same folder, named `<base_id>__<animName>__f<n>.png`:
+
+```
+apps/web/src/assets/street-decor/
+├── pedestrian_business_01.png            # static base
+├── pedestrian_business_01__walk__f0.png  # walk frame 0 (== static)
+├── pedestrian_business_01__walk__f1.png
+├── pedestrian_business_01__walk__f2.png
+└── pedestrian_business_01__walk__f3.png
+```
+
+The double-underscore separator is intentional — it makes the regex `^(.+)__([a-z0-9]+)__f(\d+)$` unambiguous regardless of how many underscores appear in the base id.
+
+The loader (`street-decor-asset-loader.ts`) detects this pattern at module-init time and exposes `getPedestrianAnimation(baseId, animName) → Texture[] | null`. The renderer cycles frames at a configurable FPS (currently 7) scaled by the entity's actual ground speed, so the stride visually matches forward travel — no "moonwalk" artifacts when speed multipliers change.
+
+## Seasonal asset tagging
+
+Single-frame assets can carry a season tag via filename: `tree_oak_winter_01.png` parses as `season="winter"`, `tree_oak_01.png` as `season="all"`. The loader's `getDecorAssetsForSeason(kind, season)` returns the matching subset for the current season; falls back to `season="all"` when no season-specific variant exists. This lets us add winter-tree variants without rewriting picker logic — just drop the PNG.
 
 ## Hard rules learned from the office pilot
 
@@ -22,7 +75,7 @@ Discrete props with clear silhouettes:
 - **Window strips** (decorative front-of-room band) — one per room kind, scaled-to-fit (NOT tiled — see "scale-to-fit > tile" below)
 - **FG accent props** (plant, signage, mannequin, …) — anchored to a corner, often with `presence < 1` so some instances skip them
 
-A typical room budget is **3–4 PixelLab calls** + programmatic shell. Stay well under the 40/day quota.
+A typical room budget is **3–4 PixelLab calls** + programmatic shell.
 
 ### `view: "side"` is mandatory — and demand strict orthographic
 We render front-view cutaway rooms (the SimTower convention). Top-down or isometric views don't compose into the cross-section. Use `create_map_object` with `view: "side"`.
