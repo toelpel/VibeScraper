@@ -214,12 +214,18 @@ function autosaveSignature(): string {
 }
 
 let lastSavedSignature = "";
+// Mutex against overlapping autosaves. setInterval doesn't await our async
+// handler, so if a PUT runs longer than the interval (large save state, slow
+// DB, sleepy laptop) two requests would race with the same If-Match — the
+// loser would 412 even though the user only has one tab.
+let autosaveInFlight = false;
 
 async function runAutosave() {
   if (session.activeSaveId == null) return;
-  if (session.saveConflict) return; // wait for the user to resolve
+  if (autosaveInFlight) return;
   const sig = autosaveSignature();
   if (sig === lastSavedSignature) return;
+  autosaveInFlight = true;
   try {
     const res = await api.updateSave(session.activeSaveId, game.state, {
       etag: session.activeSaveEtag,
@@ -228,19 +234,14 @@ async function runAutosave() {
     lastSavedSignature = sig;
   } catch (e) {
     if (e instanceof ConflictError) {
-      session.markConflict();
-      toasts.push(
-        {
-          kind: "warn",
-          title: "Save-Konflikt",
-          message: "Ein anderer Tab hat zwischenzeitlich gespeichert. Auto-Save pausiert — entscheide im Menü.",
-          icon: "⚠",
-        },
-        9000,
-      );
+      // Adopt the server's current etag so the next tick can retry. Don't
+      // halt and don't toast — overlapping autosaves from this same tab
+      // are the only realistic cause and the next attempt will succeed.
+      if (e.currentEtag) session.setEtag(e.currentEtag);
     }
-    // Other errors (network blip, 5xx) — silently retry next tick. The
-    // next signature change will reattempt on its own.
+    // Other errors (network blip, 5xx) — silently retry next tick.
+  } finally {
+    autosaveInFlight = false;
   }
 }
 

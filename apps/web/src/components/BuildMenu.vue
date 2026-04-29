@@ -501,7 +501,10 @@ const tooltipInfo = computed(() => {
       </section>
     </div>
 
-    <!-- Synergy tooltip — anchored to the LEFT of the build menu -->
+    <!-- Synergy tooltip — teleported to body so it isn't trapped in the
+         build-menu's stacking/containing-block (backdrop-filter creates one,
+         and bottom-right-stack would otherwise paint over it). -->
+    <Teleport to="body">
     <aside
       v-if="tooltipInfo"
       class="syn-tip"
@@ -622,6 +625,7 @@ const tooltipInfo = computed(() => {
         </div>
       </section>
     </aside>
+    </Teleport>
   </aside>
 </template>
 
@@ -632,20 +636,25 @@ const tooltipInfo = computed(() => {
   align-items: center;
 }
 .build-menu__collapse {
-  background: none;
-  border: 1px solid rgba(245, 196, 81, 0.18);
+  background: rgba(245, 196, 81, 0.04);
+  border: 1px solid rgba(245, 196, 81, 0.2);
   color: var(--c-text-dim, #b8b8b0);
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   font-size: 14px;
   cursor: pointer;
   line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .build-menu__collapse:hover {
   color: #f5c451;
-  border-color: rgba(245, 196, 81, 0.5);
+  border-color: rgba(245, 196, 81, 0.55);
+  background: rgba(245, 196, 81, 0.12);
+  box-shadow: 0 0 12px -4px rgba(245, 196, 81, 0.5);
 }
 .build-menu__rail {
   position: absolute;
@@ -653,23 +662,28 @@ const tooltipInfo = computed(() => {
   top: 16px;
   bottom: 16px;
   width: 38px;
-  background: rgba(10, 14, 28, 0.78);
-  border: 1px solid rgba(245, 196, 81, 0.18);
+  background:
+    linear-gradient(180deg, rgba(245, 196, 81, 0.06) 0%, rgba(245, 196, 81, 0) 60px),
+    rgba(10, 14, 28, 0.78);
+  border: 1px solid rgba(245, 196, 81, 0.2);
   border-radius: 14px;
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   cursor: pointer;
   z-index: 5;
   color: var(--c-text-dim, #b8b8b0);
+  box-shadow: 0 12px 28px -14px rgba(0, 0, 0, 0.5);
   transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .build-menu__rail:hover {
   border-color: rgba(245, 196, 81, 0.55);
   color: #f5c451;
+  box-shadow: 0 0 16px -4px rgba(245, 196, 81, 0.4), 0 12px 28px -14px rgba(0, 0, 0, 0.5);
 }
 .build-menu__rail-icon {
   font-size: 18px;
@@ -686,7 +700,7 @@ const tooltipInfo = computed(() => {
 /* Synergy tooltip */
 .syn-tip {
   position: fixed;
-  right: 240px; /* build menu width 208 + 16 right + 16 gap */
+  right: 256px; /* build menu width 224 + 16 right + 16 gap */
   width: 280px;
   max-height: calc(100vh - 32px);
   overflow-y: auto;

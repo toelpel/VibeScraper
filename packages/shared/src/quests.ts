@@ -145,6 +145,22 @@ export const QUESTS: Quest[] = [
     minStars: 1,
     condition: { kind: "nodes-researched", count: 1 },
   },
+  {
+    id: "research-3-nodes",
+    title: "Forschungs-Drang",
+    blurb: "Erforsche 3 Tech-Knoten — der Pfad nimmt Form an.",
+    reward: 100_000,
+    minStars: 1,
+    condition: { kind: "nodes-researched", count: 3 },
+  },
+  {
+    id: "first-50-people",
+    title: "Bewohner-Stadt",
+    blurb: "50 Personen leben oder arbeiten gleichzeitig im Turm.",
+    reward: 150_000,
+    minStars: 1,
+    condition: { kind: "persons-count", count: 50 },
+  },
 
   // ───────────────────────── 2★ — Etablierung ─────────────────────────
   {
@@ -270,6 +286,38 @@ export const QUESTS: Quest[] = [
     condition: { kind: "nodes-researched", count: 5 },
   },
   {
+    id: "tech-pioneer",
+    title: "Forschungs-Pionier",
+    blurb: "Erforsche 10 Tech-Knoten — strategisch breit aufgestellt.",
+    reward: 250_000,
+    minStars: 3,
+    condition: { kind: "nodes-researched", count: 10 },
+  },
+  {
+    id: "five-million",
+    title: "Fünfte Million",
+    blurb: "5 Mio. $ in der Kasse — der Turm wirft konstant Profit ab.",
+    reward: 400_000,
+    minStars: 3,
+    condition: { kind: "cash-above", amount: 5_000_000 },
+  },
+  {
+    id: "first-100-people",
+    title: "Hundertschaft",
+    blurb: "100 Personen gleichzeitig im Turm.",
+    reward: 250_000,
+    minStars: 3,
+    condition: { kind: "persons-count", count: 100 },
+  },
+  {
+    id: "evergreen-tower-size-45",
+    title: "Wachsendes Quartier",
+    blurb: "Platziere insgesamt 45 Räume.",
+    reward: 200_000,
+    minStars: 3,
+    condition: { kind: "total-room-count", count: 45 },
+  },
+  {
     id: "evergreen-population-75",
     title: "Vibrierende Skyline",
     blurb: "75 Personen gleichzeitig im Turm.",
@@ -326,6 +374,22 @@ export const QUESTS: Quest[] = [
     reward: 250_000,
     minStars: 4,
     condition: { kind: "commute-under", minutes: 18 },
+  },
+  {
+    id: "tech-master",
+    title: "Forschungs-Meisterschaft",
+    blurb: "Erforsche 20 Tech-Knoten — die Tech-Tree ist halb erschlossen.",
+    reward: 500_000,
+    minStars: 4,
+    condition: { kind: "nodes-researched", count: 20 },
+  },
+  {
+    id: "ten-million",
+    title: "Zehnte Million",
+    blurb: "10 Mio. $ in der Kasse — der Turm ist eine Marke.",
+    reward: 600_000,
+    minStars: 4,
+    condition: { kind: "cash-above", amount: 10_000_000 },
   },
 
   // ───────────────────────── 5★ — Krönung ─────────────────────────

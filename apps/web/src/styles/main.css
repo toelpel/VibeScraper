@@ -48,7 +48,7 @@
   --shadow-3: 0 24px 48px -16px rgba(0, 0, 0, 0.65);
 
   --edge: 16px;
-  --rail-w: 224px;       /* build-menu width incl. its right edge gap */
+  --rail-w: 240px;       /* build-menu width incl. its right edge gap */
   --rail-w-collapsed: 54px;
 
   --font-display: "Limelight", "Cinzel Decorative", serif;
@@ -575,30 +575,45 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   right: 16px;
   top: 16px;
   bottom: 16px;
-  width: 208px;
-  background: var(--c-hud-bg);
+  width: 224px;
+  background:
+    linear-gradient(180deg, rgba(245, 196, 81, 0.04) 0%, rgba(245, 196, 81, 0) 60px),
+    var(--c-hud-bg);
   border: 1px solid var(--c-hud-border);
   border-radius: 14px;
   backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: flex;
   flex-direction: column;
-  padding: 14px 10px;
-  gap: 8px;
+  padding: 12px 10px 10px;
+  gap: 6px;
   z-index: 5;
-  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .build-menu__header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0 4px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 0 2px 10px;
+  border-bottom: 1px solid rgba(245, 196, 81, 0.14);
+  position: relative;
+}
+.build-menu__header::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(245, 196, 81, 0.45), transparent);
+  pointer-events: none;
 }
 .build-menu__title {
   color: var(--c-accent);
   font-family: var(--font-display);
-  letter-spacing: 0.2em;
-  font-size: 13px;
+  letter-spacing: 0.22em;
+  font-size: 14px;
+  text-shadow: 0 0 12px rgba(245, 196, 81, 0.35);
 }
 .build-menu__cancel {
   font-size: 10px;
@@ -616,37 +631,57 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
 .build-menu__scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 4px;
+  margin-right: -2px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 196, 81, 0.22) transparent;
+}
+.build-menu__scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.build-menu__scroll::-webkit-scrollbar-thumb {
+  background: rgba(245, 196, 81, 0.22);
+  border-radius: 3px;
+}
+.build-menu__scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 196, 81, 0.4);
 }
 .build-menu__group {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .build-menu__category {
   font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.22em;
   color: var(--c-text-dim);
-  opacity: 0.7;
-  margin: 10px 4px 6px;
-  font-weight: 500;
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-  padding-top: 10px;
+  margin: 8px 2px 2px;
+  font-weight: 600;
+  padding: 6px 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.build-menu__category::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.08), transparent);
 }
 .build-menu__group:first-of-type .build-menu__category {
-  border-top: none;
   margin-top: 2px;
-  padding-top: 0;
+  padding-top: 2px;
 }
 .build-menu__grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  padding: 0 2px;
+  padding: 0 1px;
 }
 .build-tile {
   position: relative;
@@ -655,87 +690,128 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  aspect-ratio: 1 / 1;
-  padding: 6px 4px 4px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid transparent;
+  aspect-ratio: 1 / 1.12;
+  min-width: 0;
+  padding: 5px 3px 4px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.05);
   color: var(--c-text);
   cursor: pointer;
-  transition: background 150ms ease, border-color 150ms ease, transform 140ms var(--ease-out-fancy);
+  overflow: hidden;
+  transition: background 150ms ease, border-color 150ms ease,
+    transform 140ms var(--ease-out-fancy), box-shadow 180ms ease;
+}
+.build-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(120% 80% at 50% -10%, rgba(245, 196, 81, 0.18), transparent 60%);
+  opacity: 0;
+  transition: opacity 180ms ease;
+  pointer-events: none;
 }
 .build-tile:hover {
-  background: rgba(245, 196, 81, 0.08);
-  border-color: rgba(245, 196, 81, 0.32);
+  background: linear-gradient(180deg, rgba(245, 196, 81, 0.10), rgba(245, 196, 81, 0.03));
+  border-color: rgba(245, 196, 81, 0.4);
   transform: translateY(-1px);
+  box-shadow: 0 6px 16px -8px rgba(245, 196, 81, 0.5);
+}
+.build-tile:hover::before {
+  opacity: 1;
 }
 .build-tile__icon {
-  font-size: 22px;
+  font-size: 28px;
   line-height: 1;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
   pointer-events: none;
+  position: relative;
+  z-index: 1;
 }
 .build-tile__cost {
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--c-text-dim);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   pointer-events: none;
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
 }
 .build-tile__cost--discounted {
   color: #9de6a8;
 }
 .build-tile--active {
-  background: rgba(245, 196, 81, 0.18);
+  background: linear-gradient(180deg, rgba(245, 196, 81, 0.26), rgba(245, 196, 81, 0.10));
   border-color: var(--c-accent);
-  box-shadow: 0 0 14px -4px rgba(245, 196, 81, 0.5);
+  box-shadow: 0 0 18px -4px rgba(245, 196, 81, 0.6), inset 0 0 0 1px rgba(245, 196, 81, 0.25);
+}
+.build-tile--active::before {
+  opacity: 1;
 }
 .build-tile--active .build-tile__cost {
   color: var(--c-accent);
 }
 .build-tile--locked {
-  opacity: 0.45;
-  cursor: not-allowed;
-  filter: grayscale(0.6);
+  opacity: 0.55;
+  cursor: pointer;
+  background: rgba(10, 14, 28, 0.4);
+}
+.build-tile--locked .build-tile__icon {
+  filter: grayscale(0.7) brightness(0.85) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
 }
 .build-tile--locked:hover {
-  background: rgba(255, 255, 255, 0.03);
-  transform: none;
-  border-color: transparent;
+  background: rgba(245, 196, 81, 0.06);
+  border-color: rgba(245, 196, 81, 0.25);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px -8px rgba(245, 196, 81, 0.4);
+  opacity: 0.75;
 }
 .build-tile--poor .build-tile__cost {
   color: var(--c-danger);
 }
 .build-tile__overlay {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 13px;
   color: var(--c-accent);
   position: absolute;
-  inset: 0;
+  top: 3px;
+  right: 3px;
+  width: 16px;
+  height: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(10, 14, 28, 0.55);
-  border-radius: 9px;
+  background: rgba(10, 14, 28, 0.7);
+  border: 1px solid rgba(245, 196, 81, 0.3);
+  border-radius: 50%;
   pointer-events: none;
+  z-index: 2;
+  text-shadow: 0 0 6px rgba(245, 196, 81, 0.5);
 }
 .build-tile--locked .build-tile__overlay {
-  color: var(--c-text-dim);
+  color: rgba(245, 196, 81, 0.75);
 }
 .build-tile__syn-badge {
   position: absolute;
   top: 2px;
-  right: 3px;
+  left: 3px;
   font-size: 9px;
   color: var(--c-accent);
-  opacity: 0.75;
+  opacity: 0.6;
   pointer-events: none;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+  transition: opacity 160ms ease, transform 160ms var(--ease-out-fancy);
 }
 .build-tile:hover .build-tile__syn-badge,
 .build-tile--active .build-tile__syn-badge {
   opacity: 1;
+  transform: scale(1.1);
 }
 
 /* (Removed legacy OccupancyHud/CommuteHud/VibeIndicator styles —
@@ -1612,10 +1688,10 @@ body.mobile-sheet-open {
 
   /* Build-menu compact widths when expanded — even when the rail is open
      it shouldn't eat half the screen. */
-  .build-menu { width: 184px; padding: 10px 8px; }
-  .build-menu__grid { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .build-menu { width: 184px; padding: 10px 8px 8px; }
+  .build-menu__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .build-tile { padding: 4px 2px 3px; }
-  .build-tile__icon { font-size: 18px; }
+  .build-tile__icon { font-size: 24px; }
   .build-tile__cost { font-size: 9px; }
 
   /* News ticker: cap width so it doesn't push toward the bottom-right stack. */

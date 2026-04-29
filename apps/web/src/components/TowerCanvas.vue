@@ -54,6 +54,17 @@ function getElevatorTechMods(): TechModifiers {
   return cachedTechMods;
 }
 
+/**
+ * Per-shaft cooldown for the "Aufzug zurückgesetzt" recovery toast.
+ * Recoveries can fire in bursts during stress (multi-cab shaft, busy
+ * morning rush) and the player doesn't need a toast for each one — they
+ * read the same way at the HUD level. 8 real-time seconds between toasts
+ * per shaft keeps the channel calm. The watchdog itself still recovers
+ * every cab that needs it; only the *notification* is throttled.
+ */
+const lastRecoveryToastByShaft = new Map<number, number>();
+const RECOVERY_TOAST_COOLDOWN_MS = 8000;
+
 function roomAtCell(floor: number, x: number) {
   for (const r of game.state.rooms) {
     const spec = ROOM_SPECS[r.kind];
@@ -139,7 +150,11 @@ onMounted(async () => {
         }
       }
     },
-    onCabRecovered: ({ atFloor }) => {
+    onCabRecovered: ({ shaftX, atFloor }) => {
+      const now = Date.now();
+      const last = lastRecoveryToastByShaft.get(shaftX) ?? 0;
+      if (now - last < RECOVERY_TOAST_COOLDOWN_MS) return;
+      lastRecoveryToastByShaft.set(shaftX, now);
       toasts.push({
         kind: "warn",
         title: "Aufzug zurückgesetzt",

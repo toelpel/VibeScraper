@@ -415,24 +415,39 @@ export const useGameStore = defineStore("game", () => {
     }
   }
 
-  /** One-shot star reward — only fires the first time we hit each tier. */
+  /**
+   * One-shot star reward — only fires the first time we hit each tier.
+   * Iterates from 2 up to the current tier so a multi-tier jump (e.g. 1→3
+   * in a single progression check) still pays out every skipped tier.
+   */
   function awardStarTechPoints(stars: number) {
     state.starTechRewardsClaimed = state.starTechRewardsClaimed ?? [1];
-    if (state.starTechRewardsClaimed.includes(stars)) return;
-    const tp = starTechReward(stars);
-    if (tp > 0) {
-      state.techPoints = (state.techPoints ?? 0) + tp;
+    let totalTp = 0;
+    const claimedTiers: number[] = [];
+    for (let tier = 2; tier <= stars; tier++) {
+      if (state.starTechRewardsClaimed.includes(tier)) continue;
+      const tp = starTechReward(tier);
+      if (tp > 0) {
+        totalTp += tp;
+        claimedTiers.push(tier);
+      }
+      state.starTechRewardsClaimed.push(tier);
+    }
+    if (totalTp > 0) {
+      state.techPoints = (state.techPoints ?? 0) + totalTp;
+      const tierLabel = claimedTiers.length === 1
+        ? `${claimedTiers[0]}★ erreicht`
+        : `${claimedTiers.join("★, ")}★ erreicht`;
       useToastStore().push(
         {
           kind: "celebrate",
-          title: `+${tp} Tech-Punkte`,
-          message: `${stars}★ erreicht — Forschungspunkte gutgeschrieben.`,
+          title: `+${totalTp} Tech-Punkte`,
+          message: `${tierLabel} — Forschungspunkte gutgeschrieben.`,
           icon: "⚛",
         },
         4500,
       );
     }
-    state.starTechRewardsClaimed.push(stars);
   }
 
   /**

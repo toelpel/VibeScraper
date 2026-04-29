@@ -141,11 +141,6 @@ function onBackup() {
         <span class="status-bar__menu-label">Menü</span>
       </button>
     </Tooltip>
-
-    <div v-if="session.saveConflict" class="status-bar__conflict" title="Ein anderer Tab hat zwischenzeitlich gespeichert. Auto-Save pausiert.">
-      <span>⚠</span>
-      <span class="status-bar__menu-label">Konflikt</span>
-    </div>
   </header>
 </template>
 
@@ -294,22 +289,4 @@ function onBackup() {
   letter-spacing: 0.18em;
 }
 
-.status-bar__conflict {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  margin: 4px 4px 4px 0;
-  border: 1px solid rgba(255, 138, 122, 0.5);
-  background: rgba(255, 138, 122, 0.08);
-  color: #ff8a7a;
-  border-radius: var(--r-sm);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  animation: conflict-pulse 1.6s ease-in-out infinite;
-}
-@keyframes conflict-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 138, 122, 0); }
-  50% { box-shadow: 0 0 0 2px rgba(255, 138, 122, 0.25); }
-}
 </style>

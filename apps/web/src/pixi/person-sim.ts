@@ -652,18 +652,23 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
   }
 
   /**
-   * Find the best cab for a trip. With multi-cab shafts (Doppelschacht /
-   * Drei-Cab-Bündel / Express-Bündel) several cabs may cover the same
-   * range — we score each by:
+   * Find the best cab for a trip. With multi-cab shafts and/or multiple
+   * shaft columns, several cabs may cover the same range — we score
+   * each by:
    *   - distance from the cab's current floor to the rider's pickup floor
    *   - how loaded it is (each existing rider adds 0.6 floor-equivalents
    *     of "expected wait")
    *   - a small extra cost when the cab is moving in the *opposite*
-   *     direction of the trip (because SCAN means it'll have to finish
-   *     the current run before picking us up)
+   *     direction of the trip (SCAN means it'll have to finish the
+   *     current run first)
+   *   - horizontal walk cost: when `fromX` is supplied (it always is from
+   *     beginTrip), each cell of horizontal walk to the shaft adds 0.5
+   *     "floor equivalents" of cost. Without this a person 8 cells away
+   *     from shaft A could pick A even when shaft B sits 1 cell away —
+   *     bottlenecking one shaft while the other idles.
    * Lowest score wins. If no cab covers the trip, returns null.
    */
-  function findCabForTrip(fromFloor: number, toFloor: number): ElevatorCab | null {
+  function findCabForTrip(fromFloor: number, toFloor: number, fromX?: number): ElevatorCab | null {
     let best: ElevatorCab | null = null;
     let bestDist = Infinity;
     const tripDir = Math.sign(toFloor - fromFloor);
@@ -671,11 +676,14 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       if (fromFloor < c.lowFloor || fromFloor > c.highFloor) continue;
       if (toFloor < c.lowFloor || toFloor > c.highFloor) continue;
       let dist = Math.abs(c.floor - fromFloor) + c.riders.length * 0.6;
-      // Wrong-direction penalty: if cab is heading away from us, expect
-      // a longer wait (it has to finish its current SCAN sweep first).
       if (c.direction !== 0 && tripDir !== 0 && c.direction !== tripDir) {
         const span = c.highFloor - c.lowFloor;
         dist += Math.max(2, span * 0.3);
+      }
+      if (fromX !== undefined) {
+        const cabX = c.shaftX * CELL_PX + CELL_PX / 2;
+        const walkCells = Math.abs(fromX - cabX) / CELL_PX;
+        dist += walkCells * 0.5;
       }
       if (dist < bestDist) {
         bestDist = dist;
@@ -683,6 +691,63 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       }
     }
     return best;
+  }
+
+  /**
+   * Sweep stale stops out of every cab.
+   *
+   * A "stale" stop is one with no current claimant: no rider whose
+   * `destFloor` is that floor, and no `waiting`/`walking_exit` person
+   * who summoned this specific cab and stands on that floor. Stale
+   * stops accumulate when a person mid-trip gets re-decided by
+   * `decideActivity` (hour boundary), or when a rider was force-ejected
+   * by a watchdog or chain-change recompute. Without this prune, the
+   * cab keeps stopping at floors with nobody to board/alight — every
+   * such visit is an "empty cycle" that the player sees as a stuck
+   * elevator opening doors at random floors and eventually triggering
+   * "Aufzug zurückgesetzt".
+   *
+   * Run once per frame before `stepCabs`. O(R + N) where R = total
+   * riders across all cabs, N = total runtimes — cheap.
+   *
+   * Note: `justClosedFloor` is independent — its cooldown is enforced
+   * downstream in `countEligibleStops` / `pickNextDirection` /
+   * `nextTargetFloorInDir`, so we don't need to special-case it here.
+   */
+  function pruneStaleStopsAllCabs(): void {
+    if (cabs.size === 0) return;
+    const validByCab = new Map<string, Set<number>>();
+    for (const c of cabs.values()) validByCab.set(c.id, new Set());
+    // Riders' destinations.
+    for (const c of cabs.values()) {
+      const valid = validByCab.get(c.id)!;
+      for (const rid of c.riders) {
+        const rt = runtimes.get(rid);
+        if (rt && rt.destFloor !== null) valid.add(rt.destFloor);
+      }
+    }
+    // Waiters' / walkers' pickup floors — only credit the cab they
+    // actually summoned (multi-cab shafts have several cabs per column;
+    // we don't want to drag every cab to a floor that one specific cab
+    // is responsible for).
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "waiting" && rt.state !== "walking_exit") continue;
+      if (rt.summonedCabId === null) continue;
+      const valid = validByCab.get(rt.summonedCabId);
+      if (!valid) continue;
+      const c = cabs.get(rt.summonedCabId);
+      if (!c) continue;
+      if (rt.floor < c.lowFloor || rt.floor > c.highFloor) continue;
+      valid.add(rt.floor);
+    }
+    // Drop anything not in valid.
+    for (const c of cabs.values()) {
+      const valid = validByCab.get(c.id)!;
+      if (c.stops.size === 0) continue;
+      for (const f of [...c.stops]) {
+        if (!valid.has(f)) c.stops.delete(f);
+      }
+    }
   }
 
   /**
@@ -764,7 +829,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
    * the trip. Returns null when neither covers it (person stays put).
    */
   function pickRoute(rt: PersonRuntime, toFloor: number): Route | null {
-    const cab = findCabForTrip(rt.floor, toFloor);
+    const cab = findCabForTrip(rt.floor, toFloor, rt.x);
     const stairs = findStairsForTripFromX(rt.x, rt.floor, toFloor);
     const distance = Math.abs(toFloor - rt.floor);
     if (stairs && (distance <= STAIRS_PREFER_THRESHOLD || !cab)) {
@@ -996,6 +1061,23 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
     rt.activity = decision.activity;
     const dest = pickDestinationRoom(rt.data, decision.activity);
+    // Already heading there — don't restart the trip. Restarting used to
+    // call `beginTrip` again every sim-hour, which `cancelTransit`-ed the
+    // current rider out of the cab and leaked their `destFloor` stop
+    // (the cab kept visiting their old destination floor with nobody to
+    // alight). Over a busy hour with 30 commuters this leaked dozens of
+    // empty stops and eventually triggered the watchdog "Aufzug
+    // zurückgesetzt" toast. Short-circuit when the trip is still valid.
+    if (
+      dest &&
+      rt.destRoomId !== null &&
+      dest.id === rt.destRoomId &&
+      (rt.state === "walking_exit" || rt.state === "waiting" ||
+        rt.state === "riding" || rt.state === "walking_in" ||
+        rt.state === "walking_to_stairs" || rt.state === "climbing_stairs")
+    ) {
+      return;
+    }
     if (!dest || dest.id === rt.currentRoomId) {
       rt.destRoomId = null;
       rt.destFloor = null;
@@ -1211,7 +1293,7 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           }
           rt.summonedCabId = null;
         }
-        const cab = findCabForTrip(rt.floor, rt.destFloor);
+        const cab = findCabForTrip(rt.floor, rt.destFloor, rt.x);
         if (cab) {
           rt.summonedCabId = cab.id;
           rt.shaftX = cab.shaftX;
@@ -1538,7 +1620,16 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     const madeProgress = floorMoved || doorAdvanced;
     if (hasWork && !madeProgress) {
       c.unprogressedMs += deltaMs;
-      if (c.unprogressedMs > WATCHDOG_MS) recoverCab(c);
+      // Only force-recover when there are no real customers anywhere on
+      // the chain. With a real waiter present the cab will service them
+      // soon (or the SCAN scheduler is just resolving direction). The
+      // "no progress for 6s" signal is a fall-back, not a strict timer
+      // — without this guard we recover cabs that are mid-deliberation
+      // during a busy morning rush, and the player sees a flurry of
+      // "Aufzug zurückgesetzt" toasts in legit traffic.
+      if (c.unprogressedMs > WATCHDOG_MS && !cabHasRealCustomers(c)) {
+        recoverCab(c);
+      }
     } else {
       c.unprogressedMs = 0;
     }
@@ -2080,6 +2171,11 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     if (!paused) {
       // Cap deltaMs to avoid huge jumps when tab regains focus.
       const dt = Math.min(deltaMs, 200);
+      // Sweep stale stops before the cab loop runs — eliminates the
+      // "Aufzug zurückgesetzt" recoveries that fire after a busy hour
+      // boundary, when riders got re-routed by decideActivity but their
+      // old destFloor stops were still queued in the cab.
+      pruneStaleStopsAllCabs();
       stepCabs(dt, elapsedMs);
       for (const rt of runtimes.values()) stepPerson(rt, dt, elapsedMs, simTick);
     }

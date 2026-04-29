@@ -1,10 +1,11 @@
 import { computeCommute } from "./commute.js";
 import type { GameState } from "./game-state.js";
 import type { Person } from "./persons.js";
+import { STAR_GATES } from "./progression.js";
 import type { RoomKind } from "./rooms.js";
 import { ROOM_SPECS } from "./rooms.js";
 import { previewSynergies } from "./synergies.js";
-import { roomOccupancy } from "./tenants.js";
+import { roomOccupancy, totalOccupancy } from "./tenants.js";
 
 /**
  * "What do my people want next?" — a prioritized list of unmet needs that
@@ -241,27 +242,20 @@ function topReason(persons: Person[]): string {
 function starProgressionHint(state: GameState, total: Map<RoomKind, number>): DemandItem | null {
   const stars = state.stars;
   if (stars >= 5) return null;
-  // Very rough mirror of progression.ts thresholds — surface the most
-  // visible missing pieces.
-  const have = state.rooms.length;
+  // Mirror progression.ts STAR_GATES exactly — anything else lies to the
+  // player and the upgrade silently never fires.
+  const gate = STAR_GATES.find((g) => g.stars === stars + 1);
+  if (!gate) return null;
+  const people = totalOccupancy(state.rooms, state.tick, state.stars, state.persons).people;
   const need: string[] = [];
-  let priority = 40;
-  if (stars === 1) {
-    if (have < 8) need.push(`${8 - have} weitere Räume`);
-    if ((total.get("elevator-shaft") ?? 0) < 1) need.push("Aufzug");
-    priority = 55;
-  } else if (stars === 2) {
-    if (have < 18) need.push(`${18 - have} weitere Räume`);
-    if ((total.get("restaurant") ?? 0) < 1) need.push("Restaurant");
-    if ((total.get("hotel") ?? 0) < 2) need.push("2 Hotelzimmer");
-  } else if (stars === 3) {
-    if (have < 32) need.push(`${32 - have} weitere Räume`);
-    if ((total.get("cinema") ?? 0) < 1) need.push("Kino");
-  } else if (stars === 4) {
-    if ((total.get("cathedral") ?? 0) < 1) need.push("Cathedral (Hochzeit)");
-    if ((total.get("metro") ?? 0) < 1) need.push("Metro-Anbindung");
+  if (people < gate.peopleMin) {
+    need.push(`${people}/${gate.peopleMin} Personen im Tower`);
+  }
+  for (const k of gate.requiresKinds) {
+    if ((total.get(k) ?? 0) < 1) need.push(roomKindLabel(k));
   }
   if (need.length === 0) return null;
+  const priority = stars === 1 ? 55 : 40;
   return {
     id: `star-${stars + 1}`,
     kind: "star-progression",
@@ -270,6 +264,14 @@ function starProgressionHint(state: GameState, total: Map<RoomKind, number>): De
     title: `Auf dem Weg zu ${stars + 1}★`,
     body: `Noch fehlt: ${need.join(", ")}.`,
   };
+}
+
+function roomKindLabel(kind: RoomKind): string {
+  const map: Partial<Record<RoomKind, string>> = {
+    office: "Büro", condo: "Condo", hotel: "Hotel", restaurant: "Restaurant",
+    cinema: "Kino", "party-hall": "Ballroom", cathedral: "Cathedral",
+  };
+  return map[kind] ?? kind;
 }
 
 /** Suggest the most impactful synergy chain we could build. */

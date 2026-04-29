@@ -984,48 +984,37 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 3-cell-wide dining room. Hero (table_group) takes most of the width;
-  // bar_counter sits in a corner; pendant_lamps run along the top.
+  // 3-cell-wide dining room. Bar sits at the back-left against the wall;
+  // tables fill the floor in front of it. Pendant lamps hang along the top
+  // ceiling band. Tables intentionally smaller (0.4 maxHeightFrac, was 0.55)
+  // — the bistro group was dominating the silhouette and clashing stylistically
+  // with the rest of the room.
+  // Z-order: bar_counter is on the BACK layer so the front-facing tables
+  // render on top of it (bar visually behind tables, like a real bistro
+  // where you walk past the bar to reach a table).
   restaurant: {
     family: "restaurant",
     shell: RESTAURANT_SHELL,
     layers: [
       {
         layer: "back",
+        role: "bar_counter",
+        placement: { kind: "fg-corner", corner: "left", bottomInset: 1, widthFrac: 0.3, maxHeightFrac: 0.55 },
+        presence: 1,
+        jitter: { x: 1 },
+      },
+      {
+        layer: "back",
         role: "pendant_lamps",
-        placement: { kind: "back-scaled", topInset: 2, height: 10 },
+        placement: { kind: "back-scaled", topInset: 1, height: 4 },
         alpha: 0.95,
         tintPalette: RESTAURANT_PENDANT_TINTS,
       },
       {
         layer: "hero",
-        // Two dining modes: small bistro tables (intimate) vs long communal
-        // table (farmhouse/family-style) — picked deterministically per
-        // restaurant seed.
         role: "table_group",
-        pickFrom: ["table_group", "communal_table"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.62 },
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.4 },
         jitter: { x: 4 },
-      },
-      {
-        layer: "fg",
-        role: "bar_counter",
-        // Bar always sits left now, so wine_rack can claim the right.
-        placement: { kind: "fg-corner", corner: "left", bottomInset: 1, widthFrac: 0.32 },
-        presence: 0.45,
-        jitter: { x: 1 },
-      },
-      {
-        layer: "fg2",
-        role: "wine_rack",
-        placement: {
-          kind: "fg-corner",
-          corner: "right",
-          bottomInset: 1,
-          widthFrac: 0.13,
-          maxHeightFrac: 0.85,
-        },
-        presence: 0.35,
       },
     ],
   },
@@ -1329,25 +1318,19 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
   },
 
   // 2-cell modern open-plan workspace. Hero alternates between shared
-  // workbench (collaborative bench) and standing-desk row (variable height
-  // setup) per coworking seed — gives a stack of coworking floors visible
-  // workflow variety. Lounge seating forms the back band, optional phone
-  // booth pod in a corner.
+  // workbench and standing-desk row per coworking seed. Lounge seating
+  // sits in the right-front corner (was a stretched back band — the single
+  // sofa asset looked horribly distorted at full width). Phone booth pod
+  // takes the left corner.
   coworking: {
     family: "coworking",
     shell: COWORKING_SHELL,
     layers: [
       {
-        layer: "back",
-        role: "lounge_seating",
-        placement: { kind: "back-scaled", topInset: 4, height: 14 },
-        alpha: 0.92,
-      },
-      {
         layer: "hero",
         role: "shared_bench",
-        pickFrom: ["shared_bench", "standing_desks"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        // standing_desks variant removed — read off-style in adjacent rooms.
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.47 },
         jitter: { x: 4 },
       },
       {
@@ -1355,12 +1338,25 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "phone_booth",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "left",
           bottomInset: 1,
           widthFrac: 0.18,
           maxHeightFrac: 0.85,
         },
-        presence: 0.45,
+        presence: 0.5,
+        jitter: { x: 1 },
+      },
+      {
+        layer: "fg2",
+        role: "lounge_seating",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.36,
+          maxHeightFrac: 0.5,
+        },
+        presence: 0.7,
         jitter: { x: 1 },
       },
     ],
@@ -1579,29 +1575,56 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
 
   // 3-cell open-air rooftop garden. No back wall (the sky-blue shell is
   // the back). Hero alternates between a lush plant array and a glass
-  // greenhouse module. Optional teak bench in a corner.
+  // greenhouse module. The wide cross-section needs a lot more greenery —
+  // we add a back-row plant cluster (tinted to vary), a left-corner plant
+  // accent, and bump the teak bench to always-present so the room reads
+  // as a real garden instead of a mostly-empty terrace.
   "rooftop-garden": {
     family: "rooftop-garden",
     shell: ROOFTOP_GARDEN_SHELL,
     layers: [
       {
+        // Back row of foliage — same plant_array sprite tinted darker, set
+        // taller against the back so it reads as a separate band of plants
+        // behind the hero. Adds visible depth and fills horizontal width.
+        layer: "back",
+        role: "plant_array",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        alpha: 0.85,
+        tintPalette: [0x9ac890, 0xa8c8a0, 0x90b888],
+      },
+      {
         layer: "hero",
         role: "plant_array",
         pickFrom: ["plant_array", "greenhouse_panels"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.78 },
         jitter: { x: 4 },
       },
       {
         layer: "fg",
+        role: "plant_array",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.28,
+          maxHeightFrac: 0.6,
+        },
+        presence: 0.85,
+        tintPalette: [0xffffff, 0xb8d8a8, 0xcce0a8, 0xa8c898],
+        jitter: { x: 1 },
+      },
+      {
+        layer: "fg2",
         role: "teak_bench",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
-          widthFrac: 0.26,
-          maxHeightFrac: 0.55,
+          widthFrac: 0.3,
+          maxHeightFrac: 0.5,
         },
-        presence: 0.55,
+        presence: 1,
         jitter: { x: 1 },
       },
     ],
@@ -1688,30 +1711,41 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 1-cell EV charging bay. Charging station as hero, optional parked car
-  // accent. Both can appear together (charger doing its job).
+  // 1-cell EV charging bay. The car is the visual hero (it's what the
+  // player recognizes); the charging post is a smaller accent next to it.
+  // Sizes per user feedback: charging_station ~60% smaller than before
+  // (was maxHeightFrac 0.85), parked_car ~60% larger (was widthFrac 0.55,
+  // maxHeightFrac 0.4). Anchored to opposite fixed corners so they never
+  // overlap — car left, charger right, both always render.
   "ev-charger": {
     family: "ev-charger",
     shell: EV_CHARGER_SHELL,
     layers: [
       {
         layer: "hero",
-        role: "charging_station",
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.85 },
+        role: "parked_car",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.84,
+          maxHeightFrac: 0.61,
+        },
+        presence: 1,
         jitter: { x: 2 },
       },
       {
         layer: "fg",
-        role: "parked_car",
+        role: "charging_station",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
-          widthFrac: 0.55,
-          maxHeightFrac: 0.4,
+          widthFrac: 0.46,
+          maxHeightFrac: 0.85,
         },
-        presence: 0.5,
-        jitter: { x: 2 },
+        presence: 1,
+        jitter: { x: 1 },
       },
     ],
   },

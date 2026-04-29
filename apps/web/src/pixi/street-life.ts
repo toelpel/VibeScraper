@@ -148,7 +148,14 @@ const PALETTE_HAIR = [0x2a1810, 0x6a4028, 0xa07252, 0xd0a878, 0x8a8a8a];
 const WALK_FPS = 7;
 
 function pick<T>(arr: readonly T[], r: number): T {
-  return arr[Math.floor(r * arr.length) % arr.length]!;
+  // r may be negative — JS `%` preserves the sign of the dividend, so callers
+  // that pass `(worldX * k) % 1` get a (-1, 1) value, which would index `arr[-n]`
+  // and return undefined. That undefined then poisoned `.fill({color})` and
+  // aborted the entire ticker pass, leaving the canvas black on first mount
+  // (before sprite textures cached and the fallback rect path stopped firing).
+  const len = arr.length;
+  const idx = ((Math.floor(r * len) % len) + len) % len;
+  return arr[idx]!;
 }
 
 function rand(): number {

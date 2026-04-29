@@ -85,11 +85,15 @@ export const api = {
     return etag ? { ...data, etag } : data;
   },
 
-  createSave: (name: string, state: GameState) =>
-    request<{ id: number; createdAt: string }>("/api/saves", {
+  createSave: async (name: string, state: GameState): Promise<{ id: number; createdAt: string; etag?: string }> => {
+    const { data, response } = await request<{ id: number; createdAt: string }>("/api/saves", {
       method: "POST",
       body: JSON.stringify({ name, state }),
-    }),
+      withResponse: true,
+    });
+    const etag = response.headers.get("ETag");
+    return etag ? { ...data, etag } : data;
+  },
 
   /**
    * Persist `state` to slot `id`. If `etag` is provided, the server enforces

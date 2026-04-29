@@ -144,11 +144,15 @@ export function createRivalsLayer(): RivalsLayer {
           const region = Math.sin(c * 0.7 + r * 1.3 + rival.windowSeed * 0.0001) * 0.5 + 0.5;
           const litChance = floorWeight * (0.35 + region * 0.45);
           if (noise > litChance) continue;
-          // Some windows flicker rapidly (TVs); most are steady.
-          const isFlickery = (s & 31) === 0;
-          const flick = isFlickery
-            ? 0.4 + 0.6 * Math.abs(Math.sin(elapsed * 0.012 + s * 0.0001))
-            : 0.7 + 0.3 * Math.sin((elapsed * 0.0006) + (s * 0.0001));
+          // Gentle, low-frequency shimmer. Two slightly detuned sines per
+          // window (seeded by `s`) keep it from feeling synchronized without
+          // ever strobing. No threshold-based effects — distant rivals should
+          // read as "lived-in", not as a TV wall.
+          const phase = s * 0.0001;
+          const flick =
+            0.62 +
+            0.34 * Math.sin(elapsed * 0.0011 + phase) +
+            0.20 * Math.sin(elapsed * 0.0022 + phase * 2.3);
           const colorIdx = (s & 7) < 5 ? 0 : 1;
           const wColor = palette[colorIdx]!;
           const wx = x + 3 + c * (winW + 2);
@@ -157,12 +161,16 @@ export function createRivalsLayer(): RivalsLayer {
             color: wColor,
             alpha: 0.7 * flick * nightFactor,
           });
-          // Bloom around bright windows for atmosphere
-          if (flick > 0.85 && nightFactor > 0.6) {
-            gfx.windows.rect(wx - 1, wy - 1, winW + 2, winH + 2).fill({
-              color: wColor,
-              alpha: 0.12 * nightFactor,
-            });
+          // Soft bloom — alpha scales smoothly with brightness so the halo
+          // breathes with the window instead of popping in/out at a threshold.
+          if (nightFactor > 0.6) {
+            const bloomA = Math.max(0, flick - 0.78) * 0.45;
+            if (bloomA > 0.01) {
+              gfx.windows.rect(wx - 1, wy - 1, winW + 2, winH + 2).fill({
+                color: wColor,
+                alpha: bloomA * nightFactor,
+              });
+            }
           }
         }
       }

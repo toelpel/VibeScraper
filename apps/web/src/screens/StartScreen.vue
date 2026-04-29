@@ -47,7 +47,7 @@ const showNewTower = ref(false);
 const showRecover = ref(false);
 const recoveryCode = ref<string | null>(null);
 /** Pending entry-into-game once the user has dismissed the recovery dialog. */
-let pendingEnter: { id: number; name: string } | null = null;
+let pendingEnter: { id: number; name: string; etag: string | null } | null = null;
 const toast = ref<string | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -93,9 +93,9 @@ async function createTower(name: string, seed: number) {
     // modal is open since it owns the modal.
     await maybeOfferRecoveryCode();
     if (recoveryCode.value) {
-      pendingEnter = { id: res.id, name };
+      pendingEnter = { id: res.id, name, etag: res.etag ?? null };
     } else {
-      session.enterGame(res.id, name);
+      session.enterGame(res.id, name, res.etag ?? null);
     }
   } catch (e) {
     say(e instanceof Error ? e.message : "Fehler beim Erstellen");
@@ -105,7 +105,7 @@ async function createTower(name: string, seed: number) {
 function dismissRecoveryDialog() {
   recoveryCode.value = null;
   if (pendingEnter) {
-    session.enterGame(pendingEnter.id, pendingEnter.name);
+    session.enterGame(pendingEnter.id, pendingEnter.name, pendingEnter.etag);
     pendingEnter = null;
   }
 }
