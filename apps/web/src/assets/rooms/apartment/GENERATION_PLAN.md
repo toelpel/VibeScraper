@@ -60,5 +60,11 @@ Condo hero is now `pickFrom: ["sofa_living", "bed_unit", "kitchen_block"]` — t
 
 Hotel recipe is **unaffected** — hotel keeps its forced `bed_unit` hero (no pickFrom), so adding kitchen_block to the asset folder doesn't show up in hotel rooms.
 
+### Sizing fix
+
+Condo `maxHeightFrac` reduced from `0.6 → 0.5` after user feedback that the bed was 10-20% larger than the other heroes. Root cause: `bed_unit_01.png`'s autocropped aspect ratio is more square than `sofa_living` (wide+short) or `kitchen_block` (wide+short), so it hit the height cap while the others were width-limited. Lowering the cap to 0.5 brings bed in line with the others without visibly shrinking sofa or kitchen.
+
+Hotel keeps `maxHeightFrac: 0.6` — its bed is the only hero in a 1-cell room and SHOULD dominate.
+
 ## Reuse for `hotel`?
 The apartment family folder is also a candidate parent for the `hotel` recipe — both are residential rooms. When wiring hotel later, consider sharing the `apartment` folder vs. creating a separate `hotel/`. Decision pending the visual difference (hotel = checkered tiled bed, etc.).

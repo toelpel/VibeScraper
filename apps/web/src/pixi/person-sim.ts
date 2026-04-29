@@ -1160,12 +1160,22 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       // Moving: pick direction if undecided.
       if (c.direction === 0) c.direction = pickNextDirection(c);
       if (c.direction === 0) {
-        // Truly idle. But if a fresh summons names our exact parked floor we
-        // should snap into the door cycle so a parked-idle cab still serves
-        // people on its own floor. The justClosedFloor guard prevents an
-        // immediate re-open for someone who couldn't board last cycle.
+        // Truly idle. Snap `c.floor` to the *exact* integer slab — not
+        // 4.99 left over from a mid-flight target that got cancelled, and
+        // not 5.01 from a fp-rounded approach. The 0.02 `atIntegerFloor`
+        // tolerance is too loose: with c.floor=4.99 the snap-into-doors
+        // below would fire while the cab is visually still between
+        // floors. Doors open in front of the slab, sims board/alight at
+        // the rounded floor, doors close, distance-based cooldown never
+        // trips (we never moved), 1.8s time-cooldown clears, doors
+        // re-open at the same off-grid spot — the open/close-without-
+        // moving loop the player keeps reporting. Always snapping when
+        // idle eliminates the whole class of off-grid stop bugs.
+        c.floor = hereInt;
+        // Snap into the door cycle if a fresh summons names our floor.
+        // The justClosedFloor guard prevents an immediate re-open for
+        // someone who couldn't board last cycle.
         if (
-          atIntegerFloor &&
           c.stops.has(hereInt) &&
           c.justClosedFloor !== hereInt
         ) {
@@ -1179,6 +1189,8 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       const target = nextTargetFloorInDir(c);
       if (target === null) {
         c.direction = pickNextDirection(c);
+        // If still idle after that and we're not on an integer floor,
+        // snap to the nearest one next iteration via the idle branch.
         runWatchdog(c, deltaMs);
         continue;
       }

@@ -283,7 +283,8 @@ onUnmounted(() => {
     <PersonDetail />
     <RoomDetail />
     <HelpModal />
-    <TechTreePanel />
+    <!-- Desktop tech-tree only — mobile gets its own MobileTechSheet via MobileShell. -->
+    <TechTreePanel v-if="!isMobile" />
     <TutorialOverlay />
     <EndgameModal v-if="ui.endgameVisible" />
     <PhotoMode />

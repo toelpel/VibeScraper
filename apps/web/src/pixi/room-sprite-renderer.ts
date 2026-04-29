@@ -554,9 +554,12 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         // A vertical stack of 6 condos in a tower now produces ~2 of each,
         // making the building read as a real mixed-use apartment block
         // instead of a monoculture of identical units.
+        // maxHeightFrac=0.5 (down from 0.6) so the more square-aspect
+        // bed_unit doesn't dominate vertically vs the wider sofa/kitchen
+        // (which were already width-limited at this size).
         role: "sofa_living",
         pickFrom: ["sofa_living", "bed_unit", "kitchen_block"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
         jitter: { x: 3 },
       },
       {

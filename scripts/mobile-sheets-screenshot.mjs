@@ -33,8 +33,8 @@ const skipTut = page.getByRole("button", { name: /tutorial überspringen/i });
 if (await skipTut.count()) await skipTut.first().click({ force: true });
 await page.waitForTimeout(500);
 
-const sheets = ["build", "people", "quests", "more"];
-const labelMap = { build: /bauen/i, people: /menschen/i, quests: /ziele/i, more: /mehr/i };
+const sheets = ["build", "people", "quests", "tech", "more"];
+const labelMap = { build: /bauen/i, people: /menschen/i, quests: /ziele/i, tech: /tech/i, more: /mehr/i };
 for (const s of sheets) {
   // Switch to the next sheet: setMobileTab swaps when the target differs,
   // so we don't need an explicit close. But we DO need the prior sheet's

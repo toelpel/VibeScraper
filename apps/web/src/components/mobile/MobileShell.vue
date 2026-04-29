@@ -22,6 +22,7 @@ import MobileBuildSheet from "./MobileBuildSheet.vue";
 import MobileMoreSheet from "./MobileMoreSheet.vue";
 import MobilePeopleSheet from "./MobilePeopleSheet.vue";
 import MobileQuestsSheet from "./MobileQuestsSheet.vue";
+import MobileTechSheet from "./MobileTechSheet.vue";
 import MobileTopBar from "./MobileTopBar.vue";
 
 const ui = useUiStore();
@@ -36,20 +37,24 @@ onUnmounted(() => {
 
 function close() {
   ui.closeMobileTab();
+  // The desktop tech-tree modal can also open directly via the HUD `T`
+  // shortcut or research-tooltip. On mobile we treat that as "open the
+  // Tech sheet" so there's only one tech UI in play.
+  if (ui.showTechTree) ui.closeTechTree();
 }
 
-function openTechFromTab() {
-  // Tech tab opens the existing fullscreen modal directly — no sheet needed.
-  ui.openTechTree();
-  ui.closeMobileTab();
-}
-
-// When the Tech tab is selected, immediately bounce to the tech tree modal.
+// If something opens the desktop tech-tree on mobile (e.g. tapping a locked
+// room in the build sheet calls `ui.openTechTree()`), redirect to the mobile
+// sheet instead of letting the desktop modal render. We keep the desktop
+// flag in sync so the existing call-sites don't need to know about the tab.
 import { watch } from "vue";
 watch(
-  () => ui.mobileTab,
-  (t) => {
-    if (t === "tech") openTechFromTab();
+  () => ui.showTechTree,
+  (open) => {
+    if (!open) return;
+    ui.closeTechTree();
+    // Only open the sheet if it wasn't already showing — don't toggle off.
+    if (ui.mobileTab !== "tech") ui.setMobileTab("tech");
   },
 );
 </script>
@@ -71,6 +76,7 @@ watch(
   <MobileBuildSheet :open="ui.mobileTab === 'build'" @close="close" />
   <MobilePeopleSheet :open="ui.mobileTab === 'people'" @close="close" />
   <MobileQuestsSheet :open="ui.mobileTab === 'quests'" @close="close" />
+  <MobileTechSheet :open="ui.mobileTab === 'tech'" @close="close" />
   <MobileMoreSheet :open="ui.mobileTab === 'more'" @close="close" />
 </template>
 
