@@ -1341,12 +1341,28 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   border-radius: 6px;
   background: transparent;
   transition: background 150ms ease;
-  width: 100%;
+  flex: 1;
   text-align: center;
   letter-spacing: 0.04em;
 }
 .room-detail__demolish:hover {
   background: rgba(232, 97, 90, 0.1);
+}
+.room-detail__move {
+  font-size: 11px;
+  color: #f5c451;
+  padding: 8px 12px;
+  border: 1px solid rgba(245, 196, 81, 0.32);
+  border-radius: 6px;
+  background: transparent;
+  transition: background 150ms ease;
+  flex: 1;
+  text-align: center;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.room-detail__move:hover {
+  background: rgba(245, 196, 81, 0.1);
 }
 .room-detail__vibe strong {
   font-size: 13px;
@@ -1354,7 +1370,8 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
 }
 .room-detail__actions {
   display: flex;
-  justify-content: flex-end;
+  gap: 8px;
+  justify-content: stretch;
 }
 
 /* ---------- Celebration toasts ---------- */
@@ -1473,6 +1490,25 @@ body.is-mobile .person-detail {
   -webkit-overflow-scrolling: touch;
   border-radius: 16px;
   z-index: 13;
+}
+/* PersonDetail is a drill-down from RoomDetail (the player taps a person
+   inside a room). On mobile it must visually sit ABOVE RoomDetail —
+   without raising z-index it would render behind because PersonDetail
+   appears earlier in GameScreen.vue's DOM. A faint scrim under it dims
+   the room panel so the layering reads as a stack. */
+body.is-mobile .person-detail {
+  z-index: 15;
+  box-shadow: 0 -16px 32px -8px rgba(0, 0, 0, 0.55);
+}
+body.is-mobile .person-detail::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(2px);
+  z-index: -1;
+  pointer-events: none;
 }
 body.is-mobile .toasts {
   /* Toasts float just above the bottom-nav, full-width with breathing room. */

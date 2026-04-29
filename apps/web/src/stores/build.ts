@@ -19,6 +19,11 @@ export const useBuildStore = defineStore("build", () => {
   const selected = ref<RoomKind | null>(null);
   const hoverFloor = ref<number | null>(null);
   const hoverX = ref<number | null>(null);
+  // When set, the player is relocating an existing room rather than building
+  // a new one. We reuse the same ghost-preview / collision flow by mirroring
+  // the source room's kind into `selected`, but `place()` calls `moveRoom`
+  // (gratis, preserves id + tenant mappings) instead of `placeRoom` + `spend`.
+  const movingId = ref<string | null>(null);
 
   const game = useGameStore();
 
@@ -33,7 +38,20 @@ export const useBuildStore = defineStore("build", () => {
   }
 
   function select(kind: RoomKind | null) {
+    // Picking any build target — or clearing it — also exits an in-progress
+    // move. This means the existing Esc / cancel-button paths
+    // (`select(null)`) double as "abort move".
+    movingId.value = null;
     selected.value = kind;
+  }
+
+  /** Begin relocating an existing room. Lobby-0 is anchored, like demolition. */
+  function startMove(roomId: string) {
+    if (roomId === "lobby-0") return;
+    const room = game.state.rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    movingId.value = roomId;
+    selected.value = room.kind;
   }
 
   function setHover(floor: number | null, x: number | null) {
@@ -42,11 +60,16 @@ export const useBuildStore = defineStore("build", () => {
   }
 
   function canAfford(): boolean {
+    if (movingId.value) return true;
     if (!selected.value) return false;
     return game.state.cash >= effectiveCost(selected.value);
   }
 
   function isUnlocked(): boolean {
+    // The room is already standing — its tech prereq is irrelevant for a
+    // relocation (and may even have been removed from the tree since it was
+    // built).
+    if (movingId.value) return true;
     if (!selected.value) return false;
     return isRoomUnlocked(game.state.unlockedNodes ?? [], selected.value);
   }
@@ -55,6 +78,9 @@ export const useBuildStore = defineStore("build", () => {
     if (!selectedSpec.value) return false;
     const { width, height } = selectedSpec.value;
     for (const r of game.state.rooms) {
+      // Skip the source room while moving so a wide room can shift one cell
+      // sideways and partially overlap its own old footprint.
+      if (movingId.value && r.id === movingId.value) continue;
       const rSpec = ROOM_SPECS[r.kind];
       const overlapX = x < r.x + rSpec.width && x + width > r.x;
       const overlapY =
@@ -69,6 +95,15 @@ export const useBuildStore = defineStore("build", () => {
     if (!canAfford()) return false;
     if (!isUnlocked()) return false;
     if (collides(floor, x)) return false;
+    if (movingId.value) {
+      const id = movingId.value;
+      const ok = game.moveRoom(id, floor, x);
+      if (ok) {
+        movingId.value = null;
+        selected.value = null;
+      }
+      return ok;
+    }
     game.placeRoom(selected.value, floor, x);
     game.spend(effectiveCost(selected.value));
     return true;
@@ -116,7 +151,9 @@ export const useBuildStore = defineStore("build", () => {
     selectedSpec,
     hoverFloor,
     hoverX,
+    movingId,
     select,
+    startMove,
     setHover,
     canAfford,
     isUnlocked,

@@ -1115,12 +1115,15 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       },
       {
         layer: "hero",
-        role: "lobby_desk",
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
+        // Two upscale lobby hero variants: concierge_desk (reception mode)
+        // vs armchair_pair (lounge-seating mode). Both are boutique-hotel
+        // aesthetic with marble + brass. Replaced the original lobby_desk
+        // (didn't read well visually).
+        role: "concierge_desk",
+        pickFrom: ["concierge_desk", "armchair_pair"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
         jitter: { x: 2 },
-        // 70% of lobbies have the desk visible — the rest read as a quieter
-        // "secondary lobby" entrance (with bench in back).
-        presence: 0.7,
+        presence: 0.75,
       },
       {
         layer: "fg",
@@ -1489,6 +1492,18 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
         jitter: { x: 3 },
       },
+      {
+        layer: "fg",
+        role: "yoga_props",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.4,
+        },
+        presence: 0.55,
+      },
     ],
   },
 
@@ -1512,6 +1527,18 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
         jitter: { x: 3 },
       },
+      {
+        layer: "fg",
+        role: "guitar_stand",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.13,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.5,
+      },
     ],
   },
 
@@ -1534,6 +1561,18 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         pickFrom: ["sculpture_pedestal", "viewing_bench"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
         jitter: { x: 3 },
+      },
+      {
+        layer: "fg",
+        role: "info_plaque",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.10,
+          maxHeightFrac: 0.5,
+        },
+        presence: 0.5,
       },
     ],
   },
@@ -1775,6 +1814,18 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
         jitter: { x: 2 },
       },
+      {
+        layer: "fg",
+        role: "security_coffee",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.5,
+      },
     ],
   },
 
@@ -1795,6 +1846,18 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "housekeeping_cart",
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
         jitter: { x: 2 },
+      },
+      {
+        layer: "fg",
+        role: "mop_bucket",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.5,
       },
     ],
   },
@@ -1818,6 +1881,30 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         pickFrom: ["altar", "pews"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
         jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "floor_candelabra",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.07,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.65,
+      },
+      {
+        layer: "fg2",
+        role: "floor_candelabra",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.07,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.65,
       },
     ],
   },

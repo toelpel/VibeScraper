@@ -1,5 +1,6 @@
 import {
   CELL_PX,
+  ELEVATOR_CAB_CAPACITY,
   FLOOR_PX,
   ROOM_SPECS,
   type GameState,
@@ -55,7 +56,7 @@ const PET_PALETTE = [0xa07252, 0x6a4a36, 0xd0a878, 0x4a3424, 0xe8d4a8];
 const HAIR_PALETTE = [0x2a1810, 0x6a4028, 0xa07252, 0xd0a878, 0x8a8a8a, 0xb84a30];
 
 // --- Capacity ---
-const CAB_CAPACITY = 8;
+const CAB_CAPACITY = ELEVATOR_CAB_CAPACITY;
 
 // --- Anti-deadlock tuning ---
 /** How long after a door-close the just-closed floor is excluded from
@@ -1965,13 +1966,19 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   /**
    * Count named persons currently located *inside* each room — what the
-   * player visually sees in that room cell. Persons in `idle/spawning/walking_in`
-   * are counted toward their `currentRoomId`. Persons in transit
-   * (`walking_exit/waiting/boarding/riding/alighting/walking_to_stairs/climbing_stairs/leaving/absent`)
-   * are excluded: they're at the shaft entrance, inside a cab, on stairs, or
-   * off-tower. This is the honest "Belegung" — replaces the fake diurnal
-   * sine-wave that used to power RoomDetail and was disconnected from real
-   * person traffic.
+   * player visually sees in that room cell.
+   *
+   * - Regular rooms: persons in `idle/spawning/walking_in` whose
+   *   `currentRoomId` matches.
+   * - Elevator-shaft cells: cab riders when the cab is at this floor +
+   *   anyone waiting/boarding/alighting at this floor on this column. The
+   *   "Belegung" of a shaft cell is therefore the live cab+queue presence
+   *   the player can see — not 0 just because nobody is technically
+   *   "inside the room" in the state-machine sense.
+   *
+   * Persons in transit elsewhere
+   * (`walking_exit/walking_to_stairs/climbing_stairs/leaving/absent`) are
+   * excluded — they're between rooms or off-tower.
    */
   function getRoomPopulation(): Map<string, number> {
     const out = new Map<string, number>();
@@ -1981,7 +1988,39 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       if (!id) continue;
       out.set(id, (out.get(id) ?? 0) + 1);
     }
+    // Elevator-shaft cells: surface live cab + queue presence on the shaft
+    // cell at the cab's current floor. We attribute riders to the single
+    // cell at `Math.round(cab.floor)` (so a 5-cell shaft doesn't show 5×
+    // riders). Waiters/boarders/alighters get added to the cell on their
+    // own floor.
+    for (const cab of cabs.values()) {
+      const cabFloor = Math.round(cab.floor);
+      if (cabFloor < cab.lowFloor || cabFloor > cab.highFloor) continue;
+      const cellId = shaftCellAt(cab.shaftX, cabFloor);
+      if (cellId && cab.riders.length > 0) {
+        out.set(cellId, (out.get(cellId) ?? 0) + cab.riders.length);
+      }
+    }
+    for (const rt of runtimes.values()) {
+      if (
+        rt.state !== "waiting" &&
+        rt.state !== "boarding" &&
+        rt.state !== "alighting"
+      ) continue;
+      if (rt.shaftX === null) continue;
+      const cellId = shaftCellAt(rt.shaftX, rt.floor);
+      if (!cellId) continue;
+      out.set(cellId, (out.get(cellId) ?? 0) + 1);
+    }
     return out;
+  }
+
+  /** Look up the elevator-shaft room.id at column x and floor f, if any. */
+  function shaftCellAt(x: number, f: number): string | null {
+    for (const r of opts.state.rooms) {
+      if (r.kind === "elevator-shaft" && r.x === x && r.floor === f) return r.id;
+    }
+    return null;
   }
 
   /**

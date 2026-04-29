@@ -351,6 +351,23 @@ export const useGameStore = defineStore("game", () => {
     runPersonSync();
   }
 
+  /**
+   * Relocate an existing room to a new (floor, x). Mutates the placed-room
+   * record in place — same id, same kind — so person `homeRoomId` /
+   * `workRoomId` references stay valid and no move-out / fire / vacancy
+   * events are accidentally triggered. The build store performs the
+   * collision check before calling this.
+   */
+  function moveRoom(id: string, floor: number, x: number): boolean {
+    const room = state.rooms.find((r) => r.id === id);
+    if (!room) return false;
+    room.floor = floor;
+    room.x = x;
+    evaluateQuests();
+    runPersonSync();
+    return true;
+  }
+
   function evaluateQuests() {
     state.completedQuests = state.completedQuests ?? [];
     state.seenQuests = state.seenQuests ?? [];
@@ -462,6 +479,7 @@ export const useGameStore = defineStore("game", () => {
     tick,
     placeRoom,
     removeRoom,
+    moveRoom,
     spend,
     credit,
     research,

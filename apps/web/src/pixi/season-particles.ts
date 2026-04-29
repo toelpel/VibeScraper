@@ -43,9 +43,9 @@ const SNOW_PALETTE = [0xffffff, 0xeaf2ff, 0xc6d8ff];
 const LEAF_PALETTE = [0xe08a4a, 0xc66a3a, 0xf5b04a, 0x8a4a2a, 0xb86a3a];
 const BLOSSOM_PALETTE = [0xffd4ea, 0xffc0d6, 0xfff0f0, 0xffe6f0];
 
-const SNOW_COUNT = 48;
-const LEAF_COUNT = 14;
-const BLOSSOM_COUNT = 18;
+const SNOW_COUNT = 28;
+const LEAF_COUNT = 8;
+const BLOSSOM_COUNT = 10;
 
 function pick<T>(arr: readonly T[], r: number): T {
   return arr[Math.floor(r * arr.length) % arr.length]!;

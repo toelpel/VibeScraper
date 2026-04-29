@@ -132,18 +132,24 @@ onMounted(async () => {
     onHover: (floor, x) => build.setHover(floor, x),
     onPlace: (floor, x) => {
       const kind = build.selected;
+      const wasMoving = build.movingId !== null;
       const ok = build.place(floor, x);
       if (ok && kind) {
         scene?.refreshRooms();
         const spec = ROOM_SPECS[kind];
-        const econ = ROOM_ECONOMY[kind];
         const wx = (x + spec.width / 2) * CELL_PX;
         const wy = -(floor + spec.height) * FLOOR_PX - 8;
-        scene?.floatTextWorld(wx, wy, `−$${spec.cost.toLocaleString("en-US")}`, 0xff9a6a);
-        if (econ.rent > 0) {
-          setTimeout(() => {
-            scene?.floatTextWorld(wx, wy, `+$${econ.rent}/min`, 0x9de6a8);
-          }, 260);
+        if (wasMoving) {
+          // Move is gratis — surface a gold confirmation instead of a cost.
+          scene?.floatTextWorld(wx, wy, "Verschoben", 0xf5c451);
+        } else {
+          const econ = ROOM_ECONOMY[kind];
+          scene?.floatTextWorld(wx, wy, `−$${spec.cost.toLocaleString("en-US")}`, 0xff9a6a);
+          if (econ.rent > 0) {
+            setTimeout(() => {
+              scene?.floatTextWorld(wx, wy, `+$${econ.rent}/min`, 0x9de6a8);
+            }, 260);
+          }
         }
       }
       return ok;

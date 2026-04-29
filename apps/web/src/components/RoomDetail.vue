@@ -2,6 +2,7 @@
 import {
   CHAIN_META,
   DEMOLITION_REFUND_RATIO,
+  ELEVATOR_CAB_CAPACITY,
   ROOM_ECONOMY,
   ROOM_SPECS,
   canScheduleWedding,
@@ -168,6 +169,24 @@ const livePeople = computed(() => {
 });
 
 /**
+ * For elevator-shaft cells the static `ROOM_CAPACITY` (=6) is the routing
+ * comfort-load, not a physical capacity — confusing as a denominator
+ * because the cab actually fits up to 8 riders. Override the displayed
+ * cap to the real cab limit so "X/8" reads as the player expects, and
+ * relabel "Belegung" → "Im Aufzug" so the readout names what it is
+ * (cab riders + waiters at this floor).
+ */
+const occupancyDisplay = computed(() => {
+  const r = room.value;
+  if (!r) return { label: "Belegung", count: 0, cap: 0 };
+  const count = livePeople.value;
+  if (r.kind === "elevator-shaft") {
+    return { label: "Im Aufzug", count, cap: ELEVATOR_CAB_CAPACITY };
+  }
+  return { label: "Belegung", count, cap: details.value?.cap ?? 0 };
+});
+
+/**
  * Vacancy chip data for the room — null when the room is fully filled or
  * isn't a residence/workplace at all. Drives the small banner above the
  * people list ("Wohnung steht leer" / "Sucht Mitarbeiter:in").
@@ -275,6 +294,14 @@ function demolish() {
   if (ok) ui.selectRoom(null);
 }
 
+function move() {
+  const r = room.value;
+  if (!r || r.id === "lobby-0") return;
+  build.startMove(r.id);
+  // Close the panel so the player sees the ghost preview under their cursor.
+  ui.selectRoom(null);
+}
+
 const weddingForRoom = computed(() => {
   const r = room.value;
   if (!r || r.kind !== "cathedral") return null;
@@ -379,10 +406,10 @@ function callOffWedding() {
 
     <!-- Secondary stats -->
     <section class="room-detail__stats">
-      <div :title="`${livePeople} Person(en) gerade im Raum (Live-Sim)`">
-        <small>Belegung</small>
+      <div :title="`${occupancyDisplay.count} Person(en) gerade im Raum (Live-Sim)`">
+        <small>{{ occupancyDisplay.label }}</small>
         <strong>
-          {{ livePeople }}<span style="opacity: 0.4">/{{ details.cap }}</span>
+          {{ occupancyDisplay.count }}<span style="opacity: 0.4">/{{ occupancyDisplay.cap }}</span>
         </strong>
       </div>
       <div v-if="vibeShare">
@@ -601,6 +628,9 @@ function callOffWedding() {
     </section>
 
     <footer v-if="room.id !== 'lobby-0'" class="room-detail__actions">
+      <button class="room-detail__move" @click="move" title="Raum an einer neuen Stelle absetzen — kostenlos">
+        Verschieben · gratis
+      </button>
       <button class="room-detail__demolish" @click="demolish">
         Abreissen · {{ Math.round(details.spec.cost * DEMOLITION_REFUND_RATIO).toLocaleString("en-US") }}$ zurück
       </button>

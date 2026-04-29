@@ -20,3 +20,13 @@ export const FLOOR_HEIGHT = 1;
  * and not consequence-free.
  */
 export const DEMOLITION_REFUND_RATIO = 0.75;
+
+/**
+ * Max riders an elevator cab can carry simultaneously. The static
+ * `ROOM_CAPACITY[elevator-shaft] = 6` value is the *comfort load* used by
+ * `elevator.ts` for routing — over 6 riders, the per-floor cost ramps up
+ * linearly; the cab still fits up to 8 before refusing to board. This
+ * constant is the physical-fit ceiling, used by RoomDetail's "Im Aufzug"
+ * readout and by person-sim's boarding logic.
+ */
+export const ELEVATOR_CAB_CAPACITY = 8;

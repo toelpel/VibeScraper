@@ -26,7 +26,6 @@ import MobilePeopleSheet from "./MobilePeopleSheet.vue";
 import MobileQuestsSheet from "./MobileQuestsSheet.vue";
 import MobileTechSheet from "./MobileTechSheet.vue";
 import MobileTopBar from "./MobileTopBar.vue";
-import RoomPreview from "./RoomPreview.vue";
 
 const ui = useUiStore();
 const build = useBuildStore();
@@ -57,13 +56,19 @@ watch(
 //
 // MobileBuildSheet emits `pick-drag` when the user long-presses a card.
 // MobileShell takes over: selects the room (so the Pixi ghost activates),
-// closes the sheet, renders a floating ghost at the pointer, and routes
-// document-level pointer events into `build.hoverAtScreen` /
-// `build.placeAtScreen` (registered by TowerCanvas on mount).
+// closes the sheet, and routes document-level pointer events into
+// `build.hoverAtScreen` / `build.placeAtScreen` (registered by TowerCanvas
+// on mount).
 //
-// "Drop point" is offset 56 px above the finger so the player's thumb
-// doesn't hide the targeted floor.
-const DRAG_OFFSET_Y = 56;
+// Visual model:
+//   • Drop point is 92 px ABOVE the finger so the thumb (≈ 30-40 mm radius)
+//     leaves the targeted cell clearly visible.
+//   • A small ICON-ONLY pill snapshot of what's being placed parks at the
+//     top center — it confirms the choice without blocking the tower.
+//   • A drop-pin marker sits at the actual target and pulses gold/red
+//     based on whether the placement is valid. The Pixi scene's existing
+//     hover ghost shows the cell-snapped preview behind the pin.
+const DRAG_OFFSET_Y = 92;
 const dragKind = ref<RoomKind | null>(null);
 const dragX = ref(0);
 const dragY = ref(0);
@@ -138,27 +143,37 @@ function endDrag() {
   <Transition name="build-chip">
     <div v-if="build.selected && !dragKind" class="build-chip">
       <span class="build-chip__icon">{{ ROOM_ICON[build.selected] }}</span>
-      <span class="build-chip__label">{{ ROOM_DISPLAY[build.selected]?.label ?? build.selected }} · platzieren</span>
-      <button class="build-chip__cancel" aria-label="Bauen abbrechen" @click="build.select(null)">×</button>
+      <span class="build-chip__label">{{ ROOM_DISPLAY[build.selected]?.label ?? build.selected }} · {{ build.movingId ? 'verschieben' : 'platzieren' }}</span>
+      <button class="build-chip__cancel" :aria-label="build.movingId ? 'Verschieben abbrechen' : 'Bauen abbrechen'" @click="build.select(null)">×</button>
     </div>
   </Transition>
 
-  <!-- Drag ghost — follows the pointer while a long-press drag is active.
-       pointer-events:none so it never intercepts the pumpHover flow. -->
+  <!-- Drag-mode top pill: tells the player WHAT they're placing without
+       hiding the canvas. Stays anchored under the TopBar. -->
   <Transition name="ghost">
     <div
       v-if="dragKind"
-      :class="['build-ghost', dragValid ? 'build-ghost--ok' : 'build-ghost--bad']"
-      :style="{ left: `${dragX}px`, top: `${dragY - 56}px` }"
+      :class="['drag-pill', dragValid ? 'drag-pill--ok' : 'drag-pill--bad']"
     >
-      <div class="build-ghost__card">
-        <RoomPreview :kind="dragKind" />
-        <div class="build-ghost__label">
-          <span>{{ ROOM_DISPLAY[dragKind]?.label ?? dragKind }}</span>
-          <small>{{ dragValid ? "loslassen → bauen" : "ungültig" }}</small>
-        </div>
-      </div>
-      <div class="build-ghost__pin"></div>
+      <span class="drag-pill__icon">{{ ROOM_ICON[dragKind] }}</span>
+      <span class="drag-pill__label">{{ ROOM_DISPLAY[dragKind]?.label ?? dragKind }}</span>
+      <span class="drag-pill__hint">{{ dragValid ? "loslassen → bauen" : "ungültig" }}</span>
+    </div>
+  </Transition>
+
+  <!-- Drop-pin marker — sits at the actual target (offset above finger so
+       the thumb doesn't hide the targeted cell). Pulses gold over a valid
+       drop, red otherwise. The Pixi scene draws the cell-snapped ghost
+       behind the pin. -->
+  <Transition name="ghost">
+    <div
+      v-if="dragKind"
+      :class="['drop-pin', dragValid ? 'drop-pin--ok' : 'drop-pin--bad']"
+      :style="{ left: `${dragX}px`, top: `${dragY - 92}px` }"
+    >
+      <div class="drop-pin__core"></div>
+      <div class="drop-pin__ring"></div>
+      <div class="drop-pin__line"></div>
     </div>
   </Transition>
 
@@ -236,88 +251,133 @@ function endDrag() {
   transform: translateX(-50%) translateY(20px);
 }
 
-/* Drag ghost — translucent floating card that tracks the finger while a
-   long-press drag is in progress. Tinted gold over a valid drop, red
-   otherwise. The pin below the card marks the actual drop coordinate
-   (offset 56 px above the finger so the player's thumb doesn't hide
-   the targeted floor). */
-.build-ghost {
+/* Drag-mode top pill — anchored under TopBar so it never overlaps the
+   canvas area where the finger is working. Just a tiny "what" label;
+   the "where" is the drop-pin below. */
+.drag-pill {
   position: fixed;
+  top: calc(56px + max(env(safe-area-inset-top), 0px));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 60;
-  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 10px;
+  background: var(--surf-3);
+  border: 1px solid var(--gold-line-strong);
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--c-text);
   pointer-events: none;
   user-select: none;
-  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.5));
+  box-shadow: var(--gold-glow-strong), var(--shadow-2);
+  white-space: nowrap;
 }
-.build-ghost__card {
-  width: 168px;
-  height: 116px;
-  border-radius: 14px;
-  overflow: hidden;
-  background: linear-gradient(180deg, rgba(20, 24, 44, 0.96), rgba(8, 10, 22, 0.98));
-  border: 2px solid var(--c-accent);
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  transition: border-color 160ms ease, transform 160ms ease;
+.drag-pill__icon {
+  font-size: 18px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
 }
-.build-ghost__card > svg { flex: 1; min-height: 0; }
-.build-ghost__label {
-  padding: 4px 10px 6px;
-  display: flex;
-  flex-direction: column;
-  background: rgba(8, 10, 22, 0.85);
-  border-top: 1px solid var(--line-soft);
-}
-.build-ghost__label span {
+.drag-pill__label {
   font-family: var(--font-display);
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   color: var(--c-accent);
 }
-.build-ghost__label small {
+.drag-pill__hint {
   font-size: 9px;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--c-text-dim);
-  margin-top: 1px;
+  padding-left: 8px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line-mid);
 }
-.build-ghost__pin {
+.drag-pill--bad {
+  border-color: var(--c-danger);
+  box-shadow: 0 0 22px -4px rgba(232, 97, 90, 0.55), var(--shadow-2);
+}
+.drag-pill--bad .drag-pill__label { color: var(--c-danger); }
+
+/* Drop-pin — sits at the actual target (finger position + 92 px above).
+   The Pixi scene already draws a translucent cell-snapped ghost of the
+   selected room; the pin is a small precise marker on top of that. */
+.drop-pin {
+  position: fixed;
+  z-index: 59;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  user-select: none;
+  width: 0;
+  height: 0;
+}
+.drop-pin__core {
   position: absolute;
   left: 50%;
-  bottom: -52px;
-  width: 16px;
-  height: 16px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--c-accent);
-  border: 3px solid rgba(8, 10, 22, 0.9);
-  transform: translate(-50%, 0);
-  box-shadow: 0 0 0 6px rgba(245, 196, 81, 0.25), 0 0 14px -2px rgba(245, 196, 81, 0.55);
-  animation: pin-pulse 1.2s ease-in-out infinite;
+  border: 2px solid rgba(8, 10, 22, 0.9);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 12px -2px rgba(245, 196, 81, 0.65);
 }
-.build-ghost--bad .build-ghost__card {
-  border-color: var(--c-danger);
-  transform: scale(0.96);
+.drop-pin__ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 196, 81, 0.55);
+  transform: translate(-50%, -50%);
+  animation: ring-pulse 1.2s ease-in-out infinite;
 }
-.build-ghost--bad .build-ghost__label span { color: var(--c-danger); }
-.build-ghost--bad .build-ghost__pin {
+/* Vertical guide-line from drop-pin down to the finger so the player can
+   feel the relationship between "where I tap" and "where it lands". */
+.drop-pin__line {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 92px;
+  margin-top: 4px;
+  background: linear-gradient(180deg, rgba(245, 196, 81, 0.8), rgba(245, 196, 81, 0.05));
+  transform: translateX(-50%);
+  border-radius: 2px;
+}
+.drop-pin--bad .drop-pin__core {
   background: var(--c-danger);
-  box-shadow: 0 0 0 6px rgba(232, 97, 90, 0.25);
+  box-shadow: 0 0 12px -2px rgba(232, 97, 90, 0.65);
 }
-@keyframes pin-pulse {
-  0%, 100% { transform: translate(-50%, 0) scale(1); }
-  50% { transform: translate(-50%, 0) scale(1.15); }
+.drop-pin--bad .drop-pin__ring { border-color: rgba(232, 97, 90, 0.55); }
+.drop-pin--bad .drop-pin__line {
+  background: linear-gradient(180deg, rgba(232, 97, 90, 0.8), rgba(232, 97, 90, 0.05));
+}
+@keyframes ring-pulse {
+  0%, 100% {
+    width: 36px;
+    height: 36px;
+    opacity: 0.85;
+  }
+  50% {
+    width: 56px;
+    height: 56px;
+    opacity: 0.2;
+  }
 }
 .ghost-enter-active,
 .ghost-leave-active {
-  transition: opacity 140ms ease, transform 220ms var(--ease-out-fancy);
+  transition: opacity 160ms ease, transform 220ms var(--ease-out-fancy);
 }
-.ghost-enter-from {
-  opacity: 0;
-  transform: translate(-50%, -100%) scale(0.7);
-}
+.ghost-enter-from,
 .ghost-leave-to {
   opacity: 0;
-  transform: translate(-50%, -100%) scale(1.15);
+}
+.drag-pill.ghost-enter-from,
+.drag-pill.ghost-leave-to {
+  transform: translateX(-50%) translateY(-12px);
 }
 </style>

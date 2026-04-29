@@ -224,6 +224,7 @@ function cancelPress() {
 <template>
   <MobileSheet
     :open="props.open"
+    tall
     title="Bauen"
     subtitle="Halten und ziehen oder antippen"
     @close="emit('close')"
