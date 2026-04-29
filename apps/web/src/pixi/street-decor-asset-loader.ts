@@ -181,6 +181,19 @@ export function getCachedDecorTexture(url: string): Texture | null {
 /**
  * Load all decor textures (including animation frames). Idempotent —
  * call once at scene init.
+ *
+ * Cropping strategy:
+ *   - **Standalone assets** (no animation): each PNG gets its own tight
+ *     alpha-bbox crop (legacy behavior, unchanged).
+ *   - **Animation groups** (base + N frames): all frames in the group are
+ *     cropped to the *union* of their per-frame alpha-bboxes. This is the
+ *     critical fix for walk-cycle flicker: PixelLab's per-frame poses
+ *     have slightly different vertical extents, so independent crops
+ *     produce textures of different sizes — the renderer's `targetH /
+ *     texture.height` scale factor then jitters per frame, which the
+ *     player sees as the figure pulsing in size. Sharing a single bbox
+ *     keeps every frame identical-sized so the cycle reads as smooth
+ *     limb motion only.
  */
 export async function warmDecorAssets(): Promise<void> {
   const baseUrls = ASSETS.map((a) => a.url);
@@ -195,9 +208,30 @@ export async function warmDecorAssets(): Promise<void> {
   const urls = [...baseUrls, ...animUrls].filter((u) => !loadedUrls.has(u));
   if (urls.length === 0) return;
   await Assets.load(urls);
+
+  // Mark every URL loaded first so subsequent crop calls can read pixels.
+  for (const url of urls) loadedUrls.add(url);
+
+  // Build the set of URLs that belong to an animation group. For each
+  // group we'll do a shared-bbox crop instead of per-asset.
+  const grouped = new Set<string>();
+  for (const [baseId, baseMap] of ANIMATION_URLS.entries()) {
+    const baseAsset = ASSETS.find((a) => a.id === baseId);
+    for (const [, frames] of baseMap.entries()) {
+      const groupUrls: string[] = [];
+      if (baseAsset) groupUrls.push(baseAsset.url);
+      for (const url of frames) {
+        if (url) groupUrls.push(url);
+      }
+      cropTexturesToUnionBbox(groupUrls);
+      for (const u of groupUrls) grouped.add(u);
+    }
+  }
+
+  // Standalone (un-grouped) assets get the per-PNG tight crop.
   for (const url of urls) {
+    if (grouped.has(url)) continue;
     autoCropDecorTexture(url);
-    loadedUrls.add(url);
   }
 }
 
@@ -223,6 +257,118 @@ export function getPedestrianAnimation(
     frames.push(tex);
   }
   return frames;
+}
+
+interface AlphaBbox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  srcW: number;
+  srcH: number;
+}
+
+/**
+ * Read pixels from a loaded texture's source canvas/image and return the
+ * tight alpha bbox. Threshold matches `autoCropDecorTexture`. Returns
+ * null when no opaque pixel is found or the source can't be drawn into
+ * a 2D canvas (cross-origin, missing resource, etc.).
+ */
+function computeAlphaBbox(url: string): AlphaBbox | null {
+  const tex = Assets.get(url);
+  if (!(tex instanceof Texture)) return null;
+  const source = tex.source;
+  const srcW = source.width;
+  const srcH = source.height;
+  if (srcW === 0 || srcH === 0) return null;
+
+  const resource = (source as unknown as { resource: unknown }).resource;
+  if (
+    !(resource instanceof HTMLImageElement) &&
+    !(resource instanceof HTMLCanvasElement) &&
+    !(typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap)
+  ) {
+    return null;
+  }
+
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = srcW;
+    canvas.height = srcH;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(resource as CanvasImageSource, 0, 0);
+    const data = ctx.getImageData(0, 0, srcW, srcH).data;
+
+    let minX = srcW, minY = srcH, maxX = -1, maxY = -1;
+    const ALPHA_THRESHOLD = 80;
+    for (let y = 0; y < srcH; y++) {
+      const rowBase = y * srcW * 4 + 3;
+      for (let x = 0; x < srcW; x++) {
+        if (data[rowBase + x * 4]! > ALPHA_THRESHOLD) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return null;
+    return { minX, minY, maxX, maxY, srcW, srcH };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Apply a shared crop rectangle (the union of per-frame alpha bboxes) to
+ * every URL in an animation group. Each frame ends up with identical
+ * texture dimensions so the renderer's `targetH / texture.height` scale
+ * stays constant across the cycle — no per-frame size jitter.
+ *
+ * Frames that all have **near-identical** bboxes already (e.g. trees,
+ * stationary objects accidentally bundled into a group) get a tight
+ * crop just like the standalone path; the shared bbox only widens
+ * meaningfully for actual motion cycles.
+ */
+function cropTexturesToUnionBbox(urls: readonly string[]): void {
+  if (urls.length === 0) return;
+  const bboxes: AlphaBbox[] = [];
+  for (const url of urls) {
+    const bb = computeAlphaBbox(url);
+    if (bb) bboxes.push(bb);
+  }
+  if (bboxes.length === 0) return;
+
+  // Ensure all bboxes share the source dimensions; bail if not (mixed-
+  // size bundles can't share a single bbox safely).
+  const first = bboxes[0]!;
+  const { srcW, srcH } = first;
+  for (const bb of bboxes) {
+    if (bb.srcW !== srcW || bb.srcH !== srcH) return;
+  }
+
+  let minX = srcW, minY = srcH, maxX = -1, maxY = -1;
+  for (const bb of bboxes) {
+    if (bb.minX < minX) minX = bb.minX;
+    if (bb.minY < minY) minY = bb.minY;
+    if (bb.maxX > maxX) maxX = bb.maxX;
+    if (bb.maxY > maxY) maxY = bb.maxY;
+  }
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  // Same "barely cropping anything" guard as the per-asset path.
+  if (cropW >= srcW * 0.95 && cropH >= srcH * 0.95) return;
+
+  for (const url of urls) {
+    const tex = Assets.get(url);
+    if (!(tex instanceof Texture)) continue;
+    const cropped = new Texture({
+      source: tex.source,
+      frame: new Rectangle(minX, minY, cropW, cropH),
+    });
+    Assets.cache.set(url, cropped);
+  }
 }
 
 /**

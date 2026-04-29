@@ -427,7 +427,10 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // pixel-art outlines that, when upscaled 4-6×, read as "stamped on top of"
   // the soft-rendered parallax background. A tiny blur filter knocks the
   // edges back so the sprites integrate. Strength is updated per redraw
-  // based on camera zoom (0 below ~3×, ramps to ~0.55 at MAX_ZOOM=6).
+  // based on camera zoom (0 below ~3×, ramps to ~0.28 at MAX_ZOOM=6).
+  // Halved from the original 0.55 ceiling once the new PixelLab batch
+  // landed — those sprites read sharp enough that the old blur was over-
+  // softening detail that's now worth seeing.
   const roomSpriteBlur = new BlurFilter({ strength: 0, quality: 2 });
   roomSprites.filters = [roomSpriteBlur];
   const spriteRenderer: RoomSpriteRenderer = createRoomSpriteRenderer({
@@ -1053,15 +1056,17 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         continue;
       }
       const r = decorRng(c, 1);
-      // New roulette weights: a slot for bicycle racks (4%) replaces some
-      // of the old "empty sidewalk" tail. Trees/cars/etc retain the same
-      // visual frequency they had with procedural draws.
+      // Roulette weights. Parked-car range narrowed from [0.28..0.52]
+      // (24% of cells) to [0.28..0.45] (17%) — ~30% fewer parked
+      // vehicles after playtest feedback that the curb felt over-stuffed.
+      // The freed range becomes empty sidewalk, which reads as breathing
+      // room rather than wasted space.
       if (r < 0.28) drawTree(cx, treeAssets, c);
-      else if (r < 0.52) drawCar(cx, vehicleAssets, c);
-      else if (r < 0.58) drawHydrant(cx, hydrantAssets, c);
-      else if (r < 0.66) drawBench(cx, benchAssets, c);
-      else if (r < 0.72) drawTrashBin(cx, trashAssets, c);
-      else if (r < 0.76) drawBicycleRack(cx, bicycleAssets, c);
+      else if (r < 0.45) drawCar(cx, vehicleAssets, c);
+      else if (r < 0.51) drawHydrant(cx, hydrantAssets, c);
+      else if (r < 0.59) drawBench(cx, benchAssets, c);
+      else if (r < 0.65) drawTrashBin(cx, trashAssets, c);
+      else if (r < 0.69) drawBicycleRack(cx, bicycleAssets, c);
       // remainder: empty sidewalk
     }
   }
@@ -1238,7 +1243,10 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       // where pixel-art outlines start dominating screen-space and feel
       // "stamped on" relative to the soft parallax skyline.
       const z = camera.zoom;
-      roomSpriteBlur.strength = z <= 3 ? 0 : Math.min(0.55, (z - 3) * 0.18);
+      // Blur disabled — testing whether the new PixelLab assets read
+      // well at all zooms without softening. Re-enable by restoring:
+      //   roomSpriteBlur.strength = z <= 3 ? 0 : Math.min(0.28, (z - 3) * 0.09);
+      roomSpriteBlur.strength = 0;
     }
     redrawFrame();
     redrawShadowsAndRim();

@@ -123,16 +123,16 @@ const CAR_SPEED_PX_MS = 0.09;          // ~ 1 cell / 360 ms — calm city pace
                                        // as freeway-fast on a city street)
 
 /**
- * Per-asset speed multiplier on top of the base pedestrian speed. Four
- * rounds of playtest tuning settled on walkers ≈0.37× and jogger ≈0.44×.
+ * Per-asset speed multiplier on top of the base pedestrian speed. Five
+ * rounds of playtest tuning settled on walkers ≈0.28× and jogger ≈0.33×.
  * The original 0.025 px/ms felt "rushed" at every density we tried —
  * sprite-rendered pedestrians read as smaller-and-faster than the old
  * vector blobs, so the multiplier had to drop more than expected.
  */
 function pedestrianSpeedMul(asset: DecorAsset | null): number {
-  if (!asset) return 0.37;
-  if (asset.id.includes("jogger")) return 0.44;
-  return 0.37;
+  if (!asset) return 0.28;
+  if (asset.id.includes("jogger")) return 0.33;
+  return 0.28;
 }
 
 const PALETTE_BODY = [0xc66a3a, 0x4a7ab0, 0x6a8a3a, 0x9a4070, 0xb86a8a, 0x4a3a6a, 0xc8a85a];
@@ -256,7 +256,10 @@ export function createStreetLife(): StreetLifeLayer {
       taxi: 3,
       delivery_van: 2,
       pickup_truck: 2,
-      motorcycle: 2,
+      // Motorcycles excluded from moving traffic — the sprite is shown
+      // without a rider, so a self-driving bike at full speed reads as
+      // a glitch. They still spawn as parked decor (see drawCar).
+      motorcycle: 0,
       bus: 1,
       ambulance: 1,
       food_truck: 1,
@@ -266,6 +269,7 @@ export function createStreetLife(): StreetLifeLayer {
       const w = KIND_WEIGHT[a.kind];
       for (let i = 0; i < w; i++) weighted.push(a);
     }
+    if (weighted.length === 0) return all[0]!;
     return weighted[Math.floor(rand() * weighted.length)] ?? all[0]!;
   }
 
