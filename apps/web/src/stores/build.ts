@@ -1,4 +1,5 @@
 import {
+  DEMOLITION_REFUND_RATIO,
   ROOM_SPECS,
   computeTechModifiers,
   costMulFor,
@@ -84,13 +85,13 @@ export const useBuildStore = defineStore("build", () => {
     return null;
   }
 
-  /** Remove a room at the given cell; refund 50% of its (post-tech) cost. Protect the starter lobby. */
+  /** Remove a room at the given cell; refund `DEMOLITION_REFUND_RATIO` of its (post-tech) cost. Protect the starter lobby. */
   function demolishAt(floor: number, x: number): boolean {
     const room = roomAt(floor, x);
     if (!room) return false;
     if (room.id === "lobby-0") return false;
     game.removeRoom(room.id);
-    game.credit(Math.round(effectiveCost(room.kind) * 0.5));
+    game.credit(Math.round(effectiveCost(room.kind) * DEMOLITION_REFUND_RATIO));
     return true;
   }
 

@@ -326,6 +326,38 @@ const SERVICE_PLANT_TINTS: readonly number[] = [
 ];
 
 /**
+ * Cafe family shell — third-wave coffee shop palette: warm earth-tone walls
+ * (terracotta/cinnamon), polished medium-wood floor with cream specular,
+ * brass-toned wainscot. Reads as inviting and warm, distinct from the
+ * darker boutique-shop palette (which is charcoal+cream).
+ */
+const CAFE_SHELL: ShellPalette = {
+  walls: [
+    0x4a3a2c, // warm cinnamon
+    0x4e3a2a, // terracotta
+    0x52402e, // burnt sienna
+    0x483428, // chocolate
+    0x504030, // chestnut warm
+    0x4c3a2e, // cocoa
+  ],
+  floors: [
+    0x3a2818, // medium walnut plank
+    0x402c1a, // honey oak
+    0x382616, // dark walnut
+    0x442e1c, // chestnut floor
+  ],
+  floorAccent: [
+    0xd8b888, // cream sheen
+    0xe8c890, // pale gold
+    0xc8a878, // warm wheat
+    0xd0b080, // honey highlight
+  ],
+  wainscot: [
+    0x886040, 0x906848, 0x806038, 0x986840,
+  ],
+};
+
+/**
  * Hotel family shell. Sits in the same `apartment/` asset folder as condo
  * but uses a warmer, more saturated palette to read as "hospitality" vs
  * "domestic". Slightly darker walls (cozy night-stay feel), warmer floors
@@ -765,9 +797,44 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
+  // 2-cell third-wave coffee shop. Espresso bar is the central hero, a
+  // wall-mounted chalkboard menu band sits in the back, optional bistro
+  // table accent in a corner.
+  cafe: {
+    family: "cafe",
+    shell: CAFE_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "wall_menu",
+        placement: { kind: "back-scaled", topInset: 2, height: 10 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "espresso_bar",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        jitter: { x: 3 },
+      },
+      {
+        layer: "fg",
+        role: "cafe_table_pair",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.28,
+          maxHeightFrac: 0.6,
+        },
+        presence: 0.55,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
   // Recipe stubs for upcoming kinds — uncomment as artwork lands.
   // warehouse, security, housekeeping, cinema, party-hall, cathedral,
-  // metro, rooftop-garden, coworking, data-center, ev-charger, cafe,
+  // metro, rooftop-garden, coworking, data-center, ev-charger,
   // library, clinic, rooftop-bar, yoga-studio, podcast-studio, art-gallery.
   // See assets/rooms/README.md for the expected role names per family.
 };

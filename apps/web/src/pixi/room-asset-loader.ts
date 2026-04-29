@@ -22,7 +22,8 @@ export type AssetFamily =
   | "restaurant"
   | "warehouse"
   | "gym"
-  | "service";
+  | "service"
+  | "cafe";
 
 /**
  * Roles within a family. Not every family uses every role — the renderer

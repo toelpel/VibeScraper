@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   CHAIN_META,
+  DEMOLITION_REFUND_RATIO,
   ROOM_ECONOMY,
   ROOM_SPECS,
   canScheduleWedding,
@@ -588,7 +589,7 @@ function callOffWedding() {
 
     <footer v-if="room.id !== 'lobby-0'" class="room-detail__actions">
       <button class="room-detail__demolish" @click="demolish">
-        Abreissen · {{ Math.round(details.spec.cost * 0.5).toLocaleString("en-US") }}$ zurück
+        Abreissen · {{ Math.round(details.spec.cost * DEMOLITION_REFUND_RATIO).toLocaleString("en-US") }}$ zurück
       </button>
     </footer>
   </aside>

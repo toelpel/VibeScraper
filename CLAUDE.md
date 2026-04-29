@@ -138,7 +138,7 @@ Deferred (consider in Phase 3+):
 ## Controls (phase 2)
 
 - Left click: place selected room, open detail pane, or pan
-- Right click: demolish room (50% refund)
+- Right click: demolish room (75% refund)
 - Wheel: zoom toward cursor
 - Arrow / WASD: pan
 - +/- or 0: zoom in / out / reset

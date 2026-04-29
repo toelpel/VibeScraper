@@ -97,7 +97,7 @@ See [CLAUDE.md](./CLAUDE.md) for the vision, stack rationale, and coding convent
 | Action                        | Binding                       |
 |-------------------------------|-------------------------------|
 | Place room / pan              | Left click / drag             |
-| Demolish (50% refund)         | Right click                   |
+| Demolish (75% refund)         | Right click                   |
 | Zoom                          | Mouse wheel                   |
 | Pan                           | Arrow keys / WASD             |
 | Pause / resume                | Space                         |

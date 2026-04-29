@@ -36,7 +36,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 const keys: Array<[string, string]> = [
   ["Linksklick", "Raum platzieren oder Detail öffnen"],
-  ["Rechtsklick", "Raum abreissen (50% Refund)"],
+  ["Rechtsklick", "Raum abreissen (75% Refund)"],
   ["Drag", "Kamera bewegen"],
   ["Mausrad", "Zoomen"],
   ["W A S D", "Pan"],

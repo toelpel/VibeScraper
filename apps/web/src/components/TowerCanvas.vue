@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CELL_PX, FLOOR_PX, computeVibe, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
+import { CELL_PX, DEMOLITION_REFUND_RATIO, FLOOR_PX, computeVibe, isEventActive, ROOM_ECONOMY, ROOM_SPECS } from "@vibescraper/shared";
 // Used by the MiniStackMap focus watcher below.
 import { onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useBuildStore } from "../stores/build.js";
@@ -142,7 +142,7 @@ onMounted(async () => {
     },
     onDemolish: (floor, x) => {
       const room = roomAtCell(floor, x);
-      const refund = room ? Math.round(ROOM_SPECS[room.kind].cost * 0.5) : 0;
+      const refund = room ? Math.round(ROOM_SPECS[room.kind].cost * DEMOLITION_REFUND_RATIO) : 0;
       const ok = build.demolishAt(floor, x);
       if (ok) {
         ui.selectRoom(null);
