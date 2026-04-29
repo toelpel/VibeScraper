@@ -16,7 +16,6 @@ import {
   maintMulFor,
   personsForRoom,
   rentMulFor,
-  roomOccupancy,
   roomVacancy,
   seasonRentMultiplier,
   VIBE_META,
@@ -30,11 +29,13 @@ import {
 import { computed, ref } from "vue";
 import { useBuildStore } from "../stores/build.js";
 import { useGameStore } from "../stores/game.js";
+import { useOccupancyStore } from "../stores/occupancy.js";
 import { useUiStore } from "../stores/ui.js";
 
 const ui = useUiStore();
 const game = useGameStore();
 const build = useBuildStore();
+const occupancy = useOccupancyStore();
 const showMath = ref(false);
 
 const room = computed(() => {
@@ -80,7 +81,6 @@ const details = computed(() => {
   const spec = ROOM_SPECS[r.kind];
   const econ = ROOM_ECONOMY[r.kind];
   const stats = getRoomStats(r.kind);
-  const occ = roomOccupancy(r, game.state.tick, game.state.stars);
   const hour = Math.floor((game.state.tick % (24 * 60)) / 60);
   const active = isActive(r.kind, hour);
   const wkndMul = weekendMultiplier(r.kind, game.state.tick);
@@ -99,7 +99,7 @@ const details = computed(() => {
   const cap = stats.capacity;
   const weekend = isWeekend(game.state.tick);
   return {
-    spec, econ, stats, occ, active, net, cap, weekend,
+    spec, econ, stats, active, net, cap, weekend,
     wkndMul, seasonMul, synMul, techRentMul, techMaintMul, eventMul,
     baseRent, grossRent, maintenance, eventInfo,
   };
@@ -152,6 +152,19 @@ const peopleHere = computed(() => {
   const r = room.value;
   if (!r) return [];
   return personsForRoom(game.state.persons ?? [], r.id);
+});
+
+/**
+ * Live "Belegung" — count of named persons currently *inside* this room
+ * cell, sourced from the Pixi person-sim runtime via the occupancy store.
+ * Replaces the legacy `roomOccupancy()` diurnal-sine readout, which was
+ * disconnected from the real person sim and reported "1/22" while the
+ * player could see ten lunch guests in the room.
+ */
+const livePeople = computed(() => {
+  const r = room.value;
+  if (!r) return 0;
+  return occupancy.populationByRoom.get(r.id) ?? 0;
 });
 
 /**
@@ -366,10 +379,10 @@ function callOffWedding() {
 
     <!-- Secondary stats -->
     <section class="room-detail__stats">
-      <div>
+      <div :title="`${livePeople} Person(en) gerade im Raum (Live-Sim)`">
         <small>Belegung</small>
         <strong>
-          {{ details.occ.people }}<span style="opacity: 0.4">/{{ details.cap }}</span>
+          {{ livePeople }}<span style="opacity: 0.4">/{{ details.cap }}</span>
         </strong>
       </div>
       <div v-if="vibeShare">

@@ -56,6 +56,19 @@ type Placement =
   | { kind: "back-scaled"; topInset: number; height: number } // scale single sprite to fit band
   | { kind: "hero-centered"; bottomInset: number; maxHeightFrac: number } // centered, scaled to fit
   | {
+      // Hero-style placement at an arbitrary horizontal position. Used for
+      // multi-zone rooms (e.g. condo with kitchen + bed/sofa zones) so the
+      // room reads as a real apartment with multiple functional areas
+      // instead of a single centered piece floating in empty space.
+      kind: "hero-zone";
+      /** Horizontal anchor center as fraction of inner width (0=left edge, 1=right edge). */
+      xFrac: number;
+      bottomInset: number;
+      /** Width cap as fraction of inner width — keeps the zone in its lane. */
+      maxWidthFrac: number;
+      maxHeightFrac: number;
+    }
+  | {
       kind: "fg-corner";
       corner: "left" | "right" | "either";
       bottomInset: number;
@@ -77,8 +90,10 @@ interface LayerSpec {
    * and `fg2` are both foreground-prop slots — use both when a recipe
    * wants two independently-presence-rolled accents (typically one anchored
    * to the left corner, one to the right) so neither clobbers the other.
+   * `hero` and `hero2` are parallel main-prop slots — use both for two-zone
+   * rooms (e.g. apartment with kitchen-zone left + bed/sofa-zone right).
    */
-  layer: "wall" | "floor" | "back" | "hero" | "fg" | "fg2" | "light";
+  layer: "wall" | "floor" | "back" | "hero" | "hero2" | "fg" | "fg2" | "light";
   /**
    * Asset role to render. If `pickFrom` is set, this is the fallback used
    * when the seed picks an unavailable variant; otherwise it's the role.
@@ -631,6 +646,184 @@ const ROOFTOP_BAR_SHELL: ShellPalette = {
 };
 
 /**
+ * Warehouse family shell — industrial concrete palette: bare concrete walls,
+ * sealed concrete floor with subtle floor-marking yellow accent.
+ */
+const WAREHOUSE_SHELL: ShellPalette = {
+  walls: [
+    0x484440, // industrial concrete
+    0x4c4844, // raw concrete
+    0x504c48, // pale concrete
+    0x44403c, // dark concrete
+    0x504a44, // weathered grey
+  ],
+  floors: [
+    0x383430, // sealed dark concrete
+    0x3c3834, // graphite floor
+    0x322e2a, // worn grey
+    0x403c38, // pale concrete
+  ],
+  floorAccent: [
+    0xf0c040, // safety yellow stripe
+    0xc8b830, // muted yellow
+    0xa8a8a0, // industrial silver
+    0xe0a830, // amber paint marking
+  ],
+  wainscot: [
+    0x686460, 0x70685c, 0x605c58, 0x807868,
+  ],
+};
+
+/**
+ * EV-charger family shell — modern electric-mobility palette: clean white
+ * walls with a subtle eco-green tint, polished concrete floor, electric-
+ * cyan accents (charge indicators, signage).
+ */
+const EV_CHARGER_SHELL: ShellPalette = {
+  walls: [
+    0x788478, // pale eco-green
+    0x808c80, // sage stone
+    0x747e74, // muted green-grey
+    0x7c887c, // mint stone
+    0x848c80, // pale olive
+  ],
+  floors: [
+    0x404848, // polished concrete
+    0x444c4c, // pale slate
+    0x383e3e, // graphite
+    0x484e4c, // pewter
+  ],
+  floorAccent: [
+    0x40e0c0, // electric cyan
+    0x60c8a0, // mint LED
+    0x88e0c8, // pale aqua
+    0x40c8b0, // teal LED
+  ],
+  wainscot: [
+    0x68786c, 0x708070, 0x607060, 0x788878,
+  ],
+};
+
+/**
+ * Cinema family shell — dark theater palette: deep maroon-burgundy walls
+ * (classic theater absorption), near-black floor, warm popcorn-amber
+ * accent (concession spotlights / aisle lights).
+ */
+const CINEMA_SHELL: ShellPalette = {
+  walls: [
+    0x301014, // deep burgundy
+    0x381418, // wine-red shadow
+    0x281014, // dark maroon
+    0x3c1820, // ruby
+    0x321218, // crimson dusk
+  ],
+  floors: [
+    0x100808, // theater black
+    0x140c0c, // near-black with red tint
+    0x181010, // dark crimson
+    0x0c0808, // jet
+  ],
+  floorAccent: [
+    0xf8a040, // warm popcorn amber
+    0xe89030, // brass aisle light
+    0xf8c060, // golden glow
+    0xc88030, // copper
+  ],
+  wainscot: [
+    0x582028, 0x682830, 0x501c20, 0x6c3034,
+  ],
+};
+
+/**
+ * Party-hall family shell — high-energy nightclub palette: deep purple-
+ * black walls, near-black dance floor, vibrant magenta + cyan neon accents.
+ */
+const PARTY_HALL_SHELL: ShellPalette = {
+  walls: [
+    0x18102c, // deep purple-black
+    0x1c1230, // ink violet
+    0x140e28, // ultraviolet shadow
+    0x201438, // dark plum
+    0x180c2a, // night purple
+  ],
+  floors: [
+    0x080610, // dance floor black
+    0x0c0814, // near-black
+    0x100a18, // ink black
+    0x060410, // jet
+  ],
+  floorAccent: [
+    0xf040b8, // vibrant magenta neon
+    0x40c8f0, // electric cyan
+    0xa040f8, // ultraviolet
+    0xf060d0, // hot pink LED
+  ],
+  wainscot: [
+    0x402858, 0x483068, 0x382048, 0x4c3870,
+  ],
+};
+
+/**
+ * Cathedral family shell — sacred-space palette: warm sandstone walls,
+ * polished dark stone floor, brass+candlelight accent. Reads as grand
+ * and reverent, distinct from other rooms.
+ */
+const CATHEDRAL_SHELL: ShellPalette = {
+  walls: [
+    0x584438, // warm sandstone
+    0x604a3c, // honey limestone
+    0x504030, // weathered ochre
+    0x6c5238, // golden sandstone
+    0x584030, // chestnut stone
+  ],
+  floors: [
+    0x282018, // polished dark stone
+    0x2c2418, // black marble
+    0x241c14, // basalt
+    0x302418, // dark slate
+  ],
+  floorAccent: [
+    0xf8c060, // warm candlelight glow
+    0xe8a830, // brass polish
+    0xf0d090, // pale gold
+    0xd8a040, // amber halo
+  ],
+  wainscot: [
+    0x886038, 0x986838, 0x785030, 0xa07840,
+  ],
+};
+
+/**
+ * Metro family shell — modern subway palette: clean charcoal-tile walls,
+ * concrete platform floor, **safety-yellow stripe** accent (the platform
+ * edge marking) plus subtle cyan station-light glow.
+ */
+const METRO_SHELL: ShellPalette = {
+  walls: [
+    0x3c4048, // charcoal subway tile
+    0x40444c, // dark slate
+    0x383c44, // graphite
+    0x44484e, // pale charcoal
+    0x383c40, // ink steel
+  ],
+  floors: [
+    0x282c30, // concrete platform
+    0x2c3034, // dark concrete
+    0x303438, // pale concrete
+    0x242830, // graphite floor
+  ],
+  floorAccent: [
+    0xf0c040, // safety-yellow platform stripe
+    0x60c8d8, // station-light cyan
+    0xe8b830, // muted amber
+    0x80b0c0, // pale cyan
+  ],
+  wainscot: [
+    0x586068, 0x606870, 0x505860, 0x687078,
+  ],
+};
+
+/**
  * Hotel family shell. Sits in the same `apartment/` asset folder as condo
  * but uses a warmer, more saturated palette to read as "hospitality" vs
  * "domestic". Slightly darker walls (cozy night-stay feel), warmer floors
@@ -753,9 +946,10 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       },
       {
         layer: "hero",
+        // Two-way alternation: typical workspace (desks) vs meeting room.
+        // A column of offices in a tower shows mixed working modes per floor.
         role: "desk_cluster",
-        // ±4px horizontal jitter — at 64px room width that's ±6%, enough to
-        // visibly break the copy-paste illusion across a row of offices.
+        pickFrom: ["desk_cluster", "meeting_room"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.62 },
         jitter: { x: 4 },
       },
@@ -805,7 +999,11 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       },
       {
         layer: "hero",
+        // Two dining modes: small bistro tables (intimate) vs long communal
+        // table (farmhouse/family-style) — picked deterministically per
+        // restaurant seed.
         role: "table_group",
+        pickFrom: ["table_group", "communal_table"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.62 },
         jitter: { x: 4 },
       },
@@ -850,22 +1048,38 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         alpha: 0.92,
         tintPalette: APARTMENT_WINDOW_TINTS,
       },
+      // Two-zone layout: every condo has a kitchen on the left + a living
+      // OR sleeping zone on the right. Simple disjoint role lists guarantee
+      // no duplicates (kitchen+kitchen, sofa+sofa, etc. are impossible by
+      // construction). Mirrors a real studio apartment: kitchen on one
+      // wall, bed/couch on the other.
       {
         layer: "hero",
-        // Three-way alternation per condo seed:
-        //   sofa_living  → "living mode" — couch + lamp + coffee table
-        //   bed_unit     → "sleeping mode" — bed + nightstand
-        //   kitchen_block → "cooking mode" — cabinets + fridge + stove
-        // A vertical stack of 6 condos in a tower now produces ~2 of each,
-        // making the building read as a real mixed-use apartment block
-        // instead of a monoculture of identical units.
-        // maxHeightFrac=0.5 (down from 0.6) so the more square-aspect
-        // bed_unit doesn't dominate vertically vs the wider sofa/kitchen
-        // (which were already width-limited at this size).
+        // Left zone: kitchen always. Every condo has one.
+        role: "kitchen_block",
+        placement: {
+          kind: "hero-zone",
+          xFrac: 0.27,
+          bottomInset: 1,
+          maxWidthFrac: 0.46,
+          maxHeightFrac: 0.55,
+        },
+        jitter: { x: 1 },
+      },
+      {
+        layer: "hero2",
+        // Right zone: alternates between sofa (living-mode condo) and bed
+        // (bedroom-mode condo) per seed. ~50/50 across a vertical stack.
         role: "sofa_living",
-        pickFrom: ["sofa_living", "bed_unit", "kitchen_block"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
-        jitter: { x: 3 },
+        pickFrom: ["sofa_living", "bed_unit"],
+        placement: {
+          kind: "hero-zone",
+          xFrac: 0.73,
+          bottomInset: 1,
+          maxWidthFrac: 0.46,
+          maxHeightFrac: 0.55,
+        },
+        jitter: { x: 1 },
       },
       {
         layer: "fg",
@@ -874,10 +1088,10 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           kind: "fg-corner",
           corner: "either",
           bottomInset: 1,
-          widthFrac: 0.16,
-          maxHeightFrac: 0.85,
+          widthFrac: 0.14,
+          maxHeightFrac: 0.7,
         },
-        presence: 0.6,
+        presence: 0.5,
         tintPalette: APARTMENT_PLANT_TINTS,
         jitter: { x: 1 },
       },
@@ -982,9 +1196,12 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         alpha: 0.95,
       },
       {
-        // Checkout counter sits in front of the shelves, centered.
+        // Two shop layouts: cash-counter (transaction-focused) vs clothing
+        // rack display (showroom-focused). Picked per shop seed for variety
+        // across multiple shops in a tower.
         layer: "hero",
         role: "checkout_counter",
+        pickFrom: ["checkout_counter", "clothing_rack"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
         jitter: { x: 2 },
       },
@@ -1085,7 +1302,10 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       },
       {
         layer: "hero",
+        // Two cafe layouts: barista bar (worker side) vs customer counter
+        // seating (patron side) — alternates per cafe seed.
         role: "espresso_bar",
+        pickFrom: ["espresso_bar", "barista_counter_seating"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
         jitter: { x: 3 },
       },
@@ -1395,10 +1615,245 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // Recipe stubs for upcoming kinds — uncomment as artwork lands.
-  // warehouse, security, housekeeping, cinema, party-hall, cathedral,
-  // metro, ev-charger.
-  // See assets/rooms/README.md for the expected role names per family.
+  // 1-cell industrial storage. Tall steel rack at the back, pallet stack as
+  // hero, optional forklift accent.
+  warehouse: {
+    family: "warehouse",
+    shell: WAREHOUSE_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "rack_wall",
+        placement: { kind: "back-scaled", topInset: 1, height: 26 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "boxes_stack",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
+        jitter: { x: 2 },
+      },
+      {
+        layer: "fg",
+        role: "forklift",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.32,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.45,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // 1-cell EV charging bay. Charging station as hero, optional parked car
+  // accent. Both can appear together (charger doing its job).
+  "ev-charger": {
+    family: "ev-charger",
+    shell: EV_CHARGER_SHELL,
+    layers: [
+      {
+        layer: "hero",
+        role: "charging_station",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.85 },
+        jitter: { x: 2 },
+      },
+      {
+        layer: "fg",
+        role: "parked_car",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.55,
+          maxHeightFrac: 0.4,
+        },
+        presence: 0.5,
+        jitter: { x: 2 },
+      },
+    ],
+  },
+
+  // 5-cell × 2-floor entertainment venue. Movie screen fills the back,
+  // audience seating fills the hero. Optional concession popcorn cart in
+  // a corner.
+  cinema: {
+    family: "cinema",
+    shell: CINEMA_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "movie_screen",
+        placement: { kind: "back-scaled", topInset: 3, height: 28 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "audience_seats",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "popcorn_cart",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.5,
+        jitter: { x: 2 },
+      },
+    ],
+  },
+
+  // 5-cell × 2-floor nightclub. DJ booth as hero, disco lighting rig at the
+  // top, speaker stacks as side accents. Always-on dance-floor energy.
+  "party-hall": {
+    family: "party-hall",
+    shell: PARTY_HALL_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "disco_lights",
+        placement: { kind: "back-scaled", topInset: 1, height: 12 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "dj_booth",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "speaker_stack",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.10,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.7,
+      },
+      {
+        layer: "fg2",
+        role: "speaker_stack",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.10,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.7,
+      },
+    ],
+  },
+
+  // 1-cell security station. Shares the SERVICE_SHELL with lobby. CCTV
+  // monitor wall in back, security desk as hero.
+  security: {
+    family: "service",
+    shell: SERVICE_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "security_cctv",
+        placement: { kind: "back-scaled", topInset: 2, height: 14 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "security_desk",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
+        jitter: { x: 2 },
+      },
+    ],
+  },
+
+  // 1-cell housekeeping closet. Shares SERVICE_SHELL. Linen shelf at back,
+  // housekeeping cart as hero.
+  housekeeping: {
+    family: "service",
+    shell: SERVICE_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "linen_shelf",
+        placement: { kind: "back-scaled", topInset: 2, height: 24 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "housekeeping_cart",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
+        jitter: { x: 2 },
+      },
+    ],
+  },
+
+  // 6-cell × 2-floor sacred space. Stained-glass window fills the back as
+  // a defining visual element. Hero alternates between altar (ceremony
+  // mode) and pew rows (congregation mode).
+  cathedral: {
+    family: "cathedral",
+    shell: CATHEDRAL_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "stained_glass",
+        placement: { kind: "back-scaled", topInset: 2, height: 32 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "altar",
+        pickFrom: ["altar", "pews"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
+        jitter: { x: 4 },
+      },
+    ],
+  },
+
+  // 6-cell × 1-floor transit hub. Train arriving at platform is the hero,
+  // bench-and-signage forms the back, ticket kiosk accents a corner.
+  metro: {
+    family: "metro",
+    shell: METRO_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "platform_signage",
+        placement: { kind: "back-scaled", topInset: 4, height: 14 },
+        alpha: 0.9,
+      },
+      {
+        layer: "hero",
+        role: "train_arriving",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.85 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "ticket_kiosk",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.10,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.6,
+      },
+    ],
+  },
 };
 
 const BODY_BASE = 0x101828;
@@ -1416,6 +1871,7 @@ class RoomNode {
   readonly floorLayer: Container;
   readonly backLayer: Container;
   readonly heroLayer: Container;
+  readonly hero2Layer: Container;
   readonly fgLayer: Container;
   readonly fg2Layer: Container;
   readonly lightLayer: Container;
@@ -1429,6 +1885,7 @@ class RoomNode {
     this.floorLayer = new Container();
     this.backLayer = new Container();
     this.heroLayer = new Container();
+    this.hero2Layer = new Container();
     this.fgLayer = new Container();
     this.fg2Layer = new Container();
     this.lightLayer = new Container();
@@ -1439,6 +1896,7 @@ class RoomNode {
       this.floorLayer,
       this.backLayer,
       this.heroLayer,
+      this.hero2Layer,
       this.fgLayer,
       this.fg2Layer,
       this.lightLayer,
@@ -1451,6 +1909,7 @@ class RoomNode {
       case "floor": return this.floorLayer;
       case "back": return this.backLayer;
       case "hero": return this.heroLayer;
+      case "hero2": return this.hero2Layer;
       case "fg": return this.fgLayer;
       case "fg2": return this.fg2Layer;
       case "light": return this.lightLayer;
@@ -1739,6 +2198,26 @@ export function createRoomSpriteRenderer(opts: RoomSpriteRendererOptions): RoomS
         sp.anchor.set(0.5, 1);
         sp.position.set(
           inner.x + inner.w / 2 + jx,
+          inner.y + inner.h - ls.placement.bottomInset + jy,
+        );
+        sp.alpha = ls.alpha ?? 1;
+        sp.tint = tint;
+        layer.addChild(sp);
+        return;
+      }
+      case "hero-zone": {
+        // Hero piece anchored at a specific horizontal fraction (xFrac), with
+        // both width AND height caps so neighboring zones in the same room
+        // don't overlap. Used by the condo recipe's two-zone layout
+        // (e.g. kitchen on left, bed on right).
+        const sp = new Sprite(tex);
+        const maxH = inner.h * ls.placement.maxHeightFrac;
+        const maxW = inner.w * ls.placement.maxWidthFrac;
+        const scale = Math.min(maxH / tex.height, maxW / tex.width);
+        sp.scale.set(scale);
+        sp.anchor.set(0.5, 1);
+        sp.position.set(
+          inner.x + inner.w * ls.placement.xFrac + jx,
           inner.y + inner.h - ls.placement.bottomInset + jy,
         );
         sp.alpha = ls.alpha ?? 1;

@@ -7,6 +7,7 @@ import { useClockStore } from "../stores/clock.js";
 import { useEffectsStore } from "../stores/effects.js";
 import { useElevatorStore } from "../stores/elevator.js";
 import { useGameStore } from "../stores/game.js";
+import { useOccupancyStore } from "../stores/occupancy.js";
 import { usePhotoStore } from "../stores/photo.js";
 import { useToastStore } from "../stores/toasts.js";
 import { useUiStore } from "../stores/ui.js";
@@ -21,6 +22,7 @@ const fx = useEffectsStore();
 const photo = usePhotoStore();
 const clock = useClockStore();
 const elevator = useElevatorStore();
+const occupancy = useOccupancyStore();
 let scene: GameScene | null = null;
 
 function roomAtCell(floor: number, x: number) {
@@ -120,6 +122,12 @@ onMounted(async () => {
       // Feeds the Pendelzeit / commute calc so the HUD chip honestly
       // degrades while a shaft is overloaded right now.
       elevator.setQueue(queueByShaft);
+    },
+    onRoomPopulationSnapshot: (populationByRoom, towerHeadcount) => {
+      // Feeds RoomDetail's "Belegung" stat and PulseBar's "Köpfe" chip
+      // so both reflect real on-screen person count instead of the
+      // legacy diurnal sine-wave.
+      occupancy.setPopulation(populationByRoom, towerHeadcount);
     },
     onHover: (floor, x) => build.setHover(floor, x),
     onPlace: (floor, x) => {

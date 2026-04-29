@@ -30,6 +30,19 @@ Added two new sprite-rendered transport rooms.
 
 Both kinds use the existing `SERVICE_SHELL` palette so the cool slate/pewter walls + dark navy-grey floors match lobby/security/housekeeping for consistent service-area readability.
 
+## Iteration 4 (2026-04-29) — security + housekeeping rooms wired
+
+4 new assets via consistent-style `create_object` API. Shares the existing `service` family folder + `SERVICE_SHELL`.
+
+| Asset | Used by | Notes |
+|---|---|---|
+| `security_desk_01.png` | `security` recipe (hero) | Substantial dark wood desk with 3 small monitors showing camera feeds in cool blue + walkie-talkie + clipboard. |
+| `security_cctv_01.png` | `security` recipe (back) | 3×2 grid of CCTV monitors with cool blue glow. |
+| `housekeeping_cart_01.png` | `housekeeping` recipe (hero) | Classic yellow housekeeping cart with stacked towels + linens + black trash bag + cleaning supplies. |
+| `linen_shelf_01.png` | `housekeeping` recipe (back) | Tall white shelving with neatly folded white/blue/grey linens + toiletry basket. |
+
+Recipes: `ROOM_SPRITE_SPECS.security` and `ROOM_SPRITE_SPECS.housekeeping` in [room-sprite-renderer.ts](../../../pixi/room-sprite-renderer.ts). Both use back+hero only (1-cell rooms; minimalist composition).
+
 ### Architectural insight
 
 The elevator pattern (sprite for static structure + Graphics for moving piece on top) is reusable. Future kinds that want similar "static frame + animated content" splits (e.g. metro tracks with a passing train, fire safety doors that open/close) can follow the same recipe: render the frame as `back-scaled` in the sprite path, keep the moving content in a higher z-order Graphics/Container layer, with the recipe NOT including the moving piece.

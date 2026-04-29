@@ -20,6 +20,7 @@ import {
 import { computed } from "vue";
 import { useAudioStore } from "../../stores/audio.js";
 import { useGameStore } from "../../stores/game.js";
+import { useOccupancyStore } from "../../stores/occupancy.js";
 import { useUiStore } from "../../stores/ui.js";
 import MobileSheet from "./MobileSheet.vue";
 
@@ -29,8 +30,16 @@ const emit = defineEmits<{ (e: "close"): void }>();
 const game = useGameStore();
 const ui = useUiStore();
 const audio = useAudioStore();
+const occupancyStore = useOccupancyStore();
 
-const occ = computed(() => totalOccupancyFromState(game.state));
+// Live tower headcount from the person-sim (matches what's on screen)
+// against the static-capacity sum from `totalOccupancyFromState`.
+const occ = computed(() => {
+  const base = totalOccupancyFromState(game.state);
+  const people = occupancyStore.towerHeadcount;
+  const ratio = base.capacity === 0 ? 0 : people / base.capacity;
+  return { people, capacity: base.capacity, ratio };
+});
 const commute = computed(() => computeCommute(game.state.rooms, game.state.persons));
 const vibeReading = computed(() => computeVibe(game.state.rooms));
 const vibeMeta = computed(() => VIBE_META[vibeReading.value.vibe]);

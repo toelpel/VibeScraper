@@ -18,11 +18,21 @@ import {
 import { computed } from "vue";
 import { useElevatorStore } from "../stores/elevator.js";
 import { useGameStore } from "../stores/game.js";
+import { useOccupancyStore } from "../stores/occupancy.js";
 
 const game = useGameStore();
 const elevator = useElevatorStore();
+const occupancyStore = useOccupancyStore();
 
-const occ = computed(() => totalOccupancyFromState(game.state));
+// Capacity stays from the static room sum; the headcount comes from the
+// live person-sim so it matches the avatars on screen instead of the old
+// `persons.length + diurnal-wave` mash-up.
+const occ = computed(() => {
+  const base = totalOccupancyFromState(game.state);
+  const people = occupancyStore.towerHeadcount;
+  const ratio = base.capacity === 0 ? 0 : people / base.capacity;
+  return { people, capacity: base.capacity, ratio };
+});
 const commute = computed(() =>
   // Pass the live per-shaft queue depth so the chip reflects real-time
   // congestion (overloaded shafts, freshly-recovered cabs) instead of

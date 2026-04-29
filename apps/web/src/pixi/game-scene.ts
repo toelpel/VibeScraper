@@ -178,6 +178,17 @@ export interface GameSceneOptions {
    */
   onShaftLoadSnapshot?: (queueByShaft: Map<number, number>) => void;
   /**
+   * Per-room live population (named persons currently inside) and the
+   * tower-wide headcount (everyone not `absent`). Refreshed when the
+   * per-room counts actually change. Wired into RoomDetail's "Belegung"
+   * stat and PulseBar's "Köpfe" chip so both reflect what the player
+   * sees on screen.
+   */
+  onRoomPopulationSnapshot?: (
+    populationByRoom: Map<string, number>,
+    towerHeadcount: number,
+  ) => void;
+  /**
    * Fired when metropolis-view (Shift+M) toggles. Hosts use it to mirror
    * the activation in the UI store (e.g. dim HUD chrome, show the keybind
    * hint).
@@ -1747,6 +1758,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // when the per-shaft counts changed, otherwise commute stats would
   // re-compute every frame for no observable change.
   let lastShaftLoadFingerprint = "";
+  // Same idea for the per-room live population (powers RoomDetail's
+  // "Belegung"): only push when at least one room's count changed.
+  let lastRoomPopulationFingerprint = "";
 
   // --- Per-frame redraw caches ---
   // Mood overlay only depends on persons + rooms + toggle. Cache and only
@@ -2070,6 +2084,19 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     if (loadFingerprint !== lastShaftLoadFingerprint) {
       lastShaftLoadFingerprint = loadFingerprint;
       opts.onShaftLoadSnapshot?.(queueByShaft);
+    }
+    // Per-room live population → RoomDetail "Belegung" + tower headcount
+    // → PulseBar "Köpfe". Same fingerprint pattern: only push when at
+    // least one room's count or the headcount changed.
+    const populationByRoom = personSim.getRoomPopulation();
+    const headcount = personSim.getTowerHeadcount();
+    const popFingerprint = [...populationByRoom.entries()]
+      .map(([k, v]) => `${k}:${v}`)
+      .sort()
+      .join("|") + `#${headcount}`;
+    if (popFingerprint !== lastRoomPopulationFingerprint) {
+      lastRoomPopulationFingerprint = popFingerprint;
+      opts.onRoomPopulationSnapshot?.(populationByRoom, headcount);
     }
   }
 

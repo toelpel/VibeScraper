@@ -32,7 +32,12 @@ export type AssetFamily =
   | "podcast-studio"
   | "art-gallery"
   | "rooftop-garden"
-  | "rooftop-bar";
+  | "rooftop-bar"
+  | "ev-charger"
+  | "cinema"
+  | "party-hall"
+  | "cathedral"
+  | "metro";
 
 /**
  * Roles within a family. Not every family uses every role — the renderer

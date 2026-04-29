@@ -66,6 +66,14 @@ const JUST_CLOSED_COOLDOWN_MS = 1800;
 const JUST_CLOSED_DISTANCE = 0.6;
 /** Watchdog: real-time ms of "has work, no progress" before forced recovery. */
 const WATCHDOG_MS = 6000;
+/** Cycle-watchdog: max consecutive door open/close cycles where neither
+ *  boarding nor alighting happened before we force-recover the cab.
+ *  Catches the "phantom waiter" deadlock that the time watchdog misses
+ *  (door cycle counts as "progress" in the time-based check, even though
+ *  nothing useful is happening). 3 ≈ 10s of looping at the cooldown
+ *  cadence — slow enough to absorb a legitimate capacity-full cycle,
+ *  fast enough that the player only sees one or two phantom opens. */
+const GHOST_CYCLES_LIMIT = 3;
 
 type PState =
   | "absent"          // not currently in tower (off-tower employee outside work hours)
@@ -206,6 +214,22 @@ interface ElevatorCab {
   prevFloor: number;
   /** Snapshot of `c.stoppedMs` from the previous frame — used by the watchdog. */
   prevStoppedMs: number;
+  /**
+   * Consecutive door-open/close cycles where neither boarding nor alighting
+   * happened. The "ghost cycle" detector — a phantom waiter (a person whose
+   * destFloor was cleared mid-trip but who is still in `waiting`) re-adds
+   * their floor to `stops` every frame; the cab opens and closes doors
+   * forever without anyone moving in or out. `stoppedMs` cycles past zero
+   * each pass, so the time-based watchdog thinks the cab is "progressing"
+   * — it is, but uselessly. After GHOST_CYCLES_LIMIT empty cycles we kick
+   * any phantoms at this floor back to idle and force-recover the cab so
+   * it can resume real work.
+   */
+  emptyCycles: number;
+  /** Set true by `processBoardingAlighting` whenever a rider alights or a
+   *  waiter boards during the current door-open window. Read + reset when
+   *  the doors finish closing. */
+  movedThisStop: boolean;
 }
 
 export interface PersonSimOptions {
@@ -275,6 +299,21 @@ export interface PersonSimLayer {
   tick: (deltaMs: number, elapsedMs: number, simTick: number) => void;
   /** Snapshot of current queue pressure per shaft — used by the stress-aura overlay. */
   getShaftPressure: () => ShaftPressure[];
+  /**
+   * Snapshot of how many named persons are currently *located in* each room
+   * (idle/spawning/walking-in/walking-out — anyone with a non-null
+   * currentRoomId who isn't in transit through an elevator/staircase). This
+   * is what the player actually sees on screen, and is the honest answer to
+   * "Belegung" in RoomDetail. The map is keyed by room.id; missing rooms = 0.
+   */
+  getRoomPopulation: () => Map<string, number>;
+  /**
+   * Total named persons currently in the tower — anyone whose state is not
+   * `absent`. Includes people in transit (in cabs, queued at shafts, on
+   * stairs). Used by the PulseBar's "Köpfe / Plätze" chip so that number
+   * reflects real population instead of `persons.length + diurnal-wave`.
+   */
+  getTowerHeadcount: () => number;
 }
 
 // --- Helpers ---
@@ -512,6 +551,8 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       unprogressedMs: 0,
       prevFloor: lowFloor,
       prevStoppedMs: 0,
+      emptyCycles: 0,
+      movedThisStop: false,
     });
   }
 
@@ -849,14 +890,79 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       rt.destX = null;
       // Stay where you are — switch to idle/wander.
       if (rt.state === "spawning" || rt.state === "idle") return;
-      // If currently transit-bound, let it finish.
+      // If we got here while mid-transit (walking_exit / waiting / riding /
+      // walking_in / stairs), the trip we were on is now invalid because
+      // destFloor was just nulled out. Letting it "finish" used to mean
+      // the person stayed in `waiting` forever, re-summoning the cab on
+      // every frame even though they had nowhere to go — the cab then
+      // stopped at their floor, opened doors, found nobody to board (the
+      // boarding filter excludes destFloor=null), closed, cooldown'd,
+      // 1.8s later opened again, on and on. This was the primary cause
+      // of "Aufzug öffnet/schliesst Türen ohne sich zu bewegen". Detach
+      // the person from any in-progress trip and put them in a real room
+      // so the next activity decision has a clean baseline.
+      if (rt.state !== "leaving") {
+        cancelTransit(rt);
+        const home = rt.data.homeRoomId ? roomById.get(rt.data.homeRoomId) : null;
+        const anchor = (rt.currentRoomId ? roomById.get(rt.currentRoomId) : null)
+          ?? home ?? findLobby();
+        if (anchor) {
+          rt.floor = anchor.floor;
+          rt.x = roomCenterX(anchor);
+          rt.y = floorY(rt.floor);
+          rt.currentRoomId = anchor.id;
+          rt.color = PROFESSION_COLOR[anchor.kind] ?? rt.color;
+        }
+        rt.state = "idle";
+        rt.wanderUntilMs = 0;
+      }
       return;
     }
     beginTrip(rt, dest);
     rt.activityStartTick = simTick;
   }
 
+  /**
+   * Detach a person from any in-progress trip: remove them from a cab's
+   * rider list, clear `cabId/summonedCabId/shaftX`, and snap their world
+   * position to a solid floor when they were riding mid-flight (otherwise
+   * they would inherit a non-integer `c.floor` and stand mid-air).
+   *
+   * Called whenever we want to abandon the prior trip cleanly: at the top
+   * of `beginTrip` (so the new trip doesn't leak phantoms into the old
+   * cab) and from the `decideActivity` no-destination path / mid-transit
+   * recovery branches in the state machine.
+   *
+   * Without this, a person whose trip is replaced (fire override, hour-
+   * boundary re-decide, room-demolish) keeps appearing in the original
+   * cab's `riders` list forever — the cab keeps "delivering" them on every
+   * cycle and (worse) keeps visiting their old destFloor as a real stop.
+   */
+  function cancelTransit(rt: PersonRuntime): void {
+    if (rt.cabId) {
+      const c = cabs.get(rt.cabId);
+      if (c) {
+        c.riders = c.riders.filter((r) => r !== rt.id);
+        if (rt.state === "riding") {
+          // Snap to the cab's current rounded floor so the person stands on
+          // a real slab once we hand them off to walking_exit / walking_in.
+          rt.floor = Math.round(c.floor);
+          rt.x = c.shaftX * CELL_PX + CELL_PX / 2;
+          rt.y = floorY(rt.floor);
+        }
+      }
+      rt.cabId = null;
+    }
+    rt.summonedCabId = null;
+    rt.shaftX = null;
+  }
+
   function beginTrip(rt: PersonRuntime, dest: PlacedRoom): void {
+    // Defensive: a person could be calling beginTrip while logically still
+    // inside a previous trip (riding the cab, queued at a shaft). Without
+    // cleanup we leak phantom riders / waiters that the cab keeps
+    // pretending to deliver — the door-cycle "stuck between floors" bug.
+    cancelTransit(rt);
     rt.destRoomId = dest.id;
     rt.destFloor = dest.floor;
     const b = roomBounds(dest);
@@ -864,8 +970,6 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     if (rt.floor === dest.floor) {
       // Same floor → just walk to it.
       rt.state = "walking_in";
-      rt.shaftX = null;
-      rt.summonedCabId = null;
       return;
     }
     const route = pickRoute(rt, dest.floor);
@@ -960,6 +1064,26 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
         return;
       }
       case "waiting": {
+        // Recover from invalid state: destFloor was cleared while we were
+        // queued (decideActivity hour-boundary, room demolish, etc.). Used
+        // to re-summon the cab forever — the doors-open/close-without-
+        // moving bug. Drop back to idle in the nearest real room and let
+        // the next activity decision restart the trip cleanly.
+        if (rt.destFloor === null) {
+          cancelTransit(rt);
+          const home = rt.data.homeRoomId ? roomById.get(rt.data.homeRoomId) : null;
+          const anchor = (rt.currentRoomId ? roomById.get(rt.currentRoomId) : null)
+            ?? home ?? findLobby();
+          if (anchor) {
+            rt.floor = anchor.floor;
+            rt.x = roomCenterX(anchor);
+            rt.y = floorY(rt.floor);
+            rt.currentRoomId = anchor.id;
+          }
+          rt.state = "idle";
+          rt.lastDecisionTick = -1;
+          return;
+        }
         // Re-summon the *specific* cab we picked at beginTrip — not every cab
         // in the column. Two stacked chains in one column would otherwise both
         // honour the request and the wrong cab might stop, leaving the rider
@@ -968,19 +1092,18 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
         // pick so the person isn't stranded in `waiting` forever.
         if (rt.summonedCabId !== null) {
           const c = cabs.get(rt.summonedCabId);
-          if (c && rt.floor >= c.lowFloor && rt.floor <= c.highFloor) {
+          if (c && rt.floor >= c.lowFloor && rt.floor <= c.highFloor &&
+              rt.destFloor >= c.lowFloor && rt.destFloor <= c.highFloor) {
             c.stops.add(rt.floor);
             return;
           }
           rt.summonedCabId = null;
         }
-        if (rt.destFloor !== null) {
-          const cab = findCabForTrip(rt.floor, rt.destFloor);
-          if (cab) {
-            rt.summonedCabId = cab.id;
-            rt.shaftX = cab.shaftX;
-            cab.stops.add(rt.floor);
-          }
+        const cab = findCabForTrip(rt.floor, rt.destFloor);
+        if (cab) {
+          rt.summonedCabId = cab.id;
+          rt.shaftX = cab.shaftX;
+          cab.stops.add(rt.floor);
         }
         return;
       }
@@ -990,7 +1113,55 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
         return;
       }
       case "riding": {
-        // Position glued to cab in renderer; nothing to step here.
+        // Recover from invalid state: destFloor was cleared while we were
+        // inside the cab. Without this, processBoardingAlighting's alight
+        // check (`rt.destFloor === here`) never matches, and the rider is
+        // trapped forever.
+        if (rt.destFloor === null) {
+          cancelTransit(rt);  // also snaps rt to cab's current floor
+          rt.state = "idle";
+          rt.lastDecisionTick = -1;
+        }
+        // Position glued to cab in renderer; nothing else to step here.
+        return;
+      }
+      case "walking_to_stairs": {
+        // Walk along the current floor toward the stairs column, then
+        // begin the climb. If the chain disappeared mid-walk, recomputeStairsChains
+        // already nulled our shaftX (or teleported us to dest); guard
+        // anyway so we never spin in this state.
+        if (rt.shaftX === null || rt.destFloor === null) {
+          rt.state = "idle";
+          return;
+        }
+        const targetX = rt.shaftX * CELL_PX + CELL_PX / 2;
+        if (stepTowardX(rt, targetX, deltaMs)) {
+          const floors = Math.abs(rt.destFloor - rt.floor);
+          rt.climbStartY = floorY(rt.floor);
+          rt.climbTargetY = floorY(rt.destFloor);
+          rt.climbStartMs = elapsedMs;
+          rt.climbDurationMs = Math.max(1, floors) * STAIRS_TIME_PER_FLOOR_MS;
+          rt.state = "climbing_stairs";
+        }
+        return;
+      }
+      case "climbing_stairs": {
+        if (rt.shaftX === null || rt.destFloor === null) {
+          rt.state = "idle";
+          return;
+        }
+        const t = rt.climbDurationMs > 0
+          ? Math.min(1, (elapsedMs - rt.climbStartMs) / rt.climbDurationMs)
+          : 1;
+        rt.y = rt.climbStartY + (rt.climbTargetY - rt.climbStartY) * t;
+        // Glue x to the stairs center column for the duration of the climb.
+        rt.x = rt.shaftX * CELL_PX + CELL_PX / 2;
+        if (t >= 1) {
+          rt.floor = rt.destFloor;
+          rt.y = floorY(rt.floor);
+          rt.shaftX = null;
+          rt.state = "walking_in";
+        }
         return;
       }
       case "walking_in": {
@@ -1091,6 +1262,8 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     c.unprogressedMs = 0;
     c.prevFloor = atFloor;
     c.prevStoppedMs = 0;
+    c.emptyCycles = 0;
+    c.movedThisStop = false;
     for (const rt of runtimes.values()) {
       if (rt.summonedCabId === c.id) rt.summonedCabId = null;
     }
@@ -1126,12 +1299,18 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       }
 
       if (c.isStopped) {
+        const wasOpening = c.stoppedMs < DOOR_OPEN_MS;
         // Tick door cycle: open → hold → close.
         c.stoppedMs += deltaMs;
         if (c.stoppedMs < DOOR_OPEN_MS) {
           c.door = c.stoppedMs / DOOR_OPEN_MS;
         } else if (c.stoppedMs < DOOR_OPEN_MS + DOOR_HOLD_MS) {
           c.door = 1;
+          // Reset the move-detector exactly once when we transition into
+          // the open-doors window. Boarding / alighting during the hold
+          // sets `movedThisStop = true`; if it's still false at close, we
+          // count this as a ghost cycle.
+          if (wasOpening) c.movedThisStop = false;
           // While doors fully open: alight + board persons.
           processBoardingAlighting(c);
         } else if (c.stoppedMs < DOOR_OPEN_MS * 2 + DOOR_HOLD_MS) {
@@ -1144,6 +1323,28 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           c.stops.delete(hereInt);
           c.justClosedFloor = hereInt;
           c.justClosedAt = elapsedMs;
+          // Ghost-cycle accounting: if nobody used this stop, increment.
+          // After GHOST_CYCLES_LIMIT consecutive empty cycles, evict any
+          // phantom waiters at this floor (their destFloor is already
+          // null/unreachable, otherwise they'd have boarded) and force
+          // a clean recovery. The cycle counter resets on any real
+          // boarding/alighting.
+          if (!c.movedThisStop) {
+            c.emptyCycles++;
+            // Only evict if there's no *real* customer anywhere along the
+            // cab's range. Without this guard, three slow walkers heading
+            // toward three different shaft floors would each cause one
+            // empty cycle and trigger an unjust recovery before they even
+            // reach the shaft. Phantoms (null destFloor / unreachable
+            // destFloor) by definition fail the "real customer" test.
+            if (c.emptyCycles >= GHOST_CYCLES_LIMIT && !cabHasRealCustomers(c)) {
+              evictPhantomsAt(c, hereInt);
+              recoverCab(c);
+              continue;
+            }
+          } else {
+            c.emptyCycles = 0;
+          }
           // After closing, ensure any in-cab riders that haven't been delivered
           // contribute their destination to stops (idempotent).
           for (const rid of c.riders) {
@@ -1272,18 +1473,26 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
 
   function processBoardingAlighting(c: ElevatorCab): void {
     const here = Math.round(c.floor);
-    // 1. Alight: any rider whose destFloor == here exits.
+    // 1. Alight: any rider whose destFloor == here (or was orphaned with a
+    //    null destFloor — rider state went stale mid-trip) exits here.
     const remainingRiders: string[] = [];
     for (const rid of c.riders) {
       const rt = runtimes.get(rid);
       if (!rt) continue;
-      if (rt.destFloor === here) {
+      const orphaned = rt.destFloor === null || rt.destFloor === undefined;
+      if (rt.destFloor === here || orphaned) {
         rt.cabId = null;
         rt.floor = here;
         // Step out next to the shaft, on the destination floor.
         rt.x = c.shaftX * CELL_PX + CELL_PX / 2;
         rt.y = floorY(here);
-        rt.state = "walking_in";
+        rt.state = orphaned ? "idle" : "walking_in";
+        if (orphaned) {
+          rt.shaftX = null;
+          rt.summonedCabId = null;
+          rt.lastDecisionTick = -1;
+        }
+        c.movedThisStop = true;
       } else {
         remainingRiders.push(rid);
       }
@@ -1315,6 +1524,63 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
       rt.cabId = c.id;
       rt.summonedCabId = null;
       rt.state = "riding";
+      c.movedThisStop = true;
+    }
+  }
+
+  /**
+   * True when at least one person on the cab's range has a *valid* trip
+   * still in flight on this shaft — they're either queued (`waiting`) or
+   * still walking toward the shaft (`walking_exit`), their floor is in
+   * the cab's span, and their destFloor is non-null and also in span.
+   * Used by the ghost-cycle watchdog to skip recovery when slow walkers
+   * are en route — they would otherwise be evicted for the crime of
+   * being slow.
+   */
+  function cabHasRealCustomers(c: ElevatorCab): boolean {
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "waiting" && rt.state !== "walking_exit") continue;
+      if (rt.shaftX !== c.shaftX) continue;
+      if (rt.floor < c.lowFloor || rt.floor > c.highFloor) continue;
+      if (rt.destFloor === null) continue;
+      if (rt.destFloor < c.lowFloor || rt.destFloor > c.highFloor) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Kick anyone still queued at `floor` out of the `waiting` /
+   * `walking_exit` states for this shaft. Called after the cycle watchdog
+   * detected GHOST_CYCLES_LIMIT no-board/no-alight cycles in a row at
+   * this floor: whoever is "waiting" here either has a null destFloor or
+   * is targeting a floor outside the cab's range, so they would loop the
+   * cab forever otherwise. Snap them back to a real room and let the
+   * next decideActivity rebuild a clean trip.
+   */
+  function evictPhantomsAt(c: ElevatorCab, floor: number): void {
+    for (const rt of runtimes.values()) {
+      if (rt.shaftX !== c.shaftX) continue;
+      if (rt.floor !== floor) continue;
+      if (rt.state !== "waiting" && rt.state !== "walking_exit") continue;
+      const home = rt.data.homeRoomId ? roomById.get(rt.data.homeRoomId) : null;
+      const anchor = (rt.currentRoomId ? roomById.get(rt.currentRoomId) : null)
+        ?? home ?? findLobby();
+      rt.shaftX = null;
+      rt.summonedCabId = null;
+      rt.cabId = null;
+      rt.destRoomId = null;
+      rt.destFloor = null;
+      rt.destX = null;
+      if (anchor) {
+        rt.floor = anchor.floor;
+        rt.x = roomCenterX(anchor);
+        rt.y = floorY(rt.floor);
+        rt.currentRoomId = anchor.id;
+      }
+      rt.state = "idle";
+      rt.wanderUntilMs = 0;
+      rt.lastDecisionTick = -1;
     }
   }
 
@@ -1635,6 +1901,8 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
           c.unprogressedMs = 0;
           c.prevFloor = c.lowFloor;
           c.prevStoppedMs = 0;
+          c.emptyCycles = 0;
+          c.movedThisStop = false;
         }
         runtimes.clear();
       }
@@ -1695,8 +1963,48 @@ export function createPersonSim(opts: PersonSimOptions): PersonSimLayer {
     return [...byCab.values()];
   }
 
+  /**
+   * Count named persons currently located *inside* each room — what the
+   * player visually sees in that room cell. Persons in `idle/spawning/walking_in`
+   * are counted toward their `currentRoomId`. Persons in transit
+   * (`walking_exit/waiting/boarding/riding/alighting/walking_to_stairs/climbing_stairs/leaving/absent`)
+   * are excluded: they're at the shaft entrance, inside a cab, on stairs, or
+   * off-tower. This is the honest "Belegung" — replaces the fake diurnal
+   * sine-wave that used to power RoomDetail and was disconnected from real
+   * person traffic.
+   */
+  function getRoomPopulation(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const rt of runtimes.values()) {
+      if (rt.state !== "idle" && rt.state !== "spawning" && rt.state !== "walking_in") continue;
+      const id = rt.currentRoomId;
+      if (!id) continue;
+      out.set(id, (out.get(id) ?? 0) + 1);
+    }
+    return out;
+  }
+
+  /**
+   * How many named persons are physically inside the tower right now.
+   * Anyone not `absent` is counted — covers people in rooms, in cabs, on
+   * stairs, and queued at shafts. Off-tower employees outside their work
+   * window are excluded.
+   */
+  function getTowerHeadcount(): number {
+    let n = 0;
+    for (const rt of runtimes.values()) if (rt.state !== "absent") n++;
+    return n;
+  }
+
   // Initial population.
   syncRooms();
 
-  return { syncRooms, syncPersons, tick, getShaftPressure };
+  return {
+    syncRooms,
+    syncPersons,
+    tick,
+    getShaftPressure,
+    getRoomPopulation,
+    getTowerHeadcount,
+  };
 }
