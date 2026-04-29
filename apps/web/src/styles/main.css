@@ -1491,9 +1491,10 @@ body.is-mobile .clock-hud-holiday {
   top: calc(58px + env(safe-area-inset-top)) !important;
 }
 body.is-mobile .events-hud {
-  /* Active event chips slide in just under the top-bar. */
+  /* Active event chips slide in just under the top-bar — but below the
+     demand-strip (~62 px) so they don't stack on top of it. */
   position: fixed;
-  top: calc(56px + env(safe-area-inset-top));
+  top: calc(120px + env(safe-area-inset-top));
   left: 8px;
   right: 8px;
   z-index: 11;

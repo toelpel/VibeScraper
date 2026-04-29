@@ -24,6 +24,7 @@ import TowerCanvas from "../components/TowerCanvas.vue";
 import TutorialOverlay from "../components/TutorialOverlay.vue";
 import VisualOptionsHud from "../components/VisualOptionsHud.vue";
 import DemandHud from "../components/DemandHud.vue";
+import DemandBar from "../components/DemandBar.vue";
 import MobileShell from "../components/mobile/MobileShell.vue";
 import { useViewport } from "../composables/use-viewport.js";
 import { useAudioStore } from "../stores/audio.js";
@@ -272,6 +273,7 @@ onUnmounted(() => {
       <NewsTicker />
       <div class="bottom-right-stack">
         <EventsHud />
+        <DemandBar />
         <DemandHud />
       </div>
       <VisualOptionsHud />

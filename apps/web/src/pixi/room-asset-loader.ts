@@ -23,7 +23,16 @@ export type AssetFamily =
   | "warehouse"
   | "gym"
   | "service"
-  | "cafe";
+  | "cafe"
+  | "coworking"
+  | "data-center"
+  | "library"
+  | "clinic"
+  | "yoga-studio"
+  | "podcast-studio"
+  | "art-gallery"
+  | "rooftop-garden"
+  | "rooftop-bar";
 
 /**
  * Roles within a family. Not every family uses every role — the renderer

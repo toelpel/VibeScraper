@@ -164,10 +164,17 @@ onMounted(async () => {
   // Bridge the Pixi capture API to the photo store so any UI can take a
   // snapshot without reaching into the scene.
   photo.setCapture(() => scene!.captureFrame());
+  // Bridge mobile drag-to-place: MobileShell pumps document-level pointer
+  // events through these while a build card is being dragged from the carousel.
+  build.setSceneHooks(
+    (cx, cy) => scene!.placeAtScreen(cx, cy),
+    (cx, cy) => scene!.hoverAtScreen(cx, cy),
+  );
 });
 
 onUnmounted(() => {
   photo.setCapture(null);
+  build.setSceneHooks(null, null);
   scene?.destroy();
   scene = null;
 });

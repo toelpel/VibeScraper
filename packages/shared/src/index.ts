@@ -27,6 +27,7 @@ export * from "./stories.js";
 export * from "./happiness.js"
 export * from "./synergies.js";
 export * from "./demand.js";
+export * from "./demand-pressure.js";
 export * from "./time.js";
 export * from "./elevator.js";
 export * from "./tech-tree.js";

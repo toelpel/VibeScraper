@@ -358,6 +358,279 @@ const CAFE_SHELL: ShellPalette = {
 };
 
 /**
+ * Coworking family shell — modern open-plan workspace palette: light
+ * birch/ash walls (lighter than office's warm-greys), pale honey wood
+ * floor, soft warm accents. Reads as "creative" vs office's "corporate".
+ */
+const COWORKING_SHELL: ShellPalette = {
+  walls: [
+    0x6c685c, // pale birch
+    0x726e60, // soft ash
+    0x66625a, // warm grey-beige
+    0x747066, // light taupe
+    0x686458, // dove-warm
+    0x70685a, // sandstone
+  ],
+  floors: [
+    0x4a3a26, // honey oak
+    0x523e26, // walnut light
+    0x44321e, // amber
+    0x4e3a22, // chestnut
+  ],
+  floorAccent: [
+    0xd8b886, // pale wheat
+    0xc8a878, // honey highlight
+    0xe0c098, // cream sheen
+    0xc0a878, // muted gold
+  ],
+  wainscot: [
+    0x988060, 0xa08868, 0x907858, 0x988868,
+  ],
+};
+
+/**
+ * Data-center family shell — industrial server-room palette: very dark
+ * steel walls (almost black with cool tint), near-black raised floor,
+ * cyan/cool LED accents. Stark and technical to differentiate immediately
+ * from any other commercial room.
+ */
+const DATA_CENTER_SHELL: ShellPalette = {
+  walls: [
+    0x1c2028, // gunmetal
+    0x202430, // dark steel-blue
+    0x181c24, // near-black with blue tint
+    0x222630, // graphite
+    0x1a1e26, // ink
+  ],
+  floors: [
+    0x0c0e14, // raised-floor black
+    0x101218, // almost-black
+    0x141820, // dark navy-grey
+    0x0e1018, // jet
+  ],
+  floorAccent: [
+    0x40c0e0, // electric cyan (LED reflection)
+    0x60a8c8, // cool blue
+    0x80b0c8, // muted steel-blue
+    0x508098, // dim teal
+  ],
+  wainscot: [
+    0x404858, 0x485060, 0x384050, 0x506068,
+  ],
+};
+
+/**
+ * Library family shell — traditional study palette: deep warm wood walls,
+ * dark hardwood floor, brass-and-green-shade accents. Cozy + scholarly.
+ * Distinctly warmer than apartment (more saturated) and darker than cafe.
+ */
+const LIBRARY_SHELL: ShellPalette = {
+  walls: [
+    0x3a2c1e, // deep walnut
+    0x3e2e20, // chestnut wood
+    0x342618, // dark mahogany
+    0x402e1e, // burnt umber
+    0x382816, // espresso wood
+    0x3c2a1c, // chocolate wood
+  ],
+  floors: [
+    0x281a0e, // dark hardwood
+    0x2c1c10, // espresso plank
+    0x241608, // ebony
+    0x301e10, // dark cherry
+  ],
+  floorAccent: [
+    0x6ab098, // green banker-lamp glow
+    0xb89058, // brass polish
+    0x88a878, // muted lamp green
+    0xa88860, // copper highlight
+  ],
+  wainscot: [
+    0x584030, 0x644834, 0x4c3828, 0x6a4c38,
+  ],
+};
+
+/**
+ * Clinic family shell — clean medical palette: very pale clinical walls
+ * (off-white with cool tint), light grey floor with mint specular
+ * highlights. Reads as sterile and professional.
+ */
+const CLINIC_SHELL: ShellPalette = {
+  walls: [
+    0x8a8e94, // clinical pale grey
+    0x8e9298, // off-white grey
+    0x868a90, // pale steel
+    0x90969a, // dove-cool
+    0x888c92, // light pewter
+  ],
+  floors: [
+    0x484c50, // medium grey clinical floor
+    0x444a4e, // dark grey
+    0x4c5054, // pale slate
+    0x40454a, // graphite
+  ],
+  floorAccent: [
+    0xb0e0d0, // mint sheen
+    0xa8c8d8, // pale aqua
+    0xc8d8d8, // cool cream
+    0x90c0c0, // muted teal
+  ],
+  wainscot: [
+    0x707880, 0x788088, 0x687078, 0x808890,
+  ],
+};
+
+/**
+ * Yoga studio family shell — wellness palette: warm cream/sand walls,
+ * pale natural-bamboo floor with soft warm sheen. Calm and grounded,
+ * like a Japanese-Scandinavian fusion studio.
+ */
+const YOGA_STUDIO_SHELL: ShellPalette = {
+  walls: [
+    0x6c604c, // warm sand
+    0x70604a, // muted ochre
+    0x685c48, // dusty cream
+    0x726852, // pale taupe
+    0x6e6450, // beige stone
+  ],
+  floors: [
+    0x5a3e22, // light bamboo
+    0x624026, // honey wood
+    0x523a20, // pale walnut
+    0x66422a, // amber bamboo
+  ],
+  floorAccent: [
+    0xe0c8a0, // warm cream sheen
+    0xc8b088, // honey highlight
+    0xd8b888, // pale gold
+    0xe8d0a8, // candlelight
+  ],
+  wainscot: [
+    0x886848, 0x907048, 0x806038, 0x886040,
+  ],
+};
+
+/**
+ * Podcast studio family shell — recording-room palette: very dark walls
+ * (acoustic-foam vibe), near-black floor, warm amber LED accents (the
+ * ON-AIR sign + console meter glow). Distinctly broody and tech-y.
+ */
+const PODCAST_STUDIO_SHELL: ShellPalette = {
+  walls: [
+    0x1c1818, // deep charcoal
+    0x201c1c, // near-black
+    0x1a1616, // ink black
+    0x241e1e, // dark espresso
+    0x18151a, // void
+  ],
+  floors: [
+    0x100c0c, // black studio floor
+    0x14100e, // dark slate
+    0x161210, // graphite
+    0x0e0a0a, // jet
+  ],
+  floorAccent: [
+    0xf8b060, // warm amber (ON-AIR glow)
+    0xe8a050, // copper
+    0x60c8a0, // mint LED (console meter)
+    0xc88840, // burnt orange
+  ],
+  wainscot: [
+    0x383034, 0x40383c, 0x302828, 0x483a3a,
+  ],
+};
+
+/**
+ * Art gallery family shell — minimalist white-cube palette: pure pale
+ * gallery walls, light polished concrete floor, soft warm spotlight
+ * halos as accent. Reads as "high-art institution".
+ */
+const ART_GALLERY_SHELL: ShellPalette = {
+  walls: [
+    0x9a948c, // pale gallery white-grey
+    0xa098a0, // cool white-cube
+    0x968c84, // bone
+    0xa49c94, // mushroom-pale
+    0x988e88, // dove
+  ],
+  floors: [
+    0x504a44, // polished concrete
+    0x4c4640, // dark concrete
+    0x544c46, // pale concrete
+    0x484236, // graphite floor
+  ],
+  floorAccent: [
+    0xe8dac8, // warm spotlight halo
+    0xf0e0d0, // cream sheen
+    0xe0d0c0, // pale gold
+    0xd8d0c0, // soft cream
+  ],
+  wainscot: [
+    0x686060, 0x706864, 0x605a58, 0x787068,
+  ],
+};
+
+/**
+ * Rooftop garden family shell — outdoor sky palette: pale sky-blue walls
+ * (the "wall" reads as the sky behind the rooftop), light terracotta-tile
+ * floor, warm sunset accent. Bright and outdoorsy.
+ */
+const ROOFTOP_GARDEN_SHELL: ShellPalette = {
+  walls: [
+    0x4a6878, // dusk sky blue
+    0x506e80, // pale dusk
+    0x52768a, // muted azure
+    0x456478, // deeper sky
+    0x507888, // pale teal-sky
+  ],
+  floors: [
+    0x4a3220, // terracotta paver
+    0x523828, // brick
+    0x442a18, // warm earth
+    0x563824, // copper-brown
+  ],
+  floorAccent: [
+    0xe8a868, // sunset glow
+    0xf0b878, // golden hour
+    0xd89860, // copper sheen
+    0xe8b888, // peach light
+  ],
+  wainscot: [
+    0x886848, 0x907040, 0x6c5038, 0x947848,
+  ],
+};
+
+/**
+ * Rooftop bar family shell — moody upscale evening palette: deep navy/
+ * twilight walls (sky background), dark wood deck floor, warm amber
+ * accent (Edison bulb / cocktail glow).
+ */
+const ROOFTOP_BAR_SHELL: ShellPalette = {
+  walls: [
+    0x182438, // deep twilight blue
+    0x1c2840, // night sky
+    0x162032, // ink-blue
+    0x202c44, // dusk navy
+    0x141c2c, // midnight
+  ],
+  floors: [
+    0x2c1c10, // dark wood deck
+    0x301e10, // espresso planks
+    0x281a0e, // mahogany deck
+    0x322014, // walnut planks
+  ],
+  floorAccent: [
+    0xf8a850, // warm Edison amber
+    0xe89040, // copper bulb
+    0xf0b870, // golden glow
+    0xc88040, // burnt orange light
+  ],
+  wainscot: [
+    0x504030, 0x584834, 0x483828, 0x584434,
+  ],
+};
+
+/**
  * Hotel family shell. Sits in the same `apartment/` asset folder as condo
  * but uses a warmer, more saturated palette to read as "hospitality" vs
  * "domestic". Slightly darker walls (cozy night-stay feel), warmer floors
@@ -832,10 +1105,299 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
+  // 2-cell modern open-plan workspace. Hero alternates between shared
+  // workbench (collaborative bench) and standing-desk row (variable height
+  // setup) per coworking seed — gives a stack of coworking floors visible
+  // workflow variety. Lounge seating forms the back band, optional phone
+  // booth pod in a corner.
+  coworking: {
+    family: "coworking",
+    shell: COWORKING_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "lounge_seating",
+        placement: { kind: "back-scaled", topInset: 4, height: 14 },
+        alpha: 0.92,
+      },
+      {
+        layer: "hero",
+        role: "shared_bench",
+        pickFrom: ["shared_bench", "standing_desks"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "phone_booth",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.45,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // 2-cell server room. Hero alternates between server-rack rows and a
+  // mainframe operator console. Cable tray runs as a back band overhead.
+  // Cooling unit accents a corner.
+  "data-center": {
+    family: "data-center",
+    shell: DATA_CENTER_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "cable_tray",
+        placement: { kind: "back-scaled", topInset: 1, height: 6 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "server_racks",
+        pickFrom: ["server_racks", "mainframe_console"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
+        jitter: { x: 3 },
+      },
+      {
+        layer: "fg",
+        role: "cooling_unit",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.16,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.5,
+      },
+    ],
+  },
+
+  // 2-cell quiet study room. Hero alternates between an open reading table
+  // and a row of partitioned study carrels. Bookshelf wall fills the back,
+  // optional reading armchair accent.
+  library: {
+    family: "library",
+    shell: LIBRARY_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "bookshelf_wall",
+        placement: { kind: "back-scaled", topInset: 2, height: 18 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "reading_table",
+        pickFrom: ["reading_table", "study_carrels"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        jitter: { x: 3 },
+      },
+      {
+        layer: "fg",
+        role: "armchair",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.24,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.5,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // 2-cell medical exam room. Hero alternates between general examination
+  // bed and dental chair (different specialty). Glass-front medical
+  // cabinet on back wall, IV stand / scale accent in a corner.
+  clinic: {
+    family: "clinic",
+    shell: CLINIC_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "medical_cabinet",
+        placement: { kind: "back-scaled", topInset: 2, height: 14 },
+        alpha: 0.93,
+      },
+      {
+        layer: "hero",
+        role: "examination_bed",
+        pickFrom: ["examination_bed", "dental_chair"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        jitter: { x: 3 },
+      },
+      {
+        layer: "fg",
+        role: "iv_stand",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.13,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.45,
+      },
+    ],
+  },
+
+  // 3-cell wellness studio. Shoji-screen back wall, hero alternates between
+  // a row of yoga mats (active practice mode) and a meditation altar
+  // (contemplative mode). No fg accent — minimalism is the aesthetic.
+  "yoga-studio": {
+    family: "yoga-studio",
+    shell: YOGA_STUDIO_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "shoji_wall",
+        placement: { kind: "back-scaled", topInset: 2, height: 18 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "yoga_mats",
+        pickFrom: ["yoga_mats", "meditation_altar"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
+        jitter: { x: 3 },
+      },
+    ],
+  },
+
+  // 2-cell recording studio. Acoustic foam back wall always present, hero
+  // alternates between mic setup (interview mode) and mixing console
+  // (production mode).
+  "podcast-studio": {
+    family: "podcast-studio",
+    shell: PODCAST_STUDIO_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "foam_wall",
+        placement: { kind: "back-scaled", topInset: 2, height: 16 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "mic_setup",
+        pickFrom: ["mic_setup", "mixing_console"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
+        jitter: { x: 3 },
+      },
+    ],
+  },
+
+  // 3-cell white-cube gallery. Wall paintings (back band) are the always-
+  // present defining element. Hero alternates between sculpture pedestal
+  // (showcase mode) and viewing bench (visitor-rest mode).
+  "art-gallery": {
+    family: "art-gallery",
+    shell: ART_GALLERY_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "wall_paintings",
+        placement: { kind: "back-scaled", topInset: 3, height: 14 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "sculpture_pedestal",
+        pickFrom: ["sculpture_pedestal", "viewing_bench"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
+        jitter: { x: 3 },
+      },
+    ],
+  },
+
+  // 3-cell open-air rooftop garden. No back wall (the sky-blue shell is
+  // the back). Hero alternates between a lush plant array and a glass
+  // greenhouse module. Optional teak bench in a corner.
+  "rooftop-garden": {
+    family: "rooftop-garden",
+    shell: ROOFTOP_GARDEN_SHELL,
+    layers: [
+      {
+        layer: "hero",
+        role: "plant_array",
+        pickFrom: ["plant_array", "greenhouse_panels"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "teak_bench",
+        placement: {
+          kind: "fg-corner",
+          corner: "either",
+          bottomInset: 1,
+          widthFrac: 0.26,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.55,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // 3-cell upscale rooftop bar. String lights run as a back band overhead.
+  // Bar counter is the hero. Lounge chairs (left) and olive planter (right)
+  // are independent presence-rolled accents.
+  "rooftop-bar": {
+    family: "rooftop-bar",
+    shell: ROOFTOP_BAR_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "string_lights",
+        placement: { kind: "back-scaled", topInset: 1, height: 8 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "bar_counter",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "lounge_chairs",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.30,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.5,
+        jitter: { x: 1 },
+      },
+      {
+        layer: "fg2",
+        role: "olive_planter",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.14,
+          maxHeightFrac: 0.85,
+        },
+        presence: 0.5,
+      },
+    ],
+  },
+
   // Recipe stubs for upcoming kinds — uncomment as artwork lands.
   // warehouse, security, housekeeping, cinema, party-hall, cathedral,
-  // metro, rooftop-garden, coworking, data-center, ev-charger,
-  // library, clinic, rooftop-bar, yoga-studio, podcast-studio, art-gallery.
+  // metro, ev-charger.
   // See assets/rooms/README.md for the expected role names per family.
 };
 
@@ -914,6 +1476,14 @@ export interface RoomSpriteRenderer {
 export interface RoomSpriteRendererOptions {
   /** Container the per-room nodes are added to. */
   parent: Container;
+  /**
+   * Fired after a family's textures finish loading. The scene should call
+   * `redrawRooms()` so any rooms that drew only their programmatic shell
+   * during the warm-up window pick up their sprites. Critical on save-load:
+   * `redrawRooms` runs synchronously with empty caches, so without this
+   * callback rooms stay as bare shells until the next user-triggered redraw.
+   */
+  onAssetsReady?: () => void;
 }
 
 export function createRoomSpriteRenderer(opts: RoomSpriteRendererOptions): RoomSpriteRenderer {
@@ -952,7 +1522,7 @@ export function createRoomSpriteRenderer(opts: RoomSpriteRendererOptions): RoomS
     // redraw picks them up from cache.
     if (!warmedFamilies.has(spec.family)) {
       warmedFamilies.add(spec.family);
-      void warmFamily(spec.family);
+      warmFamily(spec.family).then(() => opts.onAssetsReady?.()).catch(() => {});
     }
 
     let node = nodes.get(room.id);

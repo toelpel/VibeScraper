@@ -1,6 +1,63 @@
 import type { RoomKind } from "@vibescraper/shared";
 
 /**
+ * Lit-window accent color per room kind (CSS hex). Mirrored from
+ * `apps/web/src/pixi/room-renderer.ts` `WINDOW_COLOR` so the mobile
+ * build-card carousel can theme each preview consistently with the
+ * tower facade.
+ */
+export const ROOM_ACCENT: Record<RoomKind, string> = {
+  lobby: "#ffd79a",
+  office: "#cfe4ff",
+  condo: "#ffbf85",
+  hotel: "#ffd097",
+  restaurant: "#ffb06a",
+  shop: "#ffdfa0",
+  housekeeping: "#c8e8e4",
+  security: "#b8c0f0",
+  cinema: "#ff8ac0",
+  "party-hall": "#ffaae0",
+  metro: "#7ad3ff",
+  cathedral: "#ffe8a0",
+  stairs: "#e8dac0",
+  "elevator-shaft": "#ffd079",
+  "rooftop-garden": "#9de6a8",
+  coworking: "#bfa0ff",
+  "data-center": "#6aa8ff",
+  "ev-charger": "#9de6a8",
+  warehouse: "#c4b078",
+  gym: "#6ad8c4",
+  cafe: "#ffb878",
+  library: "#c8a878",
+  clinic: "#b8e0d4",
+  "rooftop-bar": "#ff8a8a",
+  "yoga-studio": "#c4e0a8",
+  "podcast-studio": "#a8a0e8",
+  "art-gallery": "#ffe0a8",
+};
+
+/**
+ * Body / floor color per room kind — the dark base under the accent. Most
+ * rooms inherit a generic dark; only a few have bespoke wood / stone /
+ * neon variants. Falls back to `#161a2c`.
+ */
+export const ROOM_BODY: Partial<Record<RoomKind, string>> = {
+  lobby: "#1a1e30",
+  "elevator-shaft": "#0a0e18",
+  stairs: "#0d1220",
+  cathedral: "#1a1530",
+  "rooftop-garden": "#152018",
+  "data-center": "#0a1422",
+  cinema: "#14101e",
+  "party-hall": "#1c1024",
+  "rooftop-bar": "#1a1024",
+  "yoga-studio": "#16221a",
+  "podcast-studio": "#0c0c14",
+  "art-gallery": "#1c1c20",
+};
+
+
+/**
  * German labels + categories + descriptions for every room kind. Shared
  * between the desktop BuildMenu and the mobile build sheet so the two
  * never drift apart.

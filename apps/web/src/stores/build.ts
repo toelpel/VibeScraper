@@ -95,6 +95,22 @@ export const useBuildStore = defineStore("build", () => {
     return true;
   }
 
+  /**
+   * Drag-to-place hooks for the mobile build carousel. TowerCanvas registers
+   * these on mount; MobileShell calls them while a drag is in progress.
+   * Decoupled this way so the canvas-host (Vue) doesn't have to leak the
+   * Pixi GameScene reference into other components.
+   */
+  const placeAtScreen = ref<((x: number, y: number) => boolean) | null>(null);
+  const hoverAtScreen = ref<((x: number | null, y: number | null) => void) | null>(null);
+  function setSceneHooks(
+    place: ((x: number, y: number) => boolean) | null,
+    hover: ((x: number | null, y: number | null) => void) | null,
+  ) {
+    placeAtScreen.value = place;
+    hoverAtScreen.value = hover;
+  }
+
   return {
     selected,
     selectedSpec,
@@ -109,5 +125,8 @@ export const useBuildStore = defineStore("build", () => {
     demolishAt,
     roomAt,
     effectiveCost,
+    placeAtScreen,
+    hoverAtScreen,
+    setSceneHooks,
   };
 });

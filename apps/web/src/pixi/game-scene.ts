@@ -213,6 +213,23 @@ export interface GameScene {
    * the renderer's current viewport size.
    */
   captureFrame: () => Promise<string>;
+  /**
+   * Imperative place-at-screen-coordinates. Used by the mobile drag-to-place
+   * flow: the user drops a ghost card on the canvas and we route the screen
+   * coordinates through the same `screenToCell` + `onPlace` path as a tap.
+   * `clientX/Y` are page coordinates from the document-level pointer event,
+   * converted to canvas-local coords internally.
+   *
+   * Returns true if the placement landed on a valid cell AND the host
+   * accepted it; false otherwise (off-canvas, off-grid, or rejected).
+   */
+  placeAtScreen: (clientX: number, clientY: number) => boolean;
+  /**
+   * Mobile drag-to-place hover preview — same as native pointer hover but
+   * works while a document-level drag is in progress over the canvas.
+   * Pass null to clear the hover.
+   */
+  hoverAtScreen: (clientX: number | null, clientY: number | null) => void;
   destroy: () => void;
 }
 
@@ -370,7 +387,13 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // based on camera zoom (0 below ~3×, ramps to ~0.55 at MAX_ZOOM=6).
   const roomSpriteBlur = new BlurFilter({ strength: 0, quality: 2 });
   roomSprites.filters = [roomSpriteBlur];
-  const spriteRenderer: RoomSpriteRenderer = createRoomSpriteRenderer({ parent: roomSprites });
+  const spriteRenderer: RoomSpriteRenderer = createRoomSpriteRenderer({
+    parent: roomSprites,
+    // Re-render once a family's PNGs finish loading. Without this, rooms
+    // shown immediately after save-load stay as bare programmatic shells
+    // until the next user-triggered redraw (e.g. placing a new room).
+    onAssetsReady: () => redrawRooms(),
+  });
   const rimLight = new Graphics(); // additive directional sun/moon highlight
   rimLight.blendMode = "add";
   const roomsOverlay = new Graphics(); // blackout / VIP-pulse — cached, redrawn on flag change
@@ -2730,6 +2753,41 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         target: app.stage,
         format: "png",
       });
+    },
+    placeAtScreen: (clientX: number, clientY: number): boolean => {
+      const rect = app.canvas.getBoundingClientRect();
+      // Reject drops outside the canvas — caller should fall back to "cancel".
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return false;
+      }
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const cell = screenToCell(sx, sy);
+      if (!cell) return false;
+      return opts.onPlace(cell.floor, cell.x);
+    },
+    hoverAtScreen: (clientX: number | null, clientY: number | null) => {
+      if (clientX === null || clientY === null) {
+        opts.onHover(null, null);
+        return;
+      }
+      const rect = app.canvas.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        opts.onHover(null, null);
+        return;
+      }
+      const cell = screenToCell(clientX - rect.left, clientY - rect.top);
+      opts.onHover(cell?.floor ?? null, cell?.x ?? null);
     },
     focusWorld: (worldX: number, worldY: number) => {
       // Only pan if the target is actually off-screen. Avoid a theatrical
