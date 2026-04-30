@@ -35,6 +35,7 @@ import { createPersonSim, type PersonSimLayer } from "./person-sim.js";
 import { drawRoom, drawRoomBlock, drawRoomShadow } from "./room-renderer.js";
 import { createRoomSpriteRenderer, type RoomSpriteRenderer } from "./room-sprite-renderer.js";
 import { createRivalsLayer, type RivalsLayer } from "./skyline-rivals.js";
+import { createSkyAmbience, type SkyAmbienceLayer } from "./sky-ambience.js";
 import { createStreetLife, type StreetLifeLayer } from "./street-life.js";
 import { createSeasonParticles, type SeasonParticleLayer } from "./season-particles.js";
 
@@ -328,6 +329,13 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // --- Rivals layer sits between mid skyline and the player tower world ---
   const rivalsLayer: RivalsLayer = createRivalsLayer();
   app.stage.addChild(rivalsLayer.container);
+
+  // --- Sky ambience: planes, UFOs, shooting stars, bird flocks at twilight,
+  // hot-air balloons, drones, winter aurora. Sits in front of the city
+  // skyline silhouettes (so a passing plane crosses the cityscape) but
+  // behind the player's tower (so it never flies in front of placed rooms).
+  const skyAmbience: SkyAmbienceLayer = createSkyAmbience();
+  app.stage.addChild(skyAmbience.container);
 
   // --- World: panned & zoomed together ---
   const world = new Container();
@@ -2604,6 +2612,18 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         viewportH: app.renderer.height,
         paused: isPaused,
       });
+      // Sky-ambience: planes + UFOs + shooting stars + twilight birds +
+      // balloons + drones + winter aurora. Same pause/season inputs.
+      skyAmbience.update({
+        deltaMs,
+        elapsed,
+        viewportW: app.renderer.width,
+        viewportH: app.renderer.height,
+        horizonY: horizonScreenY,
+        dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
+        season,
+        paused: isPaused,
+      });
     }
     redrawEventOverlay();
     redrawMoodOverlay();
@@ -3052,6 +3072,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       fireworks.destroy();
       streetLife.destroy();
       seasonParticles.destroy();
+      skyAmbience.destroy();
       spriteRenderer.destroy();
       app.canvas.remove();
       app.destroy(false, { children: true });

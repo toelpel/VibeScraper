@@ -54,7 +54,45 @@ type Placement =
   | { kind: "floor-strip"; height: number } // anchored to bottom, full width
   | { kind: "window-band"; topInset: number; height: number } // tile horizontally inside a band
   | { kind: "back-scaled"; topInset: number; height: number } // scale single sprite to fit band
-  | { kind: "hero-centered"; bottomInset: number; maxHeightFrac: number } // centered, scaled to fit
+  | {
+      // Aspect-preserving band placement. Use this for portrait-oriented assets
+      // (paintings, cabinets, lamps) that would visibly smear sideways under
+      // `back-scaled` (which fills the full band width regardless of aspect).
+      //
+      // The asset is scaled to fit the band's `height` exactly; its width is
+      // derived from its native aspect ratio. Then:
+      //  - `repeat: false` → one copy, horizontally centered in the band.
+      //  - `repeat: true`  → multiple copies tiled across the band with `gap`
+      //                      pixels between, evenly distributed (so the row of
+      //                      copies is centered as a group).
+      //
+      // Pick `repeat: true` for "many lamps / many paintings across a wide
+      // wall" situations and `repeat: false` for "single large fixture".
+      kind: "back-aspect-preserved";
+      topInset: number;
+      height: number;
+      repeat?: boolean;
+      gap?: number;
+      /** Hard cap on number of copies. When set, copies are distributed
+       * evenly across the FULL inner width (not clustered as a centered
+       * tight row). Use for "two cabinets flanking the room" rather than
+       * "as many as fit packed in the middle". */
+      maxCount?: number;
+      /** Pick a different asset variant per tile (deterministic per tile
+       * index). Used for galleries: each painting on the wall is a
+       * different artwork, not 4 copies of the same one. Requires the
+       * role to have multiple variants in the asset folder. */
+      pickPerTile?: boolean;
+    }
+  | {
+      kind: "hero-centered";
+      bottomInset: number;
+      maxHeightFrac: number;
+      /** Optional cap on width as fraction of inner width. Useful when a
+       * `pickFrom` mixes a tall narrow asset with a wide low one — scaling
+       * by height alone lets the wide asset balloon horizontally. */
+      maxWidthFrac?: number;
+    }
   | {
       // Hero-style placement at an arbitrary horizontal position. Used for
       // multi-zone rooms (e.g. condo with kitchen + bed/sofa zones) so the
@@ -93,7 +131,7 @@ interface LayerSpec {
    * `hero` and `hero2` are parallel main-prop slots — use both for two-zone
    * rooms (e.g. apartment with kitchen-zone left + bed/sofa-zone right).
    */
-  layer: "wall" | "floor" | "back" | "hero" | "hero2" | "fg" | "fg2" | "light";
+  layer: "wall" | "floor" | "back" | "back2" | "hero" | "hero2" | "fg" | "fg2" | "light";
   /**
    * Asset role to render. If `pickFrom` is set, this is the fallback used
    * when the seed picks an unavailable variant; otherwise it's the role.
@@ -770,26 +808,30 @@ const PARTY_HALL_SHELL: ShellPalette = {
  */
 const CATHEDRAL_SHELL: ShellPalette = {
   walls: [
-    0x584438, // warm sandstone
-    0x604a3c, // honey limestone
-    0x504030, // weathered ochre
-    0x6c5238, // golden sandstone
-    0x584030, // chestnut stone
+    // Richer majestic palette — deep aubergine/burgundy stone with stained-
+    // glass-tinted variations. Old palette was warm sandstone (too plain
+    // and tavern-like for an end-game sacred space).
+    0x3c2a30, // deep burgundy stone
+    0x322832, // aubergine vault
+    0x40303a, // royal purple shadow
+    0x4a3838, // wine-tinted limestone
+    0x382a2e, // garnet-stone
   ],
   floors: [
-    0x282018, // polished dark stone
-    0x2c2418, // black marble
-    0x241c14, // basalt
-    0x302418, // dark slate
+    0x1a1014, // black marble polished
+    0x201418, // deep wine marble
+    0x161018, // obsidian
+    0x241420, // royal-violet stone
   ],
   floorAccent: [
-    0xf8c060, // warm candlelight glow
-    0xe8a830, // brass polish
-    0xf0d090, // pale gold
-    0xd8a040, // amber halo
+    0xffd060, // bright candlelight glow
+    0xf8b030, // polished brass
+    0xfee090, // pale gold halo
+    0xe0a040, // amber spotlight
   ],
   wainscot: [
-    0x886038, 0x986838, 0x785030, 0xa07840,
+    // Gold-leaf tinted wainscot panels — adds royal trim along the walls.
+    0xa07a40, 0xb88848, 0x886030, 0xc89860,
   ],
 };
 
@@ -997,16 +1039,27 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     shell: RESTAURANT_SHELL,
     layers: [
       {
-        layer: "back",
-        role: "bar_counter",
-        placement: { kind: "fg-corner", corner: "left", bottomInset: 1, widthFrac: 0.3, maxHeightFrac: 0.55 },
-        presence: 1,
-        jitter: { x: 1 },
+        // Vertical garden / living wall as full-room wallpaper. Sits behind
+        // everything so bar/lamps/tables stay visually dominant. Lower alpha
+        // keeps the room palette warm — the garden adds biophilic texture
+        // without competing with the bistro furniture.
+        layer: "wall",
+        role: "vertical_garden",
+        placement: { kind: "wall-tile" },
+        // 0.3 alpha keeps the biophilic feel without drowning out the
+        // bistro furniture. At higher alpha the green dominates and bar
+        // / tables / lamps stop reading.
+        alpha: 0.3,
       },
       {
         layer: "back",
         role: "pendant_lamps",
-        placement: { kind: "back-scaled", topInset: 1, height: 4 },
+        // Aspect-preserved + tiled — the source PNG is a single pendant.
+        // Height bumped from 5→7 with the higher-res regen so each lamp has
+        // visible detail (cord + shade + warm rim glow) instead of reading
+        // as a blurred dot. Even-distributed maxCount:4 prevents the band
+        // from packing 6+ lamps shoulder-to-shoulder.
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 7, repeat: true, maxCount: 4 },
         alpha: 0.95,
         tintPalette: RESTAURANT_PENDANT_TINTS,
       },
@@ -1015,6 +1068,31 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "table_group",
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.4 },
         jitter: { x: 4 },
+      },
+      {
+        // Chalkboard daily-menu mounted on the right wall, raised toward
+        // the upper portion. Bistro signature piece.
+        layer: "fg",
+        role: "chalkboard_menu",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 9,
+          widthFrac: 0.14,
+          maxHeightFrac: 0.4,
+        },
+        presence: 0.7,
+      },
+      {
+        // Bar moved off `back` (where it was clobbered by pendant_lamps —
+        // mountLayer wipes the layer container per call, so the second back
+        // spec destroyed the first). fg2 is otherwise unused for restaurant
+        // and lets the bar render at the floor as intended.
+        layer: "fg2",
+        role: "bar_counter",
+        placement: { kind: "fg-corner", corner: "left", bottomInset: 1, widthFrac: 0.3, maxHeightFrac: 0.55 },
+        presence: 1,
+        jitter: { x: 1 },
       },
     ],
   },
@@ -1087,20 +1165,24 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 1-cell ground-floor entry. Reception desk hero, optional plant accent.
-  // Single-cell is tight (32px world) so we keep the layer count minimal.
+  // 1-cell ground-floor entry. Reception desk hero, framed wall art back,
+  // optional plant accent. The earlier `seating_bench` back layer was
+  // removed — back-scaled stretched it across the 32px-wide single cell
+  // and the result read as "weird flat table behind the desk". The new
+  // `lobby_art` is a small portrait panel mounted high on the wall, which
+  // doesn't compete with the hero silhouette.
   lobby: {
     family: "service",
     shell: SERVICE_SHELL,
     layers: [
       {
-        // Some lobbies show a seating bench across the back wall instead of
-        // a hero desk. Keeps single-cell variation interesting.
         layer: "back",
-        role: "seating_bench",
-        placement: { kind: "back-scaled", topInset: 6, height: 14 },
-        alpha: 0.92,
-        presence: 0.5,
+        role: "lobby_art",
+        // back-aspect-preserved with repeat:false centers a single panel
+        // at its native aspect — no horizontal smearing.
+        placement: { kind: "back-aspect-preserved", topInset: 2, height: 10, repeat: false },
+        alpha: 0.95,
+        presence: 0.7,
       },
       {
         layer: "hero",
@@ -1112,7 +1194,7 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         pickFrom: ["concierge_desk", "armchair_pair"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
         jitter: { x: 2 },
-        presence: 0.75,
+        presence: 0.85,
       },
       {
         layer: "fg",
@@ -1124,7 +1206,7 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           widthFrac: 0.22,
           maxHeightFrac: 0.9,
         },
-        presence: 0.55,
+        presence: 0.6,
         tintPalette: SERVICE_PLANT_TINTS,
       },
     ],
@@ -1182,6 +1264,11 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       {
         // Shelf array spans the full back wall. Scaled to the inner box
         // height so a 2-cell shop reads as one continuous shelving bay.
+        // (Briefly tried back-aspect-preserved repeat:false 2026-04-30 to
+        // avoid horizontal squish — but the empty wainscot left/right of
+        // the centered shelf made shops look hollow. Original back-scaled
+        // gives full horizontal+vertical coverage which reads as a real
+        // store; the slight distortion is acceptable.)
         layer: "back",
         role: "shelf_wall",
         placement: { kind: "back-scaled", topInset: 2, height: 26 },
@@ -1229,20 +1316,47 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       {
         layer: "hero",
         role: "treadmill_row",
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
+        // pickFrom rotates per-instance through the cardio-machine variants:
+        // treadmill / exercise bike / rowing machine. All three are single
+        // side-profile assets in the same orthographic style, so the hero
+        // silhouette varies meaningfully across rooms while staying coherent.
+        // maxWidthFrac caps the wide treadmill/rower so they don't fill the
+        // entire 3-cell room — leaves visual breathing room and keeps the
+        // weight/dumbbell corner accents readable.
+        pickFrom: ["treadmill_row", "exercise_bike", "rowing_machine"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7, maxWidthFrac: 0.55 },
         jitter: { x: 3 },
       },
       {
         layer: "fg",
         role: "weight_machine",
+        // Fixed left-corner so it doesn't compete for canvas with the
+        // dumbbell rack on the right (fg2). presence 0.7 still varies.
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "left",
           bottomInset: 1,
-          widthFrac: 0.22,
-          maxHeightFrac: 0.8,
+          widthFrac: 0.28,
+          maxHeightFrac: 0.85,
         },
-        presence: 0.5,
+        presence: 0.7,
+        jitter: { x: 1 },
+      },
+      {
+        layer: "fg2",
+        role: "dumbbell_rack",
+        // Fixed right-corner counterpart to weight_machine. Independent
+        // presence so each variant can show: both / weight only / dumbbell
+        // only / neither — yields 4 distinct foreground compositions on
+        // top of the 3 hero variants.
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.78,
+        },
+        presence: 0.7,
         jitter: { x: 1 },
       },
     ],
@@ -1317,19 +1431,25 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 2-cell modern open-plan workspace. Hero alternates between shared
-  // workbench and standing-desk row per coworking seed. Lounge seating
-  // sits in the right-front corner (was a stretched back band — the single
-  // sofa asset looked horribly distorted at full width). Phone booth pod
-  // takes the left corner.
+  // 3-cell modern open-plan workspace. Hero is the shared workbench. Phone
+  // booth pod (regenerated 2026-04-30 as flat front-elevation) takes the
+  // left corner. Lounge nook (regenerated 2026-04-30: armchair + side-table
+  // + brass floor lamp + plant in flat profile) sits in the right corner.
+  // Collab whiteboard with sticky notes tiles across the back wall to fight
+  // emptiness — uses back-aspect-preserved so it never stretches.
   coworking: {
     family: "coworking",
     shell: COWORKING_SHELL,
     layers: [
       {
+        layer: "back",
+        role: "wall_collab",
+        placement: { kind: "back-aspect-preserved", topInset: 2, height: 7, repeat: true, gap: 5 },
+        alpha: 0.92,
+      },
+      {
         layer: "hero",
         role: "shared_bench",
-        // standing_desks variant removed — read off-style in adjacent rooms.
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.47 },
         jitter: { x: 4 },
       },
@@ -1343,7 +1463,7 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           widthFrac: 0.18,
           maxHeightFrac: 0.85,
         },
-        presence: 0.5,
+        presence: 0.7,
         jitter: { x: 1 },
       },
       {
@@ -1356,7 +1476,7 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           widthFrac: 0.36,
           maxHeightFrac: 0.5,
         },
-        presence: 0.7,
+        presence: 0.8,
         jitter: { x: 1 },
       },
     ],
@@ -1378,6 +1498,10 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       {
         layer: "hero",
         role: "server_racks",
+        // No maxWidthFrac — the data-center hero deliberately fills the
+        // 1-cell room horizontally + vertically. The "wall of servers"
+        // density is the room's defining visual signature; cropping it
+        // leaves the room reading as empty.
         pickFrom: ["server_racks", "mainframe_console"],
         placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
         jitter: { x: 3 },
@@ -1397,9 +1521,11 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 2-cell quiet study room. Hero alternates between an open reading table
+  // 3-cell quiet study room. Hero alternates between an open reading table
   // and a row of partitioned study carrels. Bookshelf wall fills the back,
-  // optional reading armchair accent.
+  // wingback armchair anchors the right corner, antique globe stand the left.
+  // All hero/fg sprites regenerated 2026-04-30 as flat front-elevations
+  // (originals had 3/4 perspective on chairs and side-tables).
   library: {
     family: "library",
     shell: LIBRARY_SHELL,
@@ -1422,12 +1548,25 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "armchair",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
           widthFrac: 0.24,
           maxHeightFrac: 0.7,
         },
-        presence: 0.5,
+        presence: 0.65,
+        jitter: { x: 1 },
+      },
+      {
+        layer: "fg2",
+        role: "library_globe",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.12,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.55,
         jitter: { x: 1 },
       },
     ],
@@ -1435,7 +1574,8 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
 
   // 2-cell medical exam room. Hero alternates between general examination
   // bed and dental chair (different specialty). Glass-front medical
-  // cabinet on back wall, IV stand / scale accent in a corner.
+  // cabinets tile across the back wall, IV stand / xray viewer accents
+  // anchor the two corners.
   clinic: {
     family: "clinic",
     shell: CLINIC_SHELL,
@@ -1443,14 +1583,19 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       {
         layer: "back",
         role: "medical_cabinet",
-        placement: { kind: "back-scaled", topInset: 2, height: 14 },
+        // Two cabinets flanking the back wall (left & right thirds). Earlier
+        // unbounded tile produced 5-6 cabinets which read as a pharmacy
+        // shelf, not a clinic. maxCount:2 with even-distribution mode
+        // anchors them at 1/3 and 2/3 of the wall instead.
+        placement: { kind: "back-aspect-preserved", topInset: 2, height: 14, repeat: true, maxCount: 2 },
         alpha: 0.93,
       },
       {
         layer: "hero",
         role: "examination_bed",
         pickFrom: ["examination_bed", "dental_chair"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        // Shrunk from 0.55 — assets felt oversized vs. room footprint.
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.45 },
         jitter: { x: 3 },
       },
       {
@@ -1458,19 +1603,35 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "iv_stand",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
           widthFrac: 0.13,
-          maxHeightFrac: 0.85,
+          // Shrunk from 0.85 — IV stand was towering over the exam bed.
+          maxHeightFrac: 0.65,
         },
-        presence: 0.45,
+        presence: 0.65,
+      },
+      {
+        layer: "fg2",
+        role: "xray_viewer",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          // Wall-mounted, anchored to the upper portion of the wall.
+          bottomInset: 8,
+          widthFrac: 0.14,
+          maxHeightFrac: 0.45,
+        },
+        presence: 0.6,
       },
     ],
   },
 
   // 3-cell wellness studio. Shoji-screen back wall, hero alternates between
-  // a row of yoga mats (active practice mode) and a meditation altar
-  // (contemplative mode). No fg accent — minimalism is the aesthetic.
+  // a row of flat yoga mats (active practice mode) and a meditation altar
+  // (contemplative mode). Bamboo-plant fg2 anchors the opposite corner from
+  // the yoga-props block — gives the room two independent corners and
+  // breaks the "minimalist but empty" feel of the prior single-fg layout.
   "yoga-studio": {
     family: "yoga-studio",
     shell: YOGA_STUDIO_SHELL,
@@ -1485,7 +1646,8 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         layer: "hero",
         role: "yoga_mats",
         pickFrom: ["yoga_mats", "meditation_altar"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5 },
+        // Bumped from 0.5 — hero feels small against the wide 3-cell room.
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
         jitter: { x: 3 },
       },
       {
@@ -1493,19 +1655,34 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "yoga_props",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
           widthFrac: 0.18,
           maxHeightFrac: 0.4,
         },
-        presence: 0.55,
+        presence: 0.7,
+      },
+      {
+        layer: "fg2",
+        role: "bamboo_plant",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.10,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.6,
       },
     ],
   },
 
-  // 2-cell recording studio. Acoustic foam back wall always present, hero
-  // alternates between mic setup (interview mode) and mixing console
-  // (production mode).
+  // 2-cell recording studio. Acoustic foam back wall always present (was
+  // missing before — the void back was the main reason the room felt
+  // empty). Hero alternates between mic setup (interview mode) and
+  // mixing console (production mode). Guitar stand on right, illuminated
+  // ON AIR sign on the left wall — instantly recognizable studio
+  // iconography.
   "podcast-studio": {
     family: "podcast-studio",
     shell: PODCAST_STUDIO_SHELL,
@@ -1528,19 +1705,35 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "guitar_stand",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
           widthFrac: 0.13,
           maxHeightFrac: 0.7,
         },
-        presence: 0.5,
+        presence: 0.65,
+      },
+      {
+        layer: "fg2",
+        role: "on_air_sign",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          // Wall-mounted, raised toward the ceiling like a real ON AIR sign.
+          bottomInset: 9,
+          widthFrac: 0.16,
+          maxHeightFrac: 0.28,
+        },
+        presence: 0.7,
       },
     ],
   },
 
   // 3-cell white-cube gallery. Wall paintings (back band) are the always-
-  // present defining element. Hero alternates between sculpture pedestal
-  // (showcase mode) and viewing bench (visitor-rest mode).
+  // present defining element — single ornate painting tiled across the
+  // wall. Hero alternates between sculpture pedestal (showcase mode) and
+  // viewing bench (visitor-rest mode). Tall potted plant fg2 lifts the
+  // opposite corner from the info plaque — gives the gallery a more
+  // prunkvoll, lived-in feel.
   "art-gallery": {
     family: "art-gallery",
     shell: ART_GALLERY_SHELL,
@@ -1548,14 +1741,23 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
       {
         layer: "back",
         role: "wall_paintings",
-        placement: { kind: "back-scaled", topInset: 3, height: 14 },
+        // Curated wall: exactly 3 paintings evenly distributed across the
+        // gallery wall, each tile picking a different artwork from the
+        // wall_paintings variant pool (abstract / landscape / portrait /
+        // color-field). Per-room variety comes from the tile-seed offset:
+        // gallery #1 might show landscape+portrait+abstract, gallery #2
+        // might show portrait+colorfield+landscape, etc.
+        placement: { kind: "back-aspect-preserved", topInset: 3, height: 14, repeat: true, maxCount: 3, pickPerTile: true },
         alpha: 0.95,
       },
       {
         layer: "hero",
         role: "sculpture_pedestal",
         pickFrom: ["sculpture_pedestal", "viewing_bench"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
+        // maxWidthFrac caps horizontal size so the wide viewing-bench asset
+        // doesn't balloon to ~50% room width while still letting the
+        // tall-narrow sculpture pedestal use its full height budget.
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65, maxWidthFrac: 0.32 },
         jitter: { x: 3 },
       },
       {
@@ -1563,12 +1765,26 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "info_plaque",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
-          widthFrac: 0.10,
-          maxHeightFrac: 0.5,
+          // Bumped ~30% so the plaque actually reads as a gallery info card
+          // rather than vanishing in the corner.
+          widthFrac: 0.13,
+          maxHeightFrac: 0.65,
         },
-        presence: 0.5,
+        presence: 0.7,
+      },
+      {
+        layer: "fg2",
+        role: "gallery_plant",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.12,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.65,
       },
     ],
   },
@@ -1584,20 +1800,24 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     shell: ROOFTOP_GARDEN_SHELL,
     layers: [
       {
-        // Back row of foliage — same plant_array sprite tinted darker, set
-        // taller against the back so it reads as a separate band of plants
-        // behind the hero. Adds visible depth and fills horizontal width.
+        // Back row: hanging trellis arch with cascading wisteria + climbing
+        // roses. Replaces the prior plant_array clone — was producing the
+        // same silhouette in 3 layers ("everything looks like a bush").
+        // Aspect-preserved so the wide trellis spans the back band cleanly.
         layer: "back",
-        role: "plant_array",
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
-        alpha: 0.85,
-        tintPalette: [0x9ac890, 0xa8c8a0, 0x90b888],
+        role: "hanging_garden",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 16, repeat: false },
+        alpha: 0.92,
       },
       {
         layer: "hero",
+        // Three hero modes: lush plant array (default), glass greenhouse,
+        // colorful flower bed. Per-room variant from the seed gives a
+        // mix of "wild garden / curated greenhouse / cottage flowerbed"
+        // aesthetics across multiple rooftop-garden instances in the tower.
         role: "plant_array",
-        pickFrom: ["plant_array", "greenhouse_panels"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.78 },
+        pickFrom: ["plant_array", "greenhouse_panels", "flower_bed"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.7 },
         jitter: { x: 4 },
       },
       {
@@ -1607,10 +1827,10 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           kind: "fg-corner",
           corner: "left",
           bottomInset: 1,
-          widthFrac: 0.28,
-          maxHeightFrac: 0.6,
+          widthFrac: 0.22,
+          maxHeightFrac: 0.55,
         },
-        presence: 0.85,
+        presence: 0.7,
         tintPalette: [0xffffff, 0xb8d8a8, 0xcce0a8, 0xa8c898],
         jitter: { x: 1 },
       },
@@ -1621,8 +1841,8 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           kind: "fg-corner",
           corner: "right",
           bottomInset: 1,
-          widthFrac: 0.3,
-          maxHeightFrac: 0.5,
+          widthFrac: 0.28,
+          maxHeightFrac: 0.45,
         },
         presence: 1,
         jitter: { x: 1 },
@@ -1638,15 +1858,30 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     shell: ROOFTOP_BAR_SHELL,
     layers: [
       {
+        // String lights still always overhead.
         layer: "back",
         role: "string_lights",
-        placement: { kind: "back-scaled", topInset: 1, height: 8 },
+        placement: { kind: "back-scaled", topInset: 1, height: 6 },
         alpha: 0.95,
       },
       {
+        // Hanging trailing plants drop from the ceiling between the lights
+        // and the floor. 3 cascades evenly distributed give the bar a lush
+        // green canopy feel without occluding the bar/lounge silhouettes.
+        // Hero2 layer = renders in front of back but behind hero/fg/fg2.
+        layer: "hero2",
+        role: "hanging_plants",
+        placement: { kind: "back-aspect-preserved", topInset: 5, height: 12, repeat: true, maxCount: 3 },
+        alpha: 0.92,
+      },
+      {
         layer: "hero",
+        // Two hero modes: full bar counter (drinks-mode) or a small high-top
+        // cocktail table with two stools (lounge-mode). Per-room variation
+        // makes a tower with multiple rooftop bars feel curated.
         role: "bar_counter",
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.65 },
+        pickFrom: ["bar_counter", "cocktail_table"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55, maxWidthFrac: 0.42 },
         jitter: { x: 4 },
       },
       {
@@ -1656,10 +1891,10 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           kind: "fg-corner",
           corner: "left",
           bottomInset: 1,
-          widthFrac: 0.30,
-          maxHeightFrac: 0.55,
+          widthFrac: 0.28,
+          maxHeightFrac: 0.5,
         },
-        presence: 0.5,
+        presence: 0.75,
         jitter: { x: 1 },
       },
       {
@@ -1670,9 +1905,9 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           corner: "right",
           bottomInset: 1,
           widthFrac: 0.14,
-          maxHeightFrac: 0.85,
+          maxHeightFrac: 0.75,
         },
-        presence: 0.5,
+        presence: 0.75,
       },
     ],
   },
@@ -1750,9 +1985,12 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 5-cell × 2-floor entertainment venue. Movie screen fills the back,
-  // audience seating fills the hero. Optional concession popcorn cart in
-  // a corner.
+  // 5-cell × 2-floor entertainment venue. Movie screen fills the back —
+  // four `movie_screen_*` variants in the asset folder give different
+  // films per cinema (sci-fi, noir, animated, romance) via pickAssetUrl's
+  // deterministic variant selection. Audience seating fills the hero,
+  // popcorn cart anchors right corner, framed movie poster fg2 on left
+  // wall lifts the cinema-lobby feel.
   cinema: {
     family: "cinema",
     shell: CINEMA_SHELL,
@@ -1774,33 +2012,85 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
         role: "popcorn_cart",
         placement: {
           kind: "fg-corner",
-          corner: "either",
+          corner: "right",
           bottomInset: 1,
-          widthFrac: 0.18,
-          maxHeightFrac: 0.55,
+          widthFrac: 0.16,
+          maxHeightFrac: 0.5,
         },
-        presence: 0.5,
+        presence: 0.65,
         jitter: { x: 2 },
+      },
+      {
+        // Vintage framed movie poster on the left wall. Mid-height anchor
+        // so it sits between audience seating and the back curtain.
+        layer: "fg2",
+        role: "cinema_poster",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 8,
+          widthFrac: 0.12,
+          maxHeightFrac: 0.4,
+        },
+        presence: 0.7,
       },
     ],
   },
 
-  // 5-cell × 2-floor nightclub. DJ booth as hero, disco lighting rig at the
-  // top, speaker stacks as side accents. Always-on dance-floor energy.
+  // 5-cell × 2-floor end-game nightclub. Maximum style. The illuminated
+  // dance floor pulses across the bottom; disco lights tile the upper
+  // band; a giant disco ball hangs center-stage; hero alternates between
+  // a high-end DJ booth (dance mode) and a velvet VIP booth (lounge
+  // mode); speaker stacks anchor both corners. End-game rooms in
+  // VibeScraper should radiate energy from every layer.
   "party-hall": {
     family: "party-hall",
     shell: PARTY_HALL_SHELL,
     layers: [
       {
+        // Glowing dance-floor band along the floor — full-room width tile.
+        layer: "floor",
+        role: "dance_floor",
+        placement: { kind: "floor-strip", height: 5 },
+        alpha: 0.9,
+      },
+      {
         layer: "back",
         role: "disco_lights",
-        placement: { kind: "back-scaled", topInset: 1, height: 12 },
+        // Multiple lamps across the ballroom, not one stretched lamp.
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 10, repeat: true, gap: 6 },
         alpha: 0.95,
       },
       {
+        // Tileable crowd silhouette across the dance floor — packed-club
+        // energy behind the hero. wall layer renders deepest (z=0) so it
+        // sits BEHIND every other element (disco lights, dance floor,
+        // hero, etc). Anchored mid-floor so the silhouettes appear at
+        // dancer height.
+        layer: "wall",
+        role: "crowd_silhouette",
+        placement: { kind: "back-aspect-preserved", topInset: 38, height: 22, repeat: true, gap: 0 },
+        alpha: 0.78,
+      },
+      {
+        // Giant disco ball hanging from the ceiling. back-aspect-preserved
+        // anchors at TOP (topInset from inner top) instead of bottom-anchor
+        // hero-centered — that way the ball actually hangs from above
+        // instead of floating mid-room.
+        layer: "hero2",
+        role: "disco_ball",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 22, repeat: false },
+        presence: 0.9,
+      },
+      {
         layer: "hero",
+        // Two end-game hero modes: high-end DJ booth (with the new dj_booth
+        // and the original as variants) vs VIP velvet booth. Each
+        // party-hall in the tower picks a different vibe. Hero shrunk
+        // from 0.55 → 0.45 maxHeightFrac so VIP doesn't dominate.
         role: "dj_booth",
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55 },
+        pickFrom: ["dj_booth", "vip_booth"],
+        placement: { kind: "hero-centered", bottomInset: 6, maxHeightFrac: 0.45, maxWidthFrac: 0.34 },
         jitter: { x: 4 },
       },
       {
@@ -1813,7 +2103,7 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           widthFrac: 0.10,
           maxHeightFrac: 0.85,
         },
-        presence: 0.7,
+        presence: 0.85,
       },
       {
         layer: "fg2",
@@ -1825,7 +2115,17 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           widthFrac: 0.10,
           maxHeightFrac: 0.85,
         },
-        presence: 0.7,
+        presence: 0.85,
+      },
+      {
+        // Bouncer silhouette in suit + sunglasses, standing guard near
+        // the right entrance. light layer (z=top) so bouncer renders in
+        // front of the right speaker stack — visually standing guard at
+        // the door, exactly like real clubs.
+        layer: "light",
+        role: "bouncer",
+        placement: { kind: "fg-corner", corner: "right", bottomInset: 1, widthFrac: 0.06, maxHeightFrac: 0.6 },
+        presence: 0.75,
       },
     ],
   },
@@ -1896,49 +2196,96 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
     ],
   },
 
-  // 6-cell × 2-floor sacred space. Stained-glass window fills the back as
-  // a defining visual element. Hero alternates between altar (ceremony
-  // mode) and pew rows (congregation mode).
+  // 6-cell × 2-floor end-game sacred space. Maximum gothic atmosphere:
+  // three smaller stained-glass windows tiled along the back (used to be
+  // ONE huge stretched window — looked horizontally distorted), choir
+  // stalls behind the altar, heraldic banners flanking, a grand
+  // chandelier hanging from the ceiling, organ on the left, votive
+  // candle stand on the right, and a floor candelabra accent.
   cathedral: {
     family: "cathedral",
     shell: CATHEDRAL_SHELL,
     layers: [
       {
-        layer: "back",
-        role: "stained_glass",
-        placement: { kind: "back-scaled", topInset: 2, height: 32 },
+        // Banner-LEFT precisely placed in the gap BETWEEN window-1 and
+        // window-2 (xFrac 0.375 = position 72/192). Earlier maxCount:2
+        // even-distribution put banners at 1/3 and 2/3 (64/128) which
+        // overlapped the windows by ~8px on each side.
+        layer: "wall",
+        role: "heraldic_banner",
+        placement: { kind: "hero-zone", xFrac: 0.375, bottomInset: 38, maxHeightFrac: 0.7, maxWidthFrac: 0.11 },
         alpha: 0.95,
       },
       {
+        // Banner-RIGHT placed in the gap BETWEEN window-2 and window-3
+        // (xFrac 0.625 = position 120/192).
+        layer: "back2",
+        role: "heraldic_banner",
+        placement: { kind: "hero-zone", xFrac: 0.625, bottomInset: 38, maxHeightFrac: 0.7, maxWidthFrac: 0.11 },
+        alpha: 0.95,
+      },
+      {
+        // Long ruby-velvet aisle carpet runner along the entire nave.
+        // floor-strip placement anchors at the bottom and tiles across
+        // the full inner width — the carpet runs the length of the
+        // cathedral aisle, exactly as in real ceremonial spaces.
+        layer: "floor",
+        role: "aisle_carpet",
+        placement: { kind: "floor-strip", height: 6 },
+        alpha: 0.96,
+      },
+      {
+        // Three stained-glass windows tiled across the back wall.
+        // Per-tile picks via pickPerTile rotate through the variant pool
+        // (rose window + traditional pattern) so each cathedral shows a
+        // curated mix of windows.
+        layer: "back",
+        role: "stained_glass",
+        placement: { kind: "back-aspect-preserved", topInset: 2, height: 22, repeat: true, maxCount: 3, pickPerTile: true },
+        alpha: 0.95,
+      },
+      {
+        // Massive crystal chandelier hanging from the ceiling. back-
+        // aspect-preserved anchors at TOP — actually hangs from above.
+        layer: "hero2",
+        role: "chandelier",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 28, repeat: false },
+        presence: 0.9,
+      },
+      {
         layer: "hero",
+        // Three ceremony modes (organ moved off-center to fg layer):
+        // altar / pews / wedding arch. Center-stage on the nave aisle,
+        // standing on the runner.
         role: "altar",
-        pickFrom: ["altar", "pews"],
-        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.6 },
+        pickFrom: ["altar", "pews", "wedding_arch"],
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55, maxWidthFrac: 0.32 },
         jitter: { x: 4 },
       },
       {
+        // Pipe organ on the LEFT side of the cathedral (real cathedrals
+        // place organs in transepts/balconies, not on the nave).
         layer: "fg",
-        role: "floor_candelabra",
-        placement: {
-          kind: "fg-corner",
-          corner: "left",
-          bottomInset: 1,
-          widthFrac: 0.07,
-          maxHeightFrac: 0.7,
-        },
-        presence: 0.65,
+        role: "organ",
+        placement: { kind: "hero-zone", xFrac: 0.14, bottomInset: 1, maxHeightFrac: 0.85, maxWidthFrac: 0.16 },
+        presence: 1,
       },
       {
+        // Votive candle stand on the right — pilgrims light candles
+        // here. Mirrors the organ position across the nave.
         layer: "fg2",
+        role: "votive_candles",
+        placement: { kind: "hero-zone", xFrac: 0.86, bottomInset: 1, maxHeightFrac: 0.55, maxWidthFrac: 0.14 },
+        presence: 1,
+      },
+      {
+        // Floor candelabra anchored at the FRONT-LEFT just inside the
+        // organ — flanks the altar's left side. Fixed position (not
+        // random "either" corner) so the layout feels curated.
+        layer: "light",
         role: "floor_candelabra",
-        placement: {
-          kind: "fg-corner",
-          corner: "right",
-          bottomInset: 1,
-          widthFrac: 0.07,
-          maxHeightFrac: 0.7,
-        },
-        presence: 0.65,
+        placement: { kind: "hero-zone", xFrac: 0.32, bottomInset: 1, maxHeightFrac: 0.55, maxWidthFrac: 0.05 },
+        presence: 1,
       },
     ],
   },
@@ -1991,6 +2338,10 @@ class RoomNode {
   readonly wallLayer: Container;
   readonly floorLayer: Container;
   readonly backLayer: Container;
+  /** Secondary back-band layer — sits between back and hero. Used by rooms
+   * that need TWO independently-clobbered back elements (e.g. cathedral
+   * stained-glass windows + choir stalls behind the altar). */
+  readonly back2Layer: Container;
   readonly heroLayer: Container;
   readonly hero2Layer: Container;
   readonly fgLayer: Container;
@@ -2005,6 +2356,7 @@ class RoomNode {
     this.wallLayer = new Container();
     this.floorLayer = new Container();
     this.backLayer = new Container();
+    this.back2Layer = new Container();
     this.heroLayer = new Container();
     this.hero2Layer = new Container();
     this.fgLayer = new Container();
@@ -2016,6 +2368,7 @@ class RoomNode {
       this.wallLayer,
       this.floorLayer,
       this.backLayer,
+      this.back2Layer,
       this.heroLayer,
       this.hero2Layer,
       this.fgLayer,
@@ -2029,6 +2382,7 @@ class RoomNode {
       case "wall": return this.wallLayer;
       case "floor": return this.floorLayer;
       case "back": return this.backLayer;
+      case "back2": return this.back2Layer;
       case "hero": return this.heroLayer;
       case "hero2": return this.hero2Layer;
       case "fg": return this.fgLayer;
@@ -2247,7 +2601,18 @@ export function createRoomSpriteRenderer(opts: RoomSpriteRendererOptions): RoomS
         // sprite (fewer pop-in flickers when ctx changes mid-load).
         continue;
       }
-      mountLayer(node, ls, tex, inner, tint, jx, jy, cornerFlip);
+      // Per-tile texture picker for back-aspect-preserved with pickPerTile.
+      // Returns a different variant for each tile index by perturbing the
+      // variantRoll seed. Falls back to the pre-resolved url/tex when a
+      // picked variant isn't loaded yet.
+      const pickTile = (i: number): Texture | null => {
+        const tileSeed = (variantRoll + i * 7919) >>> 0;
+        const tileUrl = pickAssetUrl(spec.family, role, tileSeed);
+        if (!tileUrl) return tex;
+        const tileTex = getCachedTexture(tileUrl);
+        return tileTex ?? tex;
+      };
+      mountLayer(node, ls, tex, inner, tint, jx, jy, cornerFlip, pickTile);
       node.boundUrls.set(role, url);
     }
   }
@@ -2266,6 +2631,9 @@ export function createRoomSpriteRenderer(opts: RoomSpriteRendererOptions): RoomS
     jx: number,
     jy: number,
     cornerFlip: boolean,
+    /** Optional: returns a per-tile texture for back-aspect-preserved tiles
+     * with `pickPerTile: true`. Falls back to `tex` if not provided. */
+    pickTile?: (i: number) => Texture | null,
   ) {
     const layer = node.layerFor(ls.layer);
     layer.removeChildren().forEach((c) => c.destroy());
@@ -2311,10 +2679,81 @@ export function createRoomSpriteRenderer(opts: RoomSpriteRendererOptions): RoomS
         layer.addChild(sp);
         return;
       }
+      case "back-aspect-preserved": {
+        // Scale to band-height; preserve the texture's native aspect ratio.
+        // Then either center one copy, or tile copies across the band.
+        // Solves the "tall painting smeared into a wide rectangle" problem
+        // that `back-scaled` produces on portrait-oriented assets.
+        const bh = ls.placement.height;
+        const scale = bh / tex.height;
+        const spriteW = tex.width * scale;
+        const top = inner.y + ls.placement.topInset;
+        const repeat = ls.placement.repeat !== false; // default true
+        if (!repeat) {
+          const sp = new Sprite(tex);
+          sp.scale.set(scale);
+          sp.position.set(inner.x + (inner.w - spriteW) / 2, top);
+          sp.alpha = ls.alpha ?? 1;
+          sp.tint = tint;
+          layer.addChild(sp);
+          return;
+        }
+        // Tile mode: figure out how many copies fit, distribute centered.
+        const gap = ls.placement.gap ?? 4;
+        const fitN = Math.max(1, Math.floor((inner.w + gap) / (spriteW + gap)));
+        const maxCount = ls.placement.maxCount;
+        const n = maxCount != null ? Math.min(fitN, Math.max(1, maxCount)) : fitN;
+        // Per-tile picker: each tile gets its own variant (e.g. gallery wall
+        // showing landscape + portrait + abstract instead of 3 of the same).
+        // Sprite size is recomputed per tile from its own texture so mixed-
+        // aspect variants don't all clone the first one's width.
+        const usePerTile = ls.placement.pickPerTile === true && pickTile;
+        const tileTex = (i: number): Texture => (usePerTile ? (pickTile(i) ?? tex) : tex);
+        const tileScale = (t: Texture): number => bh / t.height;
+        const tileWidth = (t: Texture): number => t.width * tileScale(t);
+        if (maxCount != null) {
+          // Evenly-distributed mode: copies spread across the full inner
+          // width at (i+1)/(n+1). Used when we want flanking placement
+          // (e.g. clinic: two cabinets, one on each side, gap in the middle).
+          for (let i = 0; i < n; i++) {
+            const t = tileTex(i);
+            const sp = new Sprite(t);
+            sp.scale.set(tileScale(t));
+            const cx = inner.x + inner.w * ((i + 1) / (n + 1));
+            sp.position.set(cx - tileWidth(t) / 2, top);
+            sp.alpha = ls.alpha ?? 1;
+            sp.tint = tint;
+            layer.addChild(sp);
+          }
+          return;
+        }
+        // Centered tight cluster: pre-compute total width across all tiles
+        // (mixed-aspect-aware when pickPerTile is on).
+        let totalW = (n - 1) * gap;
+        const tileTexs: Texture[] = [];
+        for (let i = 0; i < n; i++) {
+          const t = tileTex(i);
+          tileTexs.push(t);
+          totalW += tileWidth(t);
+        }
+        let cursor = inner.x + (inner.w - totalW) / 2;
+        for (let i = 0; i < n; i++) {
+          const t = tileTexs[i]!;
+          const sp = new Sprite(t);
+          sp.scale.set(tileScale(t));
+          sp.position.set(cursor, top);
+          sp.alpha = ls.alpha ?? 1;
+          sp.tint = tint;
+          layer.addChild(sp);
+          cursor += tileWidth(t) + gap;
+        }
+        return;
+      }
       case "hero-centered": {
         const sp = new Sprite(tex);
         const maxH = inner.h * ls.placement.maxHeightFrac;
-        const scale = Math.min(maxH / tex.height, inner.w / tex.width);
+        const maxW = inner.w * (ls.placement.maxWidthFrac ?? 1);
+        const scale = Math.min(maxH / tex.height, maxW / tex.width);
         sp.scale.set(scale);
         sp.anchor.set(0.5, 1);
         sp.position.set(

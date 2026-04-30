@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Capture a screenshot of the running dev server for visual review.
-// Usage: node scripts/screenshot.mjs [--url <url>] [--out <path>] [--viewport 1600x900] [--wait 1200]
+// Usage: node scripts/screenshot.mjs [--url <url>] [--out <path>] [--viewport 1600x900] [--wait 1200] [--scale 2]
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -14,6 +14,7 @@ function parseArgs() {
     viewport: "1600x900",
     wait: 1200,
     fullPage: false,
+    scale: 2,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -22,12 +23,13 @@ function parseArgs() {
     else if (a === "--out") (out.outPath = next), i++;
     else if (a === "--viewport") (out.viewport = next), i++;
     else if (a === "--wait") (out.wait = Number(next)), i++;
+    else if (a === "--scale") (out.scale = Number(next)), i++;
     else if (a === "--full") out.fullPage = true;
   }
   return out;
 }
 
-const { url, outPath, viewport, wait, fullPage } = parseArgs();
+const { url, outPath, viewport, wait, fullPage, scale } = parseArgs();
 const [w, h] = viewport.split("x").map(Number);
 
 mkdirSync(dirname(outPath), { recursive: true });
@@ -35,7 +37,7 @@ mkdirSync(dirname(outPath), { recursive: true });
 const browser = await chromium.launch();
 const ctx = await browser.newContext({
   viewport: { width: w, height: h },
-  deviceScaleFactor: 2,
+  deviceScaleFactor: scale,
 });
 const page = await ctx.newPage();
 

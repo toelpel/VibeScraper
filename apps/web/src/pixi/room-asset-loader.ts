@@ -78,8 +78,38 @@ export type AssetRole =
   | "treadmill_row"
   | "weight_machine"
   | "mirror_wall"
+  | "exercise_bike"
+  | "rowing_machine"
+  | "dumbbell_rack"
   | "logo_wall"
-  | "plant";
+  | "plant"
+  | "wall_collab"
+  | "library_globe"
+  | "bamboo_plant"
+  | "gallery_plant"
+  | "xray_viewer"
+  | "foam_wall"
+  | "on_air_sign"
+  | "vertical_garden"
+  | "chalkboard_menu"
+  | "cinema_poster"
+  | "cocktail_table"
+  | "hanging_plants"
+  | "flower_bed"
+  | "hanging_garden"
+  | "lobby_art"
+  | "disco_ball"
+  | "dance_floor"
+  | "vip_booth"
+  | "chandelier"
+  | "organ"
+  | "wedding_arch"
+  | "bouncer"
+  | "crowd_silhouette"
+  | "choir_stalls"
+  | "votive_candles"
+  | "heraldic_banner"
+  | "aisle_carpet";
 
 /** Eagerly resolve URLs (not the binary). Vite emits hashed prod URLs. */
 const ASSET_URLS = import.meta.glob("../assets/rooms/**/*.png", {
@@ -285,4 +315,48 @@ function autoCropTexture(url: string): void {
     // Cross-origin or context creation failed — leave the texture as-is.
     // The sprite will still render, just with the original padding.
   }
+}
+
+export interface AssetEntry {
+  family: AssetFamily;
+  role: string;
+  variant: string;
+  url: string;
+}
+
+/**
+ * Flat listing of every PNG known to the manifest, sorted by
+ * (family, role, variant). Used by the dev-only Showroom to display
+ * each raw asset alongside its in-room composition for QA review.
+ */
+export function listAssets(): AssetEntry[] {
+  const out: AssetEntry[] = [];
+  for (const family in MANIFEST) {
+    const fam = MANIFEST[family as AssetFamily];
+    if (!fam) continue;
+    for (const role in fam) {
+      const variants = fam[role];
+      if (!variants) continue;
+      for (const variant in variants) {
+        const url = variants[variant];
+        if (!url) continue;
+        out.push({ family: family as AssetFamily, role, variant, url });
+      }
+    }
+  }
+  out.sort((a, b) =>
+    a.family === b.family
+      ? a.role === b.role
+        ? a.variant.localeCompare(b.variant)
+        : a.role.localeCompare(b.role)
+      : a.family.localeCompare(b.family),
+  );
+  return out;
+}
+
+/** Force-load every asset's texture. Used by Showroom raw-asset gallery. */
+export async function warmAll(): Promise<void> {
+  const families = new Set<AssetFamily>();
+  for (const family in MANIFEST) families.add(family as AssetFamily);
+  await Promise.all([...families].map((f) => warmFamily(f)));
 }

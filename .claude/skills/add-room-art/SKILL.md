@@ -85,6 +85,14 @@ We render front-view cutaway rooms (the SimTower convention). Top-down or isomet
 Always include this wording in every prompt:
 > Strict orthographic side view — completely flat, no perspective rotation, all surfaces parallel to the camera, no foreshortening, no 3/4 angle, no diagonal lines. Depth conveyed only via shading, not via geometric perspective.
 
+**This anchor alone is not enough** (validated 2026-04-30 gym fix). The model treats it as a soft constraint and still emits 3/4-perspective items. You must ALSO supply *positive framing context* — concrete reference styles the model can imitate:
+
+> Technical-illustration style: like a side elevation drawing, an architectural blueprint, or a classic 2D platformer game asset.
+
+Both lines together. The first tells the model what NOT to do; the second tells it what TO do. The second is the more important line in practice.
+
+**Multi-item caveat:** asking for "a row of N items" produces a 2D grid composition (e.g. 3+2 perspective arrangement) instead of a row of side-profiles. Generate ONE item in clean profile and tile via the renderer's `back-aspect-preserved` placement (with `repeat: true`) or use `pickFrom` for variety.
+
 ### PixelLab returns square images — but autocrop fixes the placement issue
 Even when you request `width: 128, height: 32`, the result may come back 128×128 with the content centered and transparent margins.
 

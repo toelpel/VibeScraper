@@ -52,3 +52,24 @@ The `service` folder is shared by **5 RoomKinds**: lobby, elevator-shaft, stairs
 1. Add a hero asset (e.g. `elevator_doors_01.png`, `stairs_01.png`)
 2. Add a recipe entry to `ROOM_SPRITE_SPECS` keyed by the new RoomKind, all referencing `family: "service"`
 3. The `SERVICE_SHELL` palette is already shared — no new palette work
+
+## Lobby polish (2026-04-30)
+
+User feedback from /room-review: *"Tisch im Hintergrund bei einigen Varianten ist störend und sieht nicht gut aus"*. Diagnosis: `seating_bench` was placed via `back-scaled` which stretched the cream bench across the 32px-wide single-cell back wall — it read as a "weird flat table behind the desk". Replaced with a proper wall-mounted art piece.
+
+| Asset | Action | Notes |
+|---|---|---|
+| `lobby_art_01.png` | **new** | Art Deco gold-framed sunburst panel on deep navy. Mounted high on the back wall via back-aspect-preserved + repeat:false (single piece, native aspect, no smearing). |
+
+Spec: `seating_bench` removed from lobby back layer. New `lobby_art` on back at presence 0.7. Hero presence bumped 0.75→0.85 so the desk/armchair-pair is more reliably present. fg lobby_plant presence 0.55→0.6.
+
+## Stairs + Elevator overhaul (2026-04-30)
+
+User: *"Überarbeite noch die Treppe sowie den Aufzug."* /room-review previously flagged stairs as: *"Nicht front-facing und etwas pixelig"*.
+
+| Asset | Action | Notes |
+|---|---|---|
+| `stairs_01.png` | regenerated | Old version was a 3/4-perspective stairs with chunky 3D risers visible. New: pure side-elevation — diagonal stair line with horizontal step treads + vertical balusters + brass handrail + walnut wood frame. Strict-orthographic, front-facing as the user wants. |
+| `elevator_shaft_01.png` | regenerated | Old version was a dark navy block with minimal details. New: modern shaft frame with chrome guide rails, hoisting cable, counterweight, bronze top motor housing, brass floor markings ("10") and structural cross-bracing. Reads instantly as "elevator" at any zoom. The cab is still drawn separately by `person-sim.ts` — the sprite just provides the static shaft frame. |
+
+No spec changes — both rooms are 1×1 cells with single-asset specs.

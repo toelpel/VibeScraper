@@ -22,3 +22,14 @@ Recipe: see `ROOM_SPRITE_SPECS["rooftop-bar"]` in [room-sprite-renderer.ts](../.
 With 2 independent presence-rolled accents at 0.5 each, every rooftop-bar instance shows one of 4 visible states: bar only / bar+chairs / bar+planter / bar+chairs+planter. A 6-bar column reads as a varied venue with different seating layouts.
 
 The string lights overhead are always-on — they're the room's signature visual element so consistency is a feature, not a bug.
+
+## Density + diversity pass (2026-04-30)
+
+User feedback from /room-review: *"Sehr leer, kaum Diversität"*. Two new assets + density bumps.
+
+| Asset | Action | Notes |
+|---|---|---|
+| `cocktail_table_01.png` | **new** | High-top cocktail table with two bar stools, glasses + candle. Joins bar_counter as a 2-mode hero pickFrom — lounge mode vs full bar mode. |
+| `hanging_plants_01.png` | **new** | Trailing pothos/ivy cascade in terracotta pot. Used on `hero2` layer with back-aspect-preserved + maxCount:3 — three hanging plants distributed across the ceiling band for that lush rooftop canopy feel. |
+
+Spec: `lounge_chairs` and `olive_planter` presence both bumped 0.5→0.75. Hero gets `maxWidthFrac: 0.42` so the bar/cocktail-table doesn't balloon across the room. Hero `maxHeightFrac` reduced 0.65→0.55.
