@@ -24,7 +24,8 @@ export type TechBranch =
   | "hospitality"
   | "tech"
   | "culture"
-  | "operations";
+  | "operations"
+  | "underground";
 
 /**
  * Coarse categorization for tech-effect targeting. A room belongs to exactly
@@ -69,6 +70,17 @@ export const ROOM_CATEGORY: Readonly<Record<RoomKind, RoomCategory>> = {
   "yoga-studio": "culture",
   "podcast-studio": "tech",
   "art-gallery": "culture",
+  // Untergrund: Kategorisierung erfolgt nach dem stärksten Charakter, nicht
+  // nach dem Stockwerk. Tech-Effekte ("alle Hospitality +X%") greifen so
+  // konsistent — ein Speakeasy ist Hospitality, egal ob er auf Floor 5
+  // wäre, eine Tiefgarage ist transport-relevant.
+  parking: "transport",
+  storage: "commerce",
+  "boiler-room": "operations",
+  workshop: "operations",
+  laundry: "operations",
+  speakeasy: "hospitality",
+  "wine-cellar": "hospitality",
 };
 
 export type TechEffect =
@@ -143,6 +155,11 @@ export const TECH_BRANCH_META: Readonly<Record<TechBranch, { label: string; colo
     label: "Betrieb",
     color: "#9ab1d6",
     blurb: "Service, Sicherheit, Transport. Hält den Tower am Laufen.",
+  },
+  underground: {
+    label: "Untergrund",
+    color: "#a07c5c",
+    blurb: "Tiefgaragen, Werkstätten, Speakeasies. Eine eigene Welt unter dem Tower.",
   },
 };
 
@@ -672,6 +689,80 @@ export const TECH_NODES: readonly TechNode[] = [
     effects: [
       { kind: "maint-mul", category: "any", mul: 0.8 },
       { kind: "happiness-tower", bonus: 6 },
+    ],
+  },
+
+  // ─────────────── UNTERGRUND — bronze/copper, eine eigene Welt ───────────────
+  {
+    id: "und-foundation", branch: "underground", tier: 1, icon: "⛏️",
+    title: "Tiefbau-Lizenz",
+    blurb: "Erschliesst den Untergrund: Tiefgarage und Lager-Untergrund werden baubar.",
+    cost: 2, prereqs: [],
+    effects: [
+      { kind: "unlock-room", room: "parking" },
+      { kind: "unlock-room", room: "storage" },
+    ],
+  },
+  {
+    id: "und-cellar", branch: "underground", tier: 2, icon: "🍷",
+    title: "Weinkeller",
+    blurb: "Kühle Gewölbe, edle Tropfen — boostet Restaurants & Bars tower-weit.",
+    cost: 3, prereqs: ["und-foundation"],
+    effects: [{ kind: "unlock-room", room: "wine-cellar" }],
+  },
+  {
+    id: "und-boiler", branch: "underground", tier: 2, icon: "🔥",
+    title: "Heizungsraum",
+    blurb: "Zentralheizung mit Boiler — −15% Wartung tower-weit (Singleton, Untergrund-only).",
+    cost: 4, prereqs: ["und-foundation"],
+    effects: [{ kind: "unlock-room", room: "boiler-room" }],
+  },
+  {
+    id: "und-laundry", branch: "underground", tier: 3, icon: "🧺",
+    title: "Hauswäscherei",
+    blurb: "Zentrale Wäscherei — versorgt Hotel, Yoga & Gym mit frischer Wäsche.",
+    cost: 4, prereqs: ["und-foundation"],
+    effects: [{ kind: "unlock-room", room: "laundry" }],
+  },
+  {
+    id: "und-workshop", branch: "underground", tier: 3, icon: "🔧",
+    title: "Werkstatt",
+    blurb: "Wartungstechnik im Haus — Datacenter, Charger & Aufzüge laufen runder.",
+    cost: 5, prereqs: ["und-boiler"],
+    effects: [{ kind: "unlock-room", room: "workshop" }],
+  },
+  {
+    id: "und-speakeasy", branch: "underground", tier: 4, icon: "🍸",
+    title: "Speakeasy",
+    blurb: "Geheime Bar, Prohibition-Vibe. Höchste Mieten im Spiel — und +6% Hospitality.",
+    cost: 6, prereqs: ["und-cellar"],
+    effects: [
+      { kind: "unlock-room", room: "speakeasy" },
+      { kind: "rent-mul", category: "hospitality", mul: 1.06 },
+    ],
+  },
+  {
+    id: "und-deeper", branch: "underground", tier: 4, icon: "🛗",
+    title: "Tieferer Aushub",
+    blurb: "Effizientere Aushubtechnik: −15% Baukosten für ALLE Untergrund-Räume.",
+    cost: 6, prereqs: ["und-workshop", "und-laundry"],
+    effects: [
+      // Baukosten-Mul wird über die Untergrund-Räume (alle Kategorien gemischt)
+      // gestreut. Wir wenden hier nicht costMul auf "any" an, weil das auch
+      // oberirdisch wirken würde — stattdessen targetiert auf die zwei
+      // Hauptkategorien der Untergrund-Räume: operations + transport.
+      { kind: "cost-mul", category: "operations", mul: 0.85 },
+      { kind: "cost-mul", category: "transport", mul: 0.85 },
+    ],
+  },
+  {
+    id: "und-master", branch: "underground", tier: 5, icon: "🏛️",
+    title: "Untergrund-Imperium",
+    blurb: "Der Untergrund wird zum Magneten: +12% Hospitality-Miete, +5 Tower-Happiness.",
+    cost: 12, prereqs: ["und-speakeasy", "und-deeper"],
+    effects: [
+      { kind: "rent-mul", category: "hospitality", mul: 1.12 },
+      { kind: "happiness-tower", bonus: 5 },
     ],
   },
 ];

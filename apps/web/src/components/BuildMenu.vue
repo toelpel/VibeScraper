@@ -156,6 +156,14 @@ const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string 
     desc: "Vernissagen, Kuratoren, Cachet",
     category: "Amenities",
   },
+  // Untergrund
+  parking: { label: "Tiefgarage", desc: "Stellplätze, +Glück für Pendler", category: "Untergrund" },
+  storage: { label: "Lager-Untergrund", desc: "Versorgt Gewerbe tower-weit", category: "Untergrund" },
+  "boiler-room": { label: "Heizungsraum", desc: "−15% Wartung Tower-weit (1×)", category: "Untergrund" },
+  workshop: { label: "Werkstatt", desc: "Wartet Tech-Räume", category: "Untergrund" },
+  laundry: { label: "Wäscherei", desc: "Boostet Hotel & Wellness", category: "Untergrund" },
+  speakeasy: { label: "Speakeasy", desc: "Geheime Bar — höchste Mieten, abends", category: "Untergrund" },
+  "wine-cellar": { label: "Weinkeller", desc: "Boostet Restaurants & Bars", category: "Untergrund" },
 };
 
 /**
@@ -191,6 +199,14 @@ const ICON: Record<RoomKind, string> = {
   "yoga-studio": "🪷",
   "podcast-studio": "🎙",
   "art-gallery": "🖼",
+  // Untergrund
+  parking: "🅿",
+  storage: "📦",
+  "boiler-room": "🔥",
+  workshop: "🔧",
+  laundry: "🧺",
+  speakeasy: "🥃",
+  "wine-cellar": "🍷",
 };
 
 const SHORT: Record<RoomKind, string> = {
@@ -221,6 +237,14 @@ const SHORT: Record<RoomKind, string> = {
   "yoga-studio": "Yoga",
   "podcast-studio": "Podcast",
   "art-gallery": "Galerie",
+  // Untergrund
+  parking: "Tiefgarage",
+  storage: "Lager-UG",
+  "boiler-room": "Heizung",
+  workshop: "Werkstatt",
+  laundry: "Wäscherei",
+  speakeasy: "Speakeasy",
+  "wine-cellar": "Weinkeller",
 };
 
 const byCategory = computed(() => {
@@ -273,16 +297,21 @@ function cancel() {
 function tileTitle(kind: RoomKind, label: string): string {
   const spec = ROOM_SPECS[kind];
   const cost = fmt(effectiveCost(kind));
+  // Untergrund-Hinweis: zusätzliche Info im Tooltip, dass Aushubkosten je
+  // Etage (+25% pro Tiefe) fällig werden.
+  const ugTag = spec.requiresUnderground
+    ? "\n⛏ Nur unter Floor 0 baubar (+25% Aushubkosten je Etage)"
+    : spec.singleton ? "\n☝ Nur 1× pro Tower" : "";
   if (!isUnlocked(kind)) {
     const tech = nodeUnlockingRoom(kind);
-    if (tech) return `🔒 ${label} · gesperrt\nFreischalten via Tech-Tree → ${tech.title}\n(Klick öffnet den Tech-Tree)`;
+    if (tech) return `🔒 ${label} · gesperrt\nFreischalten via Tech-Tree → ${tech.title}\n(Klick öffnet den Tech-Tree)${ugTag}`;
     if (spec.minStars > game.state.stars) {
-      return `🔒 ${label} · gesperrt\nBenötigt ★${spec.minStars} (du hast ★${game.state.stars})`;
+      return `🔒 ${label} · gesperrt\nBenötigt ★${spec.minStars} (du hast ★${game.state.stars})${ugTag}`;
     }
-    return `🔒 ${label} · gesperrt`;
+    return `🔒 ${label} · gesperrt${ugTag}`;
   }
-  if (!isAffordable(kind)) return `${label} · ${cost}\n💰 Kasse zu niedrig (du hast $${game.state.cash.toLocaleString("en-US")})`;
-  return `${label} · ${cost}`;
+  if (!isAffordable(kind)) return `${label} · ${cost}\n💰 Kasse zu niedrig (du hast $${game.state.cash.toLocaleString("en-US")})${ugTag}`;
+  return `${label} · ${cost}${ugTag}`;
 }
 
 // ─────────────────── Synergy preview ───────────────────

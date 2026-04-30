@@ -529,6 +529,25 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       text.y = y - 7;
       floorLabels.addChild(text);
     }
+    // Negative-Floor-Labels in Kupfer-Bronze, damit sich der Untergrund
+    // visuell vom Tagesgold abhebt. Jede Etage labelled (nicht jede 5te),
+    // weil das Untergrundgebiet schmal ist.
+    for (let f = -1; f >= -4; f--) {
+      const y = -f * FLOOR_PX;
+      const text = new Text({
+        text: `${f}`,
+        style: {
+          fontFamily: "JetBrains Mono, ui-monospace, monospace",
+          fontSize: 10,
+          fill: 0xc6925a,
+          align: "right",
+        },
+      });
+      text.alpha = 0.45;
+      text.x = LABEL_X;
+      text.y = y - 7;
+      floorLabels.addChild(text);
+    }
     const gtext = new Text({
       text: "GROUND",
       style: {
@@ -560,6 +579,11 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     camera.y = app.renderer.height * 0.78;
   }
   centerCamera();
+  // Captured ONCE so sky-ambience parallax is computed relative to the
+  // scene's neutral camera position. Without this, ambient effects would
+  // start out shifted on the first frame because the parallax formula
+  // multiplies absolute camera.x — we want the *delta* from start.
+  const initialCameraX = camera.x;
 
   function applyCamera() {
     world.x = camera.x;
@@ -921,15 +945,41 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         .fill({ color: 0x000000, alpha: 0.35 });
     }
 
+    // --- Untergrund-Korridor-Glow: warmes additives Lichtleck unter jeder
+    // Untergrund-Etage. Liest als "in den Korridoren brennt warmes Licht" und
+    // setzt den Untergrund visuell vom Strata-Hintergrund ab. Lebt in
+    // groundWorld, damit Rooms drüber sauber occluden. ---
+    for (let f = -1; f >= -4; f--) {
+      const corridorY = -f * FLOOR_PX - 2;
+      // Tiefer warmer Glow direkt unter der Etage-Linie
+      groundWorld
+        .rect(-GROUND_EXTENT, corridorY, GROUND_EXTENT * 2, 4)
+        .fill({ color: 0xff9040, alpha: 0.06 });
+      groundWorld
+        .rect(-GROUND_EXTENT, corridorY + 1, GROUND_EXTENT * 2, 1)
+        .fill({ color: 0xf5c451, alpha: 0.18 });
+    }
+    // Untergrund-Decken-Stützen unter dem Tower — feine vertikale "Pillar"-
+    // Linien, die nur den negativen Bereich akzentuieren, damit man ihn als
+    // intentionalen Bauraum liest.
+    for (let cx = -GROUND_EXTENT + 60; cx < GROUND_EXTENT; cx += 64) {
+      groundWorld
+        .rect(cx, -4 * FLOOR_PX, 0.6, 4 * FLOOR_PX)
+        .fill({ color: 0x6a4a30, alpha: 0.18 });
+    }
+
     // --- Grid: subtle floor lines, accented ground line ---
     grid.clear();
     const floors = 80;
     for (let f = -6; f <= floors; f++) {
       const y = -f * FLOOR_PX;
-      const alpha = f === 0 ? 0.3 : f % 5 === 0 ? 0.08 : 0.03;
+      // Unter Floor 0: stärker betonen (Kupfer-Gold), damit man die Etagen
+      // durch den dunklen Untergrund-Hintergrund klar sieht.
+      const alpha = f === 0 ? 0.3 : f < 0 ? 0.16 : f % 5 === 0 ? 0.08 : 0.03;
+      const color = f < 0 ? 0xf5c451 : 0xffffff;
       grid
         .rect(-GROUND_EXTENT, y, GROUND_EXTENT * 2, 1)
-        .fill({ color: 0xffffff, alpha });
+        .fill({ color, alpha });
     }
     const cells = 80;
     for (let c = -cells; c <= cells; c++) {
@@ -1708,7 +1758,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const h = spec.height * FLOOR_PX;
     const x = cell.x * CELL_PX;
     const y = -(cell.floor + spec.height) * FLOOR_PX;
-    const ok = cell.floor >= 0 || kind === "elevator-shaft" || kind === "stairs";
+    // Legalitäts-Check: requiresUnderground/forbidsUnderground sind jetzt
+    // explizit am Spec. Treppe + Aufzug dürfen überall.
+    const undergroundOk = cell.floor < 0
+      ? !spec.forbidsUnderground
+      : !spec.requiresUnderground;
+    const ok = undergroundOk;
     const color = ok ? 0xf5c451 : 0xe8615a;
     ghost.rect(x, y, w, h).fill({ color, alpha: 0.12 });
     ghost.rect(x, y, w, h).stroke({ color, alpha: 0.85, width: 2 });
@@ -2613,7 +2668,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         paused: isPaused,
       });
       // Sky-ambience: planes + UFOs + shooting stars + twilight birds +
-      // balloons + drones + winter aurora. Same pause/season inputs.
+      // balloons + drones + winter aurora. Same pause/season inputs. Pass
+      // camera deltas so the layer can apply per-tier parallax (otherwise
+      // ambient effects would slide against the city skylines on pan/zoom).
       skyAmbience.update({
         deltaMs,
         elapsed,
@@ -2623,6 +2680,8 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
         season,
         paused: isPaused,
+        cameraDx: camera.x - initialCameraX,
+        cameraDy: camera.y - horizonScreenY,
       });
     }
     redrawEventOverlay();

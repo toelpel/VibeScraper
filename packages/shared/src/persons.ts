@@ -185,6 +185,12 @@ const WORKPLACE_KINDS: RoomKind[] = [
   "yoga-studio",
   "podcast-studio",
   "art-gallery",
+  // Untergrund-Workplaces
+  "storage",
+  "workshop",
+  "laundry",
+  "speakeasy",
+  "wine-cellar",
 ];
 
 /**
@@ -220,6 +226,12 @@ const WORKPLACE_FITS: Partial<Record<RoomKind, string[]>> = {
   clinic: ["Therapeut:in", "Forscher:in"],
   library: ["Bibliothekar:in", "Schreiber:in"],
   gym: ["Trainer:in", "Therapeut:in"],
+  // Untergrund-Workplaces
+  storage: ["Verkäufer:in"],
+  workshop: ["Programmer:in", "Wachpersonal"],
+  laundry: ["Putzkraft"],
+  speakeasy: ["Barista", "Kellner:in", "DJ"],
+  "wine-cellar": ["Kellner:in", "Barista"],
 };
 
 /**
@@ -256,6 +268,13 @@ export const ROOM_EMPLOYEES: Readonly<Partial<Record<RoomKind, number>>> = {
   clinic: 2,
   library: 2,
   gym: 2,
+  // Untergrund: kleine Belegschaften, Werkstatt + Lager + Speakeasy haben
+  // 2-3 Mitarbeitende, andere eher unbemannt.
+  storage: 2,
+  workshop: 2,
+  laundry: 2,
+  speakeasy: 3,
+  "wine-cellar": 1,
 };
 
 function residentsPerRoom(kind: RoomKind): number {

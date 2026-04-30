@@ -1,11 +1,35 @@
 /** Current save-game schema version. Bump on breaking changes and add a migration. */
-export const SAVE_SCHEMA_VERSION = 6;
+export const SAVE_SCHEMA_VERSION = 7;
 
 /** One simulated minute per tick. */
 export const TICK_MINUTES = 1;
 
 /** Ground floor index; basement floors are negative. */
 export const GROUND_FLOOR = 0;
+
+/**
+ * Lowest floor the player can build on. Floors below GROUND_FLOOR are the
+ * "Untergrund" — a thematically distinct domain with its own rooms (Tiefgarage,
+ * Speakeasy, Boiler-Room, …), excavation costs, and ambient lighting. Tuned
+ * to 4 levels deep: enough room for a meaningful sub-tower (parking +
+ * service + speakeasy + utility), shallow enough that excavation cost (which
+ * scales linearly with depth) stays a real spending choice.
+ */
+export const MIN_FLOOR = -4;
+
+/**
+ * Per-floor multiplier applied to build cost when placing rooms below ground.
+ * Excavation, structural reinforcement, drainage — gets exponentially more
+ * fiddly the deeper you go. At MIN_FLOOR=-4 the base cost is exactly doubled.
+ *
+ * Formula: 1 + EXCAVATION_COST_PER_FLOOR * |floor|
+ *   floor=0  → 1.00× (normal)
+ *   floor=-1 → 1.25×
+ *   floor=-2 → 1.50×
+ *   floor=-3 → 1.75×
+ *   floor=-4 → 2.00×
+ */
+export const EXCAVATION_COST_PER_FLOOR = 0.25;
 
 /** Grid cell width in tower-units (one "cell" = one office-width). */
 export const CELL_WIDTH = 1;

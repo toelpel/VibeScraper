@@ -76,6 +76,14 @@ const LABEL: Record<RoomKind, string> = {
   "yoga-studio": "Yoga-Studio",
   "podcast-studio": "Podcast-Studio",
   "art-gallery": "Art-Galerie",
+  // Untergrund
+  parking: "Tiefgarage",
+  storage: "Lager-UG",
+  "boiler-room": "Heizungsraum",
+  workshop: "Werkstatt",
+  laundry: "Wäscherei",
+  speakeasy: "Speakeasy",
+  "wine-cellar": "Weinkeller",
 };
 
 const techMods = computed(() => computeTechModifiers(game.state.unlockedNodes ?? []));
@@ -385,7 +393,10 @@ function callOffWedding() {
   <aside v-if="room && details" class="room-detail" @click.stop>
     <header class="room-detail__head">
       <div>
-        <div class="room-detail__kind">{{ LABEL[room.kind] }}</div>
+        <div class="room-detail__kind">
+          {{ LABEL[room.kind] }}
+          <span v-if="room.floor < 0" class="room-detail__ug-badge" title="Untergrund-Etage">⛏ UNTERGRUND</span>
+        </div>
         <div class="room-detail__addr">Etage {{ room.floor }}</div>
       </div>
       <button class="panel__close" @click="close">×</button>
@@ -735,6 +746,20 @@ function callOffWedding() {
 <style scoped>
 .room-detail__weekend-good { color: #9de6a8; font-weight: 600; }
 .room-detail__weekend-bad { color: #ff9d6a; font-weight: 600; }
+.room-detail__ug-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+  color: #f0c890;
+  background: linear-gradient(135deg, rgba(160, 124, 92, 0.45), rgba(80, 56, 36, 0.32));
+  border: 1px solid rgba(245, 196, 81, 0.4);
+  border-radius: 4px;
+  vertical-align: middle;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
 .room-detail__events {
   margin: 10px 0 4px;
   padding: 8px 10px;

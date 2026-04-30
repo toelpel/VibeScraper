@@ -38,6 +38,15 @@ const WEIGHTS: Record<RoomKind, Partial<Record<Vibe, number>>> = {
   "yoga-studio": { eco: 1.5, bohemian: 1, luxe: 0.5 },
   "podcast-studio": { bohemian: 1.5, corporate: 0.5 },
   "art-gallery": { bohemian: 2, luxe: 1.5 },
+  // Untergrund — alles was unten passiert hat einen rauen, mysteriösen Zug.
+  parking: { gritty: 1, corporate: 0.5 },
+  storage: { gritty: 1.5 },
+  "boiler-room": { gritty: 2 },
+  workshop: { gritty: 1.5, eco: 0.5 },
+  laundry: { gritty: 0.5, corporate: 0.5 },
+  // Speakeasy ist DAS Bohemian-Highlight: prohibition-vibe, Geheimnis, Klasse.
+  speakeasy: { bohemian: 3, luxe: 2 },
+  "wine-cellar": { luxe: 2, bohemian: 0.5 },
 };
 
 export interface VibeReading {

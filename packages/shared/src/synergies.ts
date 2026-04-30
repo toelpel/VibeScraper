@@ -25,7 +25,8 @@ export type SynergyChain =
   | "transport"
   | "wellness"
   | "service"
-  | "noise";
+  | "noise"
+  | "underground";
 
 export interface SynergyChainMeta {
   label: string;
@@ -74,6 +75,11 @@ export const CHAIN_META: Record<SynergyChain, SynergyChainMeta> = {
     label: "Lärm & Konkurrenz",
     color: "#e8615a",
     blurb: "Schlechte Nachbarn drücken Miete & Stimmung",
+  },
+  underground: {
+    label: "Untergrund-Logistik",
+    color: "#a07c5c",
+    blurb: "Versorgung & Service aus dem Tiefgeschoss",
   },
 };
 
@@ -575,6 +581,186 @@ export const SYNERGY_RULES: SynergyRule[] = [
     rentMul: 0.95,
     label: "Konkurrenz nebenan",
     tip: "Anderer Shop nahe: −5 %",
+  },
+
+  // ─────────────────── Untergrund-Logistik ───────────────────
+  // Unterirdisches Lager versorgt das ganze Haus von unten — anders als
+  // das oberirdische `warehouse`, das nur in unmittelbarer Nähe wirkt,
+  // funktioniert `storage` über den ganzen Tower (Lastenaufzug-Logik).
+  {
+    chain: "underground",
+    beneficiary: "shop",
+    source: "storage",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.18,
+    label: "Lastenaufzug zum Lager",
+    tip: "Lager im Untergrund: +18 % Umsatz",
+  },
+  {
+    chain: "underground",
+    beneficiary: "restaurant",
+    source: "storage",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.15,
+    label: "Frische aus dem Keller",
+    tip: "Lager im Untergrund: +15 %",
+  },
+  {
+    chain: "underground",
+    beneficiary: "cafe",
+    source: "storage",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.10,
+    label: "Bohnen aus dem Keller",
+    tip: "Lager im Untergrund: +10 %",
+  },
+  {
+    chain: "underground",
+    beneficiary: "office",
+    source: "storage",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.06,
+    label: "Akten-Archiv",
+    tip: "Lager im Untergrund: +6 %",
+  },
+
+  // Wäscherei: versorgt die Hospitality-Etagen mit frischer Wäsche.
+  {
+    chain: "underground",
+    beneficiary: "hotel",
+    source: "laundry",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.12,
+    label: "Hotel-Wäscherei",
+    tip: "Wäscherei im Untergrund: +12 %",
+  },
+  {
+    chain: "underground",
+    beneficiary: "yoga-studio",
+    source: "laundry",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.08,
+    label: "Frische Handtücher",
+    tip: "Wäscherei im Untergrund: +8 %",
+  },
+  {
+    chain: "underground",
+    beneficiary: "gym",
+    source: "laundry",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.06,
+    label: "Saubere Fitness",
+    tip: "Wäscherei im Untergrund: +6 %",
+  },
+
+  // Weinkeller: das Gourmet-Power-Tool für Gastronomie tower-weit.
+  {
+    chain: "underground",
+    beneficiary: "restaurant",
+    source: "wine-cellar",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.18,
+    label: "Sommelier-Auswahl",
+    tip: "Weinkeller: +18 % Restaurant",
+  },
+  {
+    chain: "underground",
+    beneficiary: "rooftop-bar",
+    source: "wine-cellar",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.12,
+    label: "Premium-Karte",
+    tip: "Weinkeller: +12 % Sky-Bar",
+  },
+  {
+    chain: "underground",
+    beneficiary: "speakeasy",
+    source: "wine-cellar",
+    withinFloors: 2,
+    withinCells: 99,
+    rentMul: 1.20,
+    label: "Geheimes Reservoir",
+    tip: "Weinkeller in der Nähe: +20 %",
+  },
+  {
+    chain: "underground",
+    beneficiary: "cafe",
+    source: "wine-cellar",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.06,
+    label: "Wein-Tastings",
+    tip: "Weinkeller: +6 %",
+  },
+
+  // Werkstatt: reduziert effektiv den Wartungsdruck der "anfälligen" Räume.
+  // Wir modellieren das hier als rent-bonus (statt maint-mul), damit es in
+  // der bestehenden Synergie-Pipeline ohne Sonderlogik wirkt — netto-Effekt
+  // identisch fürs Spielgefühl: Werkstatt → mehr Geld bei diesen Räumen.
+  {
+    chain: "underground",
+    beneficiary: "data-center",
+    source: "workshop",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.10,
+    label: "Server-Wartung",
+    tip: "Werkstatt: +10 % Datacenter",
+  },
+  {
+    chain: "underground",
+    beneficiary: "ev-charger",
+    source: "workshop",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.08,
+    label: "Charger-Service",
+    tip: "Werkstatt: +8 % EV-Charger",
+  },
+  {
+    chain: "underground",
+    beneficiary: "elevator-shaft",
+    source: "workshop",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 1.05,
+    label: "Aufzugs-Wartung",
+    tip: "Werkstatt: +5 %",
+  },
+
+  // Speakeasy: zieht Bohemian-Tenants an, aber stört Wohnen direkt darüber.
+  {
+    chain: "underground",
+    beneficiary: "speakeasy",
+    source: "speakeasy",
+    withinFloors: 99,
+    withinCells: 99,
+    rentMul: 0.85,
+    label: "Verwässerte Exklusivität",
+    tip: "Zweiter Speakeasy: −15 %",
+  },
+
+  // ─────────────────── Untergrund Anti-Synergie ───────────────────
+  // Speakeasy direkt unter Wohnungen → leichte Bass-Vibrationen.
+  {
+    chain: "noise",
+    beneficiary: "condo",
+    source: "speakeasy",
+    withinFloors: 3,
+    withinCells: 99,
+    rentMul: 0.95,
+    happinessBonus: -3,
+    label: "Bass-Vibrationen",
+    tip: "Speakeasy darunter: −5 % Miete, −3 Glück",
   },
 ];
 

@@ -65,6 +65,23 @@ export const ROOM_ECONOMY: Record<RoomKind, RoomEconomy> = {
   "yoga-studio": { rent: 21, maintenance: 4, activeHours: [6, 22], weekendMul: 1.3 },
   "podcast-studio": { rent: 31, maintenance: 5, activeHours: [9, 23], weekendMul: 0.85 },
   "art-gallery": { rent: 34, maintenance: 7, activeHours: [10, 21], weekendMul: 1.25 },
+  // ── Untergrund ──────────────────────────────────────────────────────
+  // Tiefgarage: kleine Stellplatz-Gebühr, immer aktiv.
+  parking: { rent: 4, maintenance: 1, activeHours: [0, 24] },
+  // Lager-Untergrund: ähnlich wie warehouse, aber leiser (kein Lieferverkehr-
+  // Lärm, weil unterirdisch). Eigentlicher Wert kommt durch Synergien.
+  storage: { rent: 2, maintenance: 1, activeHours: [0, 24] },
+  // Boiler-Room: kostet, gibt nichts zurück — der Effekt steckt in der
+  // tower-weiten Maintenance-Reduktion (siehe globalUndergroundMaintMul).
+  "boiler-room": { rent: 0, maintenance: 4, activeHours: [0, 24] },
+  // Werkstatt: kein direkter Ertrag, Synergien reduzieren Tower-Wartung.
+  workshop: { rent: 0, maintenance: 3, activeHours: [6, 22] },
+  // Wäscherei: kleiner direkter Ertrag, Synergien stark in Hospitality.
+  laundry: { rent: 5, maintenance: 2, activeHours: [6, 22] },
+  // Speakeasy: HÖCHSTE Rent-Rate im Spiel, aber nur abends/nachts.
+  speakeasy: { rent: 80, maintenance: 12, activeHours: [19, 30], weekendMul: 1.6 },
+  // Weinkeller: kleiner Direktertrag, Synergie-Hebel für Restaurants/Bars.
+  "wine-cellar": { rent: 6, maintenance: 2, activeHours: [11, 24] },
 };
 
 /**
@@ -81,6 +98,27 @@ export function isActive(kind: RoomKind, hour: number): boolean {
 export function weekendMultiplier(kind: RoomKind, tick: number): number {
   if (!isWeekend(tick)) return 1;
   return ROOM_ECONOMY[kind].weekendMul ?? 1;
+}
+
+/**
+ * Tower-weiter Wartungs-Multiplikator durch Untergrund-Effekte:
+ * - Boiler-Room (Singleton, im Untergrund): −15% Wartung tower-weit
+ *
+ * Stackt multiplikativ mit Tech-Tree-Wartungs-Multiplikatoren. Reine Funktion;
+ * kein Caching nötig — der Aufrufer (Tick-Loop) ruft sie höchstens einmal
+ * pro Tick auf.
+ */
+export function globalUndergroundMaintMul(
+  rooms: ReadonlyArray<{ kind: RoomKind }>,
+): number {
+  let mul = 1;
+  for (const r of rooms) {
+    if (r.kind === "boiler-room") {
+      mul *= 0.85;
+      break; // singleton — break ist Sicherheitsnetz, falls je mehrere existieren
+    }
+  }
+  return mul;
 }
 
 /**
@@ -104,6 +142,8 @@ export function computeIncomeForTick(
   const weekend = isWeekend(tick);
   const season = getSeason(tick);
   const towerMul = eventMods?.towerMul ?? 1;
+  // Boiler-Room (Untergrund-Singleton) zieht die Tower-Wartung um 15% runter.
+  const undergroundMaintMul = globalUndergroundMaintMul(rooms);
   let total = 0;
   for (const r of rooms) {
     const e = ROOM_ECONOMY[r.kind];
@@ -118,7 +158,7 @@ export function computeIncomeForTick(
     // Events scale rent only — maintenance is a fixed cost, so a blackout
     // hurts (you still pay bills) and a viral-moment doesn't inflate them.
     const rent = baseRent * synMul * techRentMul * eventRentMul * towerMul;
-    total += rent - e.maintenance * techMaintMul;
+    total += rent - e.maintenance * techMaintMul * undergroundMaintMul;
   }
   return Math.round(total);
 }

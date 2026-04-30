@@ -123,7 +123,7 @@ export const NEW_TOWER_START_TICK = 7 * 24 * 60;
 
 export function createInitialState(seed: number = Date.now()): GameState {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     seed,
     tick: NEW_TOWER_START_TICK,
     stars: 1,

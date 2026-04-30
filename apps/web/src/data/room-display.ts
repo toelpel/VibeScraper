@@ -34,6 +34,14 @@ export const ROOM_ACCENT: Record<RoomKind, string> = {
   "yoga-studio": "#c4e0a8",
   "podcast-studio": "#a8a0e8",
   "art-gallery": "#ffe0a8",
+  // Untergrund: warme bernsteinige Töne — kein Tageslicht, dafür Glühbirnen.
+  parking: "#f0b878",        // warm sodium-lamp gelb
+  storage: "#f5cf8a",        // industriell warm
+  "boiler-room": "#ff8c50",  // tiefer Ofen-Glut
+  workshop: "#ffc068",       // Funken/Glühlampe
+  laundry: "#cce8ff",        // kühlere Leuchtstoffröhre
+  speakeasy: "#ff7878",      // tiefes rotes Bar-Licht
+  "wine-cellar": "#ffa050",  // warmes Kerzen-/Lagerlicht
 };
 
 /**
@@ -90,6 +98,14 @@ export const ROOM_DISPLAY: Record<RoomKind, { label: string; desc: string; categ
   "yoga-studio": { label: "Yoga-Studio", desc: "Sanfte Energie, ruhige Etagen", category: "Amenities" },
   "podcast-studio": { label: "Podcast-Studio", desc: "Schalldicht, Sponsor-tauglich", category: "Gewerbe" },
   "art-gallery": { label: "Art-Galerie", desc: "Vernissagen, Kuratoren, Cachet", category: "Amenities" },
+  // Untergrund — alles `Untergrund`-Kategorie, damit das Build-Menü gruppiert.
+  parking: { label: "Tiefgarage", desc: "Stellplätze, +Glück für Pendler", category: "Untergrund" },
+  storage: { label: "Lager-Untergrund", desc: "Versorgt Gewerbe tower-weit", category: "Untergrund" },
+  "boiler-room": { label: "Heizungsraum", desc: "−15% Wartung Tower-weit (1×)", category: "Untergrund" },
+  workshop: { label: "Werkstatt", desc: "Wartet Tech-Räume", category: "Untergrund" },
+  laundry: { label: "Wäscherei", desc: "Boostet Hotel & Wellness", category: "Untergrund" },
+  speakeasy: { label: "Speakeasy", desc: "Geheime Bar — höchste Mieten, abends", category: "Untergrund" },
+  "wine-cellar": { label: "Weinkeller", desc: "Boostet Restaurants & Bars", category: "Untergrund" },
 };
 
 export const ROOM_ICON: Record<RoomKind, string> = {
@@ -120,6 +136,14 @@ export const ROOM_ICON: Record<RoomKind, string> = {
   "yoga-studio": "🪷",
   "podcast-studio": "🎙",
   "art-gallery": "🖼",
+  // Untergrund
+  parking: "🅿",
+  storage: "📦",
+  "boiler-room": "🔥",
+  workshop: "🔧",
+  laundry: "🧺",
+  speakeasy: "🥃",
+  "wine-cellar": "🍷",
 };
 
 export const ROOM_SHORT: Record<RoomKind, string> = {
@@ -150,4 +174,12 @@ export const ROOM_SHORT: Record<RoomKind, string> = {
   "yoga-studio": "Yoga",
   "podcast-studio": "Podcast",
   "art-gallery": "Galerie",
+  // Untergrund
+  parking: "Tiefgarage",
+  storage: "Lager-UG",
+  "boiler-room": "Heizung",
+  workshop: "Werkstatt",
+  laundry: "Wäscherei",
+  speakeasy: "Speakeasy",
+  "wine-cellar": "Weinkeller",
 };

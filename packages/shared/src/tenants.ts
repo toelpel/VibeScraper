@@ -53,6 +53,14 @@ export const ROOM_CAPACITY: Record<RoomKind, number> = {
   "yoga-studio": 18,
   "podcast-studio": 4,
   "art-gallery": 22,
+  // Untergrund
+  parking: 12,           // 12 Stellplätze
+  storage: 4,            // Lagerist:innen
+  "boiler-room": 2,      // selten besetzt — Wartungstechnik
+  workshop: 4,           // Mechaniker:innen
+  laundry: 6,            // Wäscherei-Personal
+  speakeasy: 32,         // dichtgepackt + nachts voll
+  "wine-cellar": 8,      // gelegentliche Sommelier-Touren / Anlieferungen
 };
 
 function hashSeed(id: string): number {
@@ -106,6 +114,8 @@ export const VISITOR_KINDS: ReadonlySet<RoomKind> = new Set([
   "rooftop-bar",
   "yoga-studio",
   "art-gallery",
+  // Speakeasy: Bar mit Gästen → echte Visitor-Pulse abends
+  "speakeasy",
 ]);
 
 export function totalOccupancy(

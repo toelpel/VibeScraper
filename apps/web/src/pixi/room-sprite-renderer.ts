@@ -958,6 +958,189 @@ const GYM_SHELL: ShellPalette = {
   ],
 };
 
+// ═══════════════════════════════════════════════════════════════════════════
+// UNTERGRUND-FAMILIEN — Shell-Paletten für die 7 Tiefgeschoss-Räume.
+// Gemeinsamer Fokus: warme, leicht entsättigte Töne mit erkennbarem
+// Sodium-/Glühlampen-Charakter (kein Tageslicht). Bewusst etwas dunkler
+// als oberirdische Familien — der Untergrund-Glow + Inneninhalte heben
+// sich dann scharf ab.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const SPEAKEASY_SHELL: ShellPalette = {
+  walls: [
+    0x3a1a18, // tiefes oxblood
+    0x2a1014, // wein-rot
+    0x42201a, // brick / dunkles Mahagoni
+    0x361418, // schwarz-kirsche
+    0x4a2418, // sienna
+    0x301a1c, // burgund-violett
+    0x381c14, // dunkles Kastanie
+  ],
+  floors: [
+    0x1a0c08, // espresso
+    0x14080a, // black cherry
+    0x20100c, // dunkles Walnuss
+    0x180a08, // schwarz
+  ],
+  floorAccent: [
+    0xc89058, // bernstein
+    0xb87848, // kupfer
+    0xc88a3a, // rotgold
+    0xd8a060, // honig
+  ],
+  wainscot: [
+    0xc88a3a, 0xa86a28, 0xc89058, 0x8a5828, 0xb88040,
+  ],
+};
+
+const WINE_CELLAR_SHELL: ShellPalette = {
+  walls: [
+    0x2c1e16, // dunkles Stein
+    0x322218, // warmer Sandstein
+    0x281a14, // tiefer Schiefer
+    0x3a281c, // gewölbe-braun
+    0x2a1c14, // burgund-stein
+    0x342418, // gebrannter Lehm
+  ],
+  floors: [
+    0x180e08, // kerker-schwarz
+    0x1c1208, // dunkler Stein
+    0x14100a, // grube
+    0x20140c, // erdig
+  ],
+  floorAccent: [
+    0xa07040, 0xb88050, 0x886040, 0xa86848,
+  ],
+  wainscot: [
+    0x584030, 0x6a4838, 0x4a3024, 0x5a3c2a,
+  ],
+};
+
+const BOILER_ROOM_SHELL: ShellPalette = {
+  walls: [
+    0x2a1c14, // verrußtes Backstein
+    0x301f18, // sandsteinrot
+    0x261812, // ziegel-dunkel
+    0x352218, // industriell-braun
+    0x281a16, // ofenraum-warm
+  ],
+  floors: [
+    0x141008, // verrußter Beton
+    0x18120c, // schmutziger Beton
+    0x100c08, // schwarz
+    0x1a140e, // ölglanz
+  ],
+  floorAccent: [
+    0xff8a3a, // glut
+    0xc86838, // rost
+    0xa85028, // brauner glow
+    0xd87830, // ofenglow
+  ],
+  wainscot: [
+    0x4a3624, 0x5a3a26, 0x42301c, 0x6a4a30,
+  ],
+};
+
+const WORKSHOP_SHELL: ShellPalette = {
+  walls: [
+    0x3a2a1a, // werkstatt-holzbraun
+    0x322418, // gealtertes holz
+    0x423018, // pegboard-braun
+    0x36281a, // kiefer-dunkel
+    0x4a3220, // tabak
+  ],
+  floors: [
+    0x1c140c, // werkstatt-beton
+    0x201810, // sägespäne-braun
+    0x18120a, // schmutz
+    0x251a10, // braun-grau
+  ],
+  floorAccent: [
+    0xc8a050, // gelbe sicherheitsmarkierung
+    0xa88030, // rost-orange
+    0xb89858, // sägespäne-gelb
+    0xa86c30, // werkstatt-gold
+  ],
+  wainscot: [
+    0x6a4828, 0x5a3820, 0x7a5a30, 0x584028,
+  ],
+};
+
+const LAUNDRY_SHELL: ShellPalette = {
+  walls: [
+    0x3a4858, // fliesen-graublau
+    0x32404e, // tiefes industrie-blau
+    0x404a58, // hellgrau-blau
+    0x384452, // Petroleum
+    0x303c48, // navy stone
+  ],
+  floors: [
+    0x18202a, // dunkler kachelboden
+    0x1c2430, // marine
+    0x202832, // tiefes blau-grau
+    0x14181f, // schwarz
+  ],
+  floorAccent: [
+    0xa8d8e0, // wasser-glanz
+    0xc8e8f0, // weiß-blau
+    0x88c0d0, // hellblau
+    0xa0d0d8, // mint
+  ],
+  wainscot: [
+    0x9aaab8, 0xa8b8c4, 0x88a0a8, 0x98aab0,
+  ],
+};
+
+const PARKING_SHELL: ShellPalette = {
+  walls: [
+    0x3a3024, // beton-warm
+    0x302a20, // tiefer beton
+    0x453a28, // sodium-getöntes beton
+    0x3c3026, // rauher beton
+    0x342a1e, // schmutz-grau
+  ],
+  floors: [
+    0x140e08, // asphalt-dunkel
+    0x180f0a, // tiefer asphalt
+    0x1c130c, // ölfleck
+    0x100c08, // schwarz
+  ],
+  floorAccent: [
+    0xf5c451, // gelbe stellplatzlinie
+    0xd8a83a, // gold
+    0xb88830, // tiefes gold
+    0xe8b042, // hell-gelb
+  ],
+  wainscot: [
+    0x6a5840, 0x5a4838, 0x705a3a, 0x584430,
+  ],
+};
+
+const STORAGE_SHELL: ShellPalette = {
+  walls: [
+    0x382a1c, // warm-dunkles braun
+    0x2e2218, // tiefes braun
+    0x402c1a, // tabak
+    0x342416, // schokolade
+    0x3a2a1a, // holz-dunkel
+  ],
+  floors: [
+    0x1a1208, // tief-braun
+    0x1e160c, // schmutz
+    0x141008, // schwarz
+    0x22180e, // ocker-dunkel
+  ],
+  floorAccent: [
+    0xc89058, // bernstein
+    0xb88040, // gold-bronze
+    0xa87830, // honig
+    0xd8a060, // sahne
+  ],
+  wainscot: [
+    0x6a4828, 0x5a3a20, 0x7a5a30, 0x584028,
+  ],
+};
+
 /**
  * Per-kind layer recipe. New room kinds register here.
  *
@@ -2319,6 +2502,317 @@ const ROOM_SPRITE_SPECS: Partial<Record<RoomKind, RoomSpriteSpec>> = {
           maxHeightFrac: 0.85,
         },
         presence: 0.6,
+      },
+    ],
+  },
+
+  // ═════════════════════════════════════════════════════════════════════
+  // UNTERGRUND (Phase 3.4) — alle 7 Räume mit jeweils 1-3 PixelLab-Assets
+  // plus dem programmatischen Shell-Layer für Wand/Boden. Untergrund-Räume
+  // bekommen automatisch das `isUnderground=true`-Flag im Render-Context
+  // (set in `drawRoom` in room-renderer.ts), das die Tag/Nacht-Dimming
+  // deaktiviert und auf einen warmen Sockel-Hellwert setzt.
+  // ═════════════════════════════════════════════════════════════════════
+
+  // Speakeasy: 3-Zellen-Bar im Tiefgeschoss. Backbar an der Rückwand, Theke
+  // davor, OPEN-Schild als FG-Akzent in einer Ecke. Höchste Hospitality-
+  // Mietrate im Spiel — soll sichtbar "fancy" sein.
+  speakeasy: {
+    family: "speakeasy",
+    shell: SPEAKEASY_SHELL,
+    layers: [
+      {
+        // Backbar als komplette Wand: aspect-preserved + repeat:true, damit
+        // sich das Flaschen-Regal-Motiv über den ganzen Bay zieht ohne
+        // horizontal gestreckt zu wirken.
+        layer: "back",
+        role: "backbar_bottles",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 24, repeat: true, maxCount: 3 },
+        alpha: 0.97,
+      },
+      {
+        // Logensitz LINKS hinten — Hero2 als Wand-Akzent. Lederbanket mit
+        // Bistrotisch + Lampe gibt der Bar einen "Sitzecke"-Vibe und macht
+        // sie einladend statt nur "Theke ohne Gäste".
+        layer: "hero2",
+        role: "booth_seat",
+        placement: {
+          kind: "hero-zone",
+          xFrac: 0.18,
+          bottomInset: 1,
+          maxWidthFrac: 0.32,
+          maxHeightFrac: 0.7,
+        },
+        presence: 1,
+        jitter: { x: 1 },
+      },
+      {
+        layer: "hero",
+        role: "copper_bar",
+        // Bar etwas schmaler + nach rechts versetzt, damit der Booth links
+        // Platz bekommt. xFrac bei `hero-zone` würde die Hero-Slot-Logik
+        // brechen — also via maxWidthFrac einschränken und mit jitter.x
+        // klein halten.
+        placement: { kind: "hero-zone", xFrac: 0.62, bottomInset: 1, maxWidthFrac: 0.6, maxHeightFrac: 0.42 },
+        jitter: { x: 1 },
+      },
+      {
+        // Barhocker direkt vor der Theke. fg-Slot unten rechts.
+        layer: "fg2",
+        role: "bar_stools",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.4,
+          maxHeightFrac: 0.32,
+        },
+        presence: 0.95,
+        jitter: { x: 1 },
+      },
+      {
+        // OPEN-Schild oben rechts — der Bar-Marker. Höher gesetzt damit es
+        // nicht mit den Stools kollidiert.
+        layer: "fg",
+        role: "neon_open_sign",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 16,
+          widthFrac: 0.14,
+          maxHeightFrac: 0.28,
+        },
+        presence: 0.85,
+      },
+    ],
+  },
+
+  // Wine-Cellar: 2-Zellen Gewölbe. Wein-Regal links, Fass rechts, Kerzen
+  // als Hero-Lichtpunkt in der Mitte (presence < 1 für Diversität).
+  "wine-cellar": {
+    family: "wine-cellar",
+    shell: WINE_CELLAR_SHELL,
+    layers: [
+      {
+        // Wein-Regal X-Pattern als wandfüllende Tile: aspect-preserved +
+        // repeat:true. Das Original-PNG hat 3×4 Diamanten — getilt entstehen
+        // 6-8 Diamanten über die ganze Breite, die echte Weinkeller-Wand.
+        layer: "back",
+        role: "wine_rack_x",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 24, repeat: true, maxCount: 3 },
+        alpha: 0.97,
+      },
+      {
+        layer: "hero",
+        role: "oak_barrel",
+        placement: { kind: "hero-zone", xFrac: 0.72, bottomInset: 1, maxWidthFrac: 0.5, maxHeightFrac: 0.55 },
+        jitter: { x: 1 },
+      },
+      {
+        // Verkostungstisch links: rustikaler Holztisch mit Kerze, offener
+        // Weinflasche, halbvollem Glas. Ersetzt den zuvor freistehenden
+        // Kerzenleuchter — der wirkt jetzt integriert in eine Sitzgelegenheit.
+        layer: "fg",
+        role: "wine_tasting_table",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.26,
+          maxHeightFrac: 0.55,
+        },
+        presence: 0.95,
+        jitter: { x: 1 },
+      },
+      {
+        // Wein-Kisten gestapelt — leicht versetzt, presence reduziert da der
+        // Tisch jetzt das primäre fg-Element ist.
+        layer: "fg2",
+        role: "wine_crates",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.5,
+        },
+        presence: 0.55,
+        jitter: { x: 2 },
+      },
+    ],
+  },
+
+  // Boiler-Room: 2-Zellen Singleton. Tank zentral, Rohre an Wand, Kohle
+  // als selten-präsenter FG-Akzent.
+  "boiler-room": {
+    family: "boiler-room",
+    shell: BOILER_ROOM_SHELL,
+    layers: [
+      {
+        // Rohre aspect-preserved + tile: die 4-Pipe-Tile wiederholt sich
+        // entlang der Wand, lässt es nach echter Industrie-Versorgung aussehen.
+        layer: "back",
+        role: "pipe_array",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 9, repeat: true, maxCount: 3 },
+        alpha: 0.95,
+      },
+      {
+        layer: "hero",
+        role: "boiler_tank",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.92, maxWidthFrac: 0.55 },
+        jitter: { x: 2 },
+      },
+      {
+        // Kohle-Haufen mit Schaufel — atmosphärisches Detail
+        layer: "fg",
+        role: "coal_pile",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.22,
+          maxHeightFrac: 0.45,
+        },
+        presence: 0.85,
+      },
+    ],
+  },
+
+  // Workshop: 2-Zellen. Pegboard hinten, Werkbank vorne als Hero.
+  workshop: {
+    family: "workshop",
+    shell: WORKSHOP_SHELL,
+    layers: [
+      {
+        // Pegboard aspect-preserved + tile: das Werkzeug-Pattern wiederholt
+        // sich, als wäre es ein durchgehendes Pegboard-Brett über die Wand.
+        layer: "back",
+        role: "pegboard_tools",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 20, repeat: true, maxCount: 3 },
+        alpha: 0.97,
+      },
+      {
+        layer: "hero",
+        role: "workbench_vise",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5, maxWidthFrac: 0.55 },
+        jitter: { x: 2 },
+      },
+      {
+        // Werkzeug-Schubladenwagen rechts: füllt die Ecke, klassischer
+        // Werkstatt-Look (rote Drawers).
+        layer: "fg",
+        role: "tool_chest",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.22,
+          maxHeightFrac: 0.7,
+        },
+        presence: 0.85,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // Laundry: 2-Zellen. Waschmaschinen-Reihe als Hero, Wäschekorb als FG.
+  laundry: {
+    family: "laundry",
+    shell: LAUNDRY_SHELL,
+    layers: [
+      {
+        layer: "hero",
+        role: "washer_row",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.85, maxWidthFrac: 0.7 },
+        jitter: { x: 2 },
+      },
+      {
+        layer: "fg",
+        role: "linen_basket",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.18,
+          maxHeightFrac: 0.5,
+        },
+        presence: 0.85,
+      },
+      {
+        // Bügelbrett auf der linken Seite — komplettiert den Wäscherei-Look
+        layer: "fg2",
+        role: "ironing_board",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.2,
+          maxHeightFrac: 0.65,
+        },
+        presence: 0.7,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // Parking: 4-Zellen. Auto-Reihe als Hero, P-Schild als FG-Akzent links.
+  parking: {
+    family: "parking",
+    shell: PARKING_SHELL,
+    layers: [
+      {
+        layer: "hero",
+        role: "parked_cars_row",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.55, maxWidthFrac: 0.78 },
+        jitter: { x: 4 },
+      },
+      {
+        layer: "fg",
+        role: "parking_p_sign",
+        placement: {
+          kind: "fg-corner",
+          corner: "left",
+          bottomInset: 1,
+          widthFrac: 0.10,
+          maxHeightFrac: 0.65,
+        },
+        presence: 0.85,
+      },
+      {
+        // Ölfässer in der rechten Ecke — typischer Tiefgaragen-Detail
+        layer: "fg2",
+        role: "oil_drum",
+        placement: {
+          kind: "fg-corner",
+          corner: "right",
+          bottomInset: 1,
+          widthFrac: 0.12,
+          maxHeightFrac: 0.5,
+        },
+        presence: 0.7,
+        jitter: { x: 1 },
+      },
+    ],
+  },
+
+  // Storage: 2-Zellen. Regal-Hero, kein FG (vector-ähnlich, schlicht).
+  storage: {
+    family: "storage",
+    shell: STORAGE_SHELL,
+    layers: [
+      {
+        layer: "back",
+        role: "storage_rack",
+        placement: { kind: "back-aspect-preserved", topInset: 1, height: 26, repeat: true, maxCount: 3 },
+        alpha: 0.97,
+      },
+      {
+        // Hubwagen vorne als Hero-Akzent
+        layer: "hero",
+        role: "pallet_jack",
+        placement: { kind: "hero-centered", bottomInset: 1, maxHeightFrac: 0.5, maxWidthFrac: 0.55 },
+        jitter: { x: 2 },
+        presence: 0.85,
       },
     ],
   },

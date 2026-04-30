@@ -37,7 +37,15 @@ export type AssetFamily =
   | "cinema"
   | "party-hall"
   | "cathedral"
-  | "metro";
+  | "metro"
+  // Underground families (Phase 3.4)
+  | "speakeasy"
+  | "wine-cellar"
+  | "boiler-room"
+  | "workshop"
+  | "laundry"
+  | "parking"
+  | "storage";
 
 /**
  * Roles within a family. Not every family uses every role — the renderer
@@ -109,7 +117,35 @@ export type AssetRole =
   | "choir_stalls"
   | "votive_candles"
   | "heraldic_banner"
-  | "aisle_carpet";
+  | "aisle_carpet"
+  // Underground roles (Phase 3.4)
+  | "backbar_bottles"
+  | "copper_bar"
+  | "neon_open_sign"
+  | "wine_rack_x"
+  | "oak_barrel"
+  | "candelabra"
+  | "boiler_tank"
+  | "pipe_array"
+  | "coal_pile"
+  | "pegboard_tools"
+  | "workbench_vise"
+  | "washer_row"
+  | "linen_basket"
+  | "parked_cars_row"
+  | "parking_p_sign"
+  | "storage_rack"
+  // Underground density-pass accents (Phase 3.4.2)
+  | "cocktail_glasses"
+  | "wine_crates"
+  | "tool_chest"
+  | "ironing_board"
+  | "oil_drum"
+  | "pallet_jack"
+  // Underground bar-vibe & atmosphere upgrade (Phase 3.4.3)
+  | "bar_stools"
+  | "booth_seat"
+  | "wine_tasting_table";
 
 /** Eagerly resolve URLs (not the binary). Vite emits hashed prod URLs. */
 const ASSET_URLS = import.meta.glob("../assets/rooms/**/*.png", {

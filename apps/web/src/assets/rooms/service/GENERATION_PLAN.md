@@ -73,3 +73,13 @@ User: *"Überarbeite noch die Treppe sowie den Aufzug."* /room-review previously
 | `elevator_shaft_01.png` | regenerated | Old version was a dark navy block with minimal details. New: modern shaft frame with chrome guide rails, hoisting cable, counterweight, bronze top motor housing, brass floor markings ("10") and structural cross-bracing. Reads instantly as "elevator" at any zoom. The cab is still drawn separately by `person-sim.ts` — the sprite just provides the static shaft frame. |
 
 No spec changes — both rooms are 1×1 cells with single-asset specs.
+
+## Elevator-shaft tile-fix (2026-04-30)
+
+User: *"Das Asset hat oben immer die Aufhängung der Aufzugkabine, auch wenn der Abschnitt in der Mitte des Schachts ist."*
+
+Problem: prior `elevator_shaft_01.png` had a bronze motor/pulley housing at the very top. When elevator-shaft rooms stack vertically across multiple floors, EVERY tile showed the motor → looked like 5 motors in one shaft.
+
+Fix: regenerated with NO motor housing, NO pulley wheel. Just rails + cable + counterweight + cross-bracing extending cleanly to the top edge of the canvas. Top edge is now a mid-shaft cross-section, designed to TILE VERTICALLY — multi-floor shafts read as one continuous open shaft instead of a stack of false motor rooms.
+
+The motor housing could later be re-introduced as a separate `elevator_motor_top` overlay rendered only on the topmost shaft cell of each contiguous vertical run (game-scene already detects these stacks for the cab routing). Skipped for now since the rails+cable+counterweight read clearly as "elevator shaft" without it.

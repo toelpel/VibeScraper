@@ -16,7 +16,7 @@ import {
   seedFromId,
 } from "./room-variants";
 
-type Category = "residential" | "commercial" | "service" | "transport" | "entertainment" | "special";
+type Category = "residential" | "commercial" | "service" | "transport" | "entertainment" | "special" | "underground";
 
 const CATEGORY_OF: Record<RoomKind, Category> = {
   lobby: "residential",
@@ -46,6 +46,14 @@ const CATEGORY_OF: Record<RoomKind, Category> = {
   "yoga-studio": "service",
   "podcast-studio": "commercial",
   "art-gallery": "special",
+  // Untergrund — eigene Kategorie für Bar/Stack-Density-LOD-Tönung
+  parking: "underground",
+  storage: "underground",
+  "boiler-room": "underground",
+  workshop: "underground",
+  laundry: "underground",
+  speakeasy: "underground",
+  "wine-cellar": "underground",
 };
 
 const CATEGORY_TINT: Record<Category, number> = {
@@ -55,6 +63,8 @@ const CATEGORY_TINT: Record<Category, number> = {
   transport: 0xa8a8b4,
   entertainment: 0xb877c8,
   special: 0xe8c06a,
+  // Untergrund: kupfer-bernstein, klar abgesetzt vom Rest.
+  underground: 0xa07c5c,
 };
 
 const BODY_BASE = 0x101828;
@@ -101,6 +111,14 @@ const WINDOW_COLOR: Record<RoomKind, number> = {
   "yoga-studio": 0xc4e0a8,
   "podcast-studio": 0xa8a0e8,
   "art-gallery": 0xffe0a8,
+  // Untergrund: warme Sodium-/Kerzen-/Glut-Töne
+  parking: 0xf0b878,
+  storage: 0xf5cf8a,
+  "boiler-room": 0xff8c50,
+  workshop: 0xffc068,
+  laundry: 0xcce8ff,
+  speakeasy: 0xff7878,
+  "wine-cellar": 0xffa050,
 };
 
 /**
@@ -120,6 +138,13 @@ interface RoomRenderContext {
   occupancy: number;
   /** Continuous time in ms for subtle window-flicker */
   elapsed: number;
+  /**
+   * True when the room is below ground level. Underground rooms have no
+   * external windows, so their interior reads bright and warm 24/7 — unlike
+   * above-ground rooms which dim during daylight (when daylight dominates the
+   * facade). Set in `drawRoom` based on `room.floor < 0`.
+   */
+  isUnderground?: boolean;
 }
 
 export function drawRoom(g: Graphics, room: PlacedRoom, ctx?: RoomRenderContext) {
@@ -128,6 +153,14 @@ export function drawRoom(g: Graphics, room: PlacedRoom, ctx?: RoomRenderContext)
   const tint = CATEGORY_TINT[category];
   const body = BODY_VARIANT[room.kind] ?? BODY_BASE;
   const winColor = WINDOW_COLOR[room.kind];
+  // Untergrund-Flag in den Context spiegeln (überschreibt nichts, was bereits
+  // gesetzt wurde — z.B. wenn der Showroom einen festen Wert für Mockups
+  // setzt). Greift sowohl für die untergrund-only Räume als auch für die
+  // wenigen Mehrzweck-Räume (data-center, ev-charger), die unten gebaut
+  // werden können — die kriegen dann automatisch das warme Untergrund-Licht.
+  if (ctx && ctx.isUnderground === undefined) {
+    ctx.isUnderground = room.floor < 0;
+  }
   const w = spec.width * CELL_PX;
   const h = spec.height * FLOOR_PX;
   const x = room.x * CELL_PX;
@@ -215,6 +248,20 @@ export function drawRoom(g: Graphics, room: PlacedRoom, ctx?: RoomRenderContext)
     drawPodcastStudioInterior(g, inner, winColor, variantSeed, ctx);
   } else if (room.kind === "art-gallery") {
     drawArtGalleryInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "parking") {
+    drawParkingInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "storage") {
+    drawStorageInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "boiler-room") {
+    drawBoilerRoomInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "workshop") {
+    drawWorkshopInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "laundry") {
+    drawLaundryInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "speakeasy") {
+    drawSpeakeasyInterior(g, inner, winColor, variantSeed, ctx);
+  } else if (room.kind === "wine-cellar") {
+    drawWineCellarInterior(g, inner, winColor, variantSeed, ctx);
   } else {
     drawWindowGrid(g, inner, winColor, spec.width, spec.height, ctx);
   }
@@ -1740,6 +1787,14 @@ function drawVenueInterior(
  */
 function computeLitFraction(ctx: RoomRenderContext | undefined, base = 0.4, peak = 0.85): number {
   if (!ctx) return 0.7;
+  // Untergrund-Räume haben keine Außenfenster — ihr Innenlicht wird vom
+  // Tagesgang nicht überstrahlt. Wir cappen sie auf einen warmen Sockelwert
+  // ab und addieren Belegungs-Anstieg, damit ein voller Speakeasy abends
+  // leuchtet, aber selbst leere Räume nicht ausgehen.
+  if (ctx.isUnderground) {
+    const occBoost = Math.min(1, ctx.occupancy * 1.3);
+    return Math.min(1, base + (peak - base) * (0.55 + 0.45 * occBoost));
+  }
   // At night, occupancy drives lit count more strongly. By day, even occupied
   // rooms read as dimly-lit because daylight dominates.
   const nightWeight = 1 - ctx.dayPhase * 0.7;
@@ -3623,6 +3678,875 @@ function drawArtGalleryInterior(
   }
   void winColor;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// UNTERGRUND — bespoke Innen-Motive für die 7 Untergrund-Räume.
+// Style-Anker: warmes Innenlicht, sichtbare Decken-/Rohrleitungs-Details,
+// kein Tageslicht-Bezug. Jeder Raum hat einen klaren Hero-Anker, damit man
+// ihn in 1-2 Sekunden erkennt.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Tiefgarage — gelbe Stellplatz-Linien, Auto-Silhouetten, Sodium-Lampe an
+ * der Decke. Per-instance Variation in der Anzahl/Farbe der Autos.
+ */
+function drawParkingInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.6, 0.95);
+
+  // Beton-Wand + Bodenebene — wärmer als pures Grau, damit die Garage
+  // dank der Sodium-Lampe sichtbar gelb-getönt wirkt.
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x3a3024, alpha: 0.95,
+  });
+  // Decken-Wash (heller oben durch Lampenlicht)
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, 1).fill({
+    color: 0x6a4a30, alpha: 0.5,
+  });
+  // Bodenfläche
+  g.rect(inner.x + 1, inner.y + inner.h - 2.4, inner.w - 2, 2).fill({
+    color: 0x281e18, alpha: 0.97,
+  });
+  g.rect(inner.x + 1, inner.y + inner.h - 2.4, inner.w - 2, 0.18).fill({
+    color: 0x6a564a, alpha: 0.85,
+  });
+
+  // Tragende Pillar (im 1/3-Abstand) — strukturiert die Garage
+  const pillarPositions = [0.3, 0.7];
+  for (const p of pillarPositions) {
+    const px = inner.x + 1 + (inner.w - 2) * p - 0.45;
+    g.rect(px, inner.y + 0.7, 0.9, inner.h - 3).fill({
+      color: 0x4a4640, alpha: 0.92,
+    });
+    g.rect(px, inner.y + 0.7, 0.9, 0.3).fill({ color: 0x6a6660, alpha: 0.85 });
+    // Gelbe Sicherheitsmarkierung
+    g.rect(px, inner.y + inner.h - 3.5, 0.9, 0.2).fill({
+      color: 0xf5c451, alpha: 0.95,
+    });
+  }
+
+  // Gelbe Stellplatz-Linien auf dem Boden
+  const lineY = inner.y + inner.h - 2.4;
+  const slotsPerHalf = 2;
+  const segCount = slotsPerHalf * 2 + 1; // dividers
+  for (let i = 0; i <= segCount; i++) {
+    const lx = inner.x + 1.5 + ((inner.w - 3) / segCount) * i;
+    g.rect(lx, lineY + 0.3, 0.18, 1.4).fill({
+      color: 0xf5c451, alpha: 0.85,
+    });
+  }
+  // P-Markierungen an einigen Stellplätzen (gelb)
+  const pSlots = [0, 2, 3];
+  for (const s of pSlots) {
+    const slotX = inner.x + 1.5 + ((inner.w - 3) / segCount) * (s + 0.5) - 0.3;
+    g.rect(slotX, lineY + 0.7, 0.6, 0.6).fill({
+      color: 0xf5c451, alpha: 0.45,
+    });
+    g.rect(slotX + 0.2, lineY + 0.85, 0.2, 0.3).fill({
+      color: 0x1a1614, alpha: 0.85,
+    });
+  }
+
+  // Auto-Silhouetten in 2-3 Stellplätzen
+  const carColors = [0x6a8acc, 0xc85a5a, 0x4a4a4a, 0xc8a070, 0x7aa878];
+  const carCount = 2 + (seed & 1);
+  for (let c = 0; c < carCount; c++) {
+    const slotIdx = ((seed >> (c * 3)) >>> 0) % segCount;
+    const cx = inner.x + 1.5 + ((inner.w - 3) / segCount) * (slotIdx + 0.5);
+    const carColor = carColors[((seed >> (c * 5)) >>> 0) % carColors.length]!;
+    const cw = Math.min(2.6, (inner.w - 3) / segCount * 0.85);
+    const ch = 1.3;
+    const cy = lineY - ch + 0.4;
+    // Schatten unter Auto
+    g.rect(cx - cw / 2 - 0.1, cy + ch - 0.1, cw + 0.2, 0.25).fill({
+      color: 0x000000, alpha: 0.45,
+    });
+    // Body
+    g.rect(cx - cw / 2, cy + 0.3, cw, ch - 0.3).fill({
+      color: carColor, alpha: 0.95,
+    });
+    // Roof (smaller, centered)
+    g.rect(cx - cw * 0.35, cy, cw * 0.7, 0.55).fill({
+      color: lighten(carColor, 0.15), alpha: 0.95,
+    });
+    // Window strip (dark)
+    g.rect(cx - cw * 0.32, cy + 0.05, cw * 0.64, 0.4).fill({
+      color: 0x1a1c24, alpha: 0.9,
+    });
+    // Wheels
+    g.circle(cx - cw * 0.32, cy + ch + 0.05, 0.28).fill({
+      color: 0x0a0a0a, alpha: 0.95,
+    });
+    g.circle(cx + cw * 0.32, cy + ch + 0.05, 0.28).fill({
+      color: 0x0a0a0a, alpha: 0.95,
+    });
+    // Headlight glow (vorne, falls Auto nach links zeigt)
+    if (lit > 0.3 && (seed & (1 << c))) {
+      const hx = cx + cw / 2 - 0.05;
+      g.circle(hx, cy + ch * 0.55, 0.18).fill({ color: 0xfff3d0, alpha: 0.92 });
+      g.circle(hx, cy + ch * 0.55, 0.6).fill({ color: 0xfff3d0, alpha: 0.18 });
+    }
+  }
+
+  // Sodium-Lampe an der Decke (warm orange-gelb)
+  if (lit > 0.2) {
+    const lampX = inner.x + inner.w / 2;
+    g.rect(lampX - 1.4, inner.y + 0.7, 2.8, 0.32).fill({
+      color: 0x4a4640, alpha: 0.95,
+    });
+    g.rect(lampX - 1.2, inner.y + 0.85, 2.4, 0.18).fill({
+      color: winColor, alpha: 0.95 * lit,
+    });
+    g.rect(lampX - 2.4, inner.y + 1, 4.8, 1.4).fill({
+      color: winColor, alpha: 0.14 * lit,
+    });
+  }
+
+  // P-Schild an der Wand
+  if (inner.w > 10) {
+    const signX = inner.x + 1.6;
+    const signY = inner.y + 1.2;
+    g.rect(signX, signY, 1.4, 1.4).fill({ color: 0x1a4ba0, alpha: 0.97 });
+    g.rect(signX, signY, 1.4, 0.18).fill({ color: 0x4a7ad0, alpha: 0.85 });
+    // Stylisiertes "P"
+    g.rect(signX + 0.4, signY + 0.3, 0.3, 0.85).fill({
+      color: 0xfff8f0, alpha: 0.97,
+    });
+    g.rect(signX + 0.4, signY + 0.3, 0.55, 0.25).fill({
+      color: 0xfff8f0, alpha: 0.97,
+    });
+    g.rect(signX + 0.7, signY + 0.5, 0.25, 0.25).fill({
+      color: 0xfff8f0, alpha: 0.97,
+    });
+  }
+}
+
+/**
+ * Lager-Untergrund — Regalreihen mit beschrifteten Kartons, Hubwagen-Andeutung,
+ * Förderband-Hinweis. Vereint Aufbau eines Lagers mit Untergrund-Wärme.
+ */
+function drawStorageInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.55, 0.92);
+
+  // Wand
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x251f18, alpha: 0.92,
+  });
+  // Boden
+  g.rect(inner.x + 1, inner.y + inner.h - 2, inner.w - 2, 1.6).fill({
+    color: 0x1a1410, alpha: 0.95,
+  });
+
+  // Deckenleuchte
+  if (lit > 0.2) {
+    const lampW = inner.w * 0.45;
+    const lampX = inner.x + (inner.w - lampW) / 2;
+    g.rect(lampX, inner.y + 0.7, lampW, 0.28).fill({
+      color: 0x3a3630, alpha: 0.95,
+    });
+    g.rect(lampX + 0.2, inner.y + 0.82, lampW - 0.4, 0.16).fill({
+      color: winColor, alpha: 0.95 * lit,
+    });
+    g.rect(lampX - 0.5, inner.y + 0.95, lampW + 1, 1.2).fill({
+      color: winColor, alpha: 0.13 * lit,
+    });
+  }
+
+  // Zwei kompakte Regaleinheiten — gefüllt mit Kartons
+  const rackY = inner.y + 1.6;
+  const rackH = inner.h - 4.2;
+  const rackCount = 2;
+  const rackArea = inner.w - 4;
+  const rackW = rackArea / rackCount - 0.4;
+  for (let r = 0; r < rackCount; r++) {
+    const rx = inner.x + 2 + r * (rackW + 0.4);
+    // Vertikale
+    g.rect(rx, rackY, 0.32, rackH).fill({ color: 0x4a3e30, alpha: 0.95 });
+    g.rect(rx + rackW - 0.32, rackY, 0.32, rackH).fill({
+      color: 0x4a3e30, alpha: 0.95,
+    });
+    // 3 Tiers
+    const tiers = 3;
+    const tierH = rackH / tiers;
+    for (let t = 0; t < tiers; t++) {
+      const ty = rackY + t * tierH;
+      g.rect(rx, ty, rackW, 0.22).fill({ color: 0x3a3024, alpha: 0.95 });
+      // Kartons pro Tier
+      const boxes = 2;
+      for (let b = 0; b < boxes; b++) {
+        const bx = rx + 0.4 + b * ((rackW - 0.8) / boxes);
+        const bw = (rackW - 0.8) / boxes - 0.15;
+        const bh = tierH - 0.55;
+        const stagger = ((seed >> (r * 4 + t * 2 + b)) & 3) * 0.05;
+        const tone = ((seed >> (b + t)) & 1) ? 0xa8825a : 0xc89a6a;
+        g.rect(bx, ty + tierH - bh - stagger, bw, bh).fill({
+          color: tone, alpha: 0.95,
+        });
+        g.rect(bx, ty + tierH - bh - stagger, bw, 0.2).fill({
+          color: lighten(tone, 0.2), alpha: 0.85,
+        });
+        // Etikett
+        g.rect(bx + bw * 0.5 - bw * 0.15, ty + tierH - bh / 2 - stagger, bw * 0.3, 0.3).fill({
+          color: 0xfff5e0, alpha: 0.85,
+        });
+      }
+    }
+  }
+
+  // Hubwagen vorne rechts (kleine Andeutung)
+  if (inner.w > 8) {
+    const hxBase = inner.x + inner.w - 3.4;
+    const hyBase = inner.y + inner.h - 3.2;
+    g.rect(hxBase, hyBase + 1.3, 2, 0.5).fill({ color: 0xb88030, alpha: 0.95 });
+    g.rect(hxBase, hyBase + 1.0, 0.4, 1.6).fill({ color: 0x6a4a30, alpha: 0.95 });
+    // Räder
+    g.circle(hxBase + 1.5, hyBase + 1.85, 0.22).fill({ color: 0x1a1a1a, alpha: 0.97 });
+    g.circle(hxBase + 0.3, hyBase + 1.85, 0.22).fill({ color: 0x1a1a1a, alpha: 0.97 });
+    // Palette davor
+    g.rect(hxBase - 1.8, hyBase + 1.1, 1.6, 0.65).fill({
+      color: 0x8a6a4a, alpha: 0.95,
+    });
+  }
+}
+
+/**
+ * Heizungsraum — großer Boiler + Rohrleitungen + Manometer + warmer
+ * Glow rund ums Ofentor. Hero ist der zentrale Boiler-Tank.
+ */
+function drawBoilerRoomInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.65, 0.95);
+
+  // Industriewand mit Backstein-Hint
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x261c14, alpha: 0.95,
+  });
+  for (let r = 0; r < 5; r++) {
+    g.rect(inner.x + 1, inner.y + 1.3 + r * 1.7, inner.w - 2, 0.1).fill({
+      color: 0x140d08, alpha: 0.7,
+    });
+  }
+  // Boden mit Gully
+  g.rect(inner.x + 1, inner.y + inner.h - 2, inner.w - 2, 1.6).fill({
+    color: 0x1a1410, alpha: 0.95,
+  });
+  g.circle(inner.x + inner.w * 0.35, inner.y + inner.h - 0.8, 0.45).fill({
+    color: 0x080604, alpha: 0.97,
+  });
+
+  // Hauptboiler (zylindrisch, mittig)
+  const bX = inner.x + inner.w / 2 - 1.6;
+  const bY = inner.y + 1.4;
+  const bW = 3.2;
+  const bH = inner.h - 4;
+  // Tank mit vertikalem Verlauf (Metall + Schatten)
+  g.rect(bX, bY, bW, bH).fill({ color: 0x4a4036, alpha: 0.97 });
+  g.rect(bX, bY, 0.4, bH).fill({ color: 0x6a5e50, alpha: 0.95 });
+  g.rect(bX + bW - 0.4, bY, 0.4, bH).fill({ color: 0x2a2218, alpha: 0.95 });
+  // Top + Bottom band (Niet-Reihen)
+  g.rect(bX, bY, bW, 0.5).fill({ color: 0x6a5a48, alpha: 0.95 });
+  g.rect(bX, bY + bH - 0.5, bW, 0.5).fill({ color: 0x6a5a48, alpha: 0.95 });
+  for (let i = 0; i < 6; i++) {
+    g.circle(bX + 0.4 + i * (bW - 0.8) / 5, bY + 0.25, 0.12).fill({
+      color: 0x1a1410, alpha: 0.97,
+    });
+    g.circle(bX + 0.4 + i * (bW - 0.8) / 5, bY + bH - 0.25, 0.12).fill({
+      color: 0x1a1410, alpha: 0.97,
+    });
+  }
+
+  // Ofentür mit Glut (großes Highlight)
+  const dW = 1.4;
+  const dH = 1.2;
+  const dX = bX + bW / 2 - dW / 2;
+  const dY = bY + bH * 0.55;
+  g.rect(dX, dY, dW, dH).fill({ color: 0x1a1208, alpha: 0.97 });
+  g.rect(dX, dY, dW, 0.2).fill({ color: 0x0a0804, alpha: 0.95 });
+  // Glut-Inneres (sehr warm, additive-feel via mehrere Layer)
+  if (lit > 0.3) {
+    g.rect(dX + 0.18, dY + 0.18, dW - 0.36, dH - 0.36).fill({
+      color: 0xff6020, alpha: 0.92 * lit,
+    });
+    g.rect(dX + 0.3, dY + 0.3, dW - 0.6, dH - 0.6).fill({
+      color: 0xffc060, alpha: 0.92 * lit,
+    });
+    g.rect(dX + 0.45, dY + 0.45, dW - 0.9, dH - 0.9).fill({
+      color: 0xfff5c0, alpha: 0.95 * lit,
+    });
+    // Heisses Glow um die Tür herum
+    g.rect(dX - 0.6, dY - 0.4, dW + 1.2, dH + 0.8).fill({
+      color: 0xff8030, alpha: 0.18 * lit,
+    });
+  }
+
+  // Manometer auf dem Tank (drei runde Skalen)
+  const gaugeY = bY + bH * 0.18;
+  const gaugePositions = [0.25, 0.5, 0.75];
+  for (const gp of gaugePositions) {
+    const gx = bX + bW * gp;
+    g.circle(gx, gaugeY, 0.5).fill({ color: 0xfff5e0, alpha: 0.97 });
+    g.circle(gx, gaugeY, 0.5).stroke({ color: 0x1a1410, width: 0.12, alpha: 0.97 });
+    // Nadel
+    const angle = ((seed >> (Math.floor(gp * 8))) & 7) / 8 * Math.PI - Math.PI / 4;
+    g.rect(gx, gaugeY, 0.4, 0.05).fill({ color: 0xc83030, alpha: 0.97 });
+    void angle;
+  }
+
+  // Rohrleitungen — eine horizontale aus dem Boiler nach links, eine nach rechts
+  g.rect(inner.x + 1.2, bY + bH * 0.3, bX - inner.x - 1.2, 0.4).fill({
+    color: 0x6a5040, alpha: 0.95,
+  });
+  g.rect(bX + bW, bY + bH * 0.3, inner.x + inner.w - 1.2 - bX - bW, 0.4).fill({
+    color: 0x6a5040, alpha: 0.95,
+  });
+  // Vertikale Rohre an den Seiten (oben in die Decke)
+  g.rect(inner.x + 1.4, inner.y + 0.5, 0.4, bY - inner.y).fill({
+    color: 0x6a5040, alpha: 0.95,
+  });
+  g.rect(inner.x + inner.w - 1.8, inner.y + 0.5, 0.4, bY - inner.y).fill({
+    color: 0x6a5040, alpha: 0.95,
+  });
+  // Ventil-Rad an einer Seite
+  g.circle(inner.x + 1.6, bY + bH * 0.3 + 0.2, 0.45).fill({
+    color: 0xa8302a, alpha: 0.97,
+  });
+  for (let s = 0; s < 6; s++) {
+    const a = (s / 6) * Math.PI * 2;
+    g.rect(inner.x + 1.6 - 0.05, bY + bH * 0.3 + 0.2 - 0.05, 0.1, 0.55).fill({
+      color: 0xa8302a, alpha: 0.97,
+    });
+    void a;
+  }
+  g.circle(inner.x + 1.6, bY + bH * 0.3 + 0.2, 0.18).fill({
+    color: 0x1a1410, alpha: 0.97,
+  });
+}
+
+/**
+ * Werkstatt — Werkbank vorne, Werkzeug-Wand hinten, Schraubstock,
+ * gelegentlicher Funkenflug. Hero ist die Werkbank + Wand.
+ */
+function drawWorkshopInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.6, 0.93);
+
+  // Wand
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x2a241c, alpha: 0.92,
+  });
+  // Boden
+  g.rect(inner.x + 1, inner.y + inner.h - 2, inner.w - 2, 1.6).fill({
+    color: 0x1c1810, alpha: 0.95,
+  });
+
+  // Werkzeug-Pegboard an der Wand (heller heller Hintergrund)
+  const pbX = inner.x + 1.8;
+  const pbY = inner.y + 1.2;
+  const pbW = (inner.w - 4) * 0.55;
+  const pbH = inner.h - 5;
+  g.rect(pbX, pbY, pbW, pbH).fill({ color: 0x6a4e30, alpha: 0.97 });
+  g.rect(pbX, pbY, pbW, 0.2).fill({ color: 0x8a6a48, alpha: 0.85 });
+  // Lochraster
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 8; c++) {
+      g.circle(pbX + 0.5 + c * (pbW - 1) / 8, pbY + 0.5 + r * (pbH - 1) / 5, 0.07).fill({
+        color: 0x2a1c10, alpha: 0.85,
+      });
+    }
+  }
+  // Werkzeuge: Hammer (großer dunkler Kopf + heller Stiel)
+  const hX = pbX + pbW * 0.15;
+  g.rect(hX, pbY + 1, 0.45, 0.85).fill({ color: 0x4a4a4a, alpha: 0.97 });
+  g.rect(hX + 0.05, pbY + 1.85, 0.35, 1.1).fill({ color: 0xc89a6a, alpha: 0.97 });
+  // Schraubenschlüssel
+  const wX = pbX + pbW * 0.35;
+  g.rect(wX, pbY + 0.8, 0.18, 1.8).fill({ color: 0x7a7a80, alpha: 0.97 });
+  g.rect(wX - 0.1, pbY + 0.8, 0.4, 0.32).fill({ color: 0x7a7a80, alpha: 0.97 });
+  g.rect(wX - 0.1, pbY + 2.5, 0.4, 0.32).fill({ color: 0x7a7a80, alpha: 0.97 });
+  // Säge (vereinfacht)
+  const sX = pbX + pbW * 0.6;
+  g.rect(sX, pbY + 1.3, 1.2, 0.18).fill({ color: 0x9a9aa0, alpha: 0.97 });
+  for (let i = 0; i < 6; i++) {
+    g.rect(sX + 0.1 + i * 0.18, pbY + 1.48, 0.07, 0.18).fill({
+      color: 0x9a9aa0, alpha: 0.97,
+    });
+  }
+  g.rect(sX, pbY + 1.05, 0.32, 0.55).fill({ color: 0x6a4030, alpha: 0.97 });
+  // Bohrmaschine
+  const dX = pbX + pbW * 0.85;
+  g.rect(dX - 0.45, pbY + 0.9, 0.9, 0.65).fill({ color: 0x3a8a4a, alpha: 0.97 });
+  g.rect(dX - 0.2, pbY + 1.55, 0.35, 0.55).fill({ color: 0x2a2a30, alpha: 0.97 });
+  g.rect(dX - 0.05, pbY + 2.1, 0.1, 0.7).fill({ color: 0x6a6a70, alpha: 0.97 });
+
+  // Werkbank vorne — rechte Seite + Schraubstock
+  const benchY = inner.y + inner.h - 3;
+  const benchW = inner.w - pbW - 4;
+  const benchX = inner.x + inner.w - 1.5 - benchW;
+  g.rect(benchX, benchY, benchW, 1.1).fill({ color: 0x6a4830, alpha: 0.97 });
+  g.rect(benchX, benchY, benchW, 0.2).fill({ color: 0x8a6848, alpha: 0.95 });
+  g.rect(benchX, benchY + 1.1, benchW, 0.18).fill({ color: 0x2a1c10, alpha: 0.95 });
+  // Beine
+  g.rect(benchX + 0.2, benchY + 1.28, 0.35, 0.85).fill({ color: 0x3a2818, alpha: 0.95 });
+  g.rect(benchX + benchW - 0.55, benchY + 1.28, 0.35, 0.85).fill({
+    color: 0x3a2818, alpha: 0.95,
+  });
+  // Schraubstock auf der Bank
+  const vX = benchX + benchW * 0.7;
+  const vY = benchY - 0.4;
+  g.rect(vX, vY, 0.5, 0.45).fill({ color: 0x4a4a50, alpha: 0.97 });
+  g.rect(vX + 0.5, vY + 0.1, 0.18, 0.3).fill({ color: 0x6a6a70, alpha: 0.97 });
+  g.rect(vX - 0.2, vY + 0.1, 0.18, 0.3).fill({ color: 0x6a6a70, alpha: 0.97 });
+  // Werkzeug auf der Bank (Schraubenzieher liegend)
+  g.rect(benchX + 0.5, benchY - 0.18, 1.4, 0.18).fill({
+    color: 0xc8302a, alpha: 0.97,
+  });
+  g.rect(benchX + 0.5, benchY - 0.18, 0.5, 0.18).fill({
+    color: 0xfff5e0, alpha: 0.97,
+  });
+
+  // Hängelampe über der Werkbank — gelb, fokussiert
+  if (lit > 0.3) {
+    const lpX = benchX + benchW / 2;
+    const lpY = inner.y + 1.2;
+    g.rect(lpX - 0.05, lpY, 0.1, 1.5).fill({ color: 0x1a1410, alpha: 0.95 });
+    g.circle(lpX, lpY + 1.6, 0.55).fill({ color: 0x4a4036, alpha: 0.97 });
+    g.circle(lpX, lpY + 1.7, 0.4).fill({ color: winColor, alpha: 0.95 * lit });
+    g.circle(lpX, lpY + 1.7, 1.6).fill({ color: winColor, alpha: 0.18 * lit });
+  }
+
+  // Funke — selten, nur bei hoher Lit-Fraktion (impliziert Aktivität)
+  if (lit > 0.7 && (seed & 1)) {
+    const fX = vX + 0.25;
+    const fY = vY + 0.05;
+    g.circle(fX, fY, 0.18).fill({ color: 0xfff5c0, alpha: 0.95 });
+    g.circle(fX, fY, 0.55).fill({ color: 0xff9040, alpha: 0.32 });
+  }
+}
+
+/**
+ * Wäscherei — Reihe Frontlader-Waschmaschinen, hängende Wäsche, Dampfschwaden.
+ * Hero: die Maschinenfront mit drei runden Bullaugen.
+ */
+function drawLaundryInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.7, 0.95);
+
+  // Wand (Fliesen-Look)
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x202830, alpha: 0.92,
+  });
+  // Fliesen-Raster
+  for (let r = 0; r < 4; r++) {
+    g.rect(inner.x + 1, inner.y + 1.5 + r * 1.6, inner.w - 2, 0.08).fill({
+      color: 0x101820, alpha: 0.7,
+    });
+  }
+  for (let c = 0; c < 7; c++) {
+    g.rect(inner.x + 1.3 + c * (inner.w - 2.6) / 7, inner.y + 0.5, 0.08, inner.h - 2.5).fill({
+      color: 0x101820, alpha: 0.7,
+    });
+  }
+  // Boden (kachelig)
+  g.rect(inner.x + 1, inner.y + inner.h - 2, inner.w - 2, 1.6).fill({
+    color: 0x101820, alpha: 0.95,
+  });
+
+  // Reihe Frontlader-Waschmaschinen
+  const machineCount = Math.max(2, Math.floor((inner.w - 3) / 3));
+  const machineW = (inner.w - 3) / machineCount - 0.3;
+  const machineH = inner.h - 4.5;
+  const machineY = inner.y + inner.h - 2.4 - machineH;
+  for (let m = 0; m < machineCount; m++) {
+    const mx = inner.x + 1.5 + m * (machineW + 0.3);
+    g.rect(mx, machineY, machineW, machineH).fill({
+      color: 0xfff8f0, alpha: 0.97,
+    });
+    g.rect(mx, machineY, machineW, 0.25).fill({
+      color: 0xc8c4bc, alpha: 0.97,
+    });
+    g.rect(mx, machineY + machineH - 0.18, machineW, 0.18).fill({
+      color: 0x9a9690, alpha: 0.97,
+    });
+    // Bedienpanel oben
+    g.rect(mx + 0.2, machineY + 0.45, machineW - 0.4, 0.55).fill({
+      color: 0x2a2e36, alpha: 0.95,
+    });
+    // Indikator-LEDs (deterministisch je Maschine)
+    const litMachine = ((seed >> (m * 2)) & 1) && lit > 0.4;
+    g.circle(mx + machineW * 0.3, machineY + 0.72, 0.1).fill({
+      color: litMachine ? 0x6af09a : 0x2a3024, alpha: 0.95,
+    });
+    g.circle(mx + machineW * 0.7, machineY + 0.72, 0.1).fill({
+      color: 0xc8302a, alpha: 0.95,
+    });
+    // Großes rundes Bullauge (Hero-Detail)
+    const portCX = mx + machineW / 2;
+    const portCY = machineY + machineH * 0.62;
+    const portR = Math.min(machineW * 0.32, machineH * 0.32);
+    g.circle(portCX, portCY, portR).fill({ color: 0x5a5e66, alpha: 0.95 });
+    g.circle(portCX, portCY, portR - 0.18).fill({
+      color: litMachine ? 0xc8e8ff : 0x1a2028, alpha: 0.95,
+    });
+    // Wirbel-Andeutung (Wäsche im Bullauge)
+    if (litMachine) {
+      g.rect(portCX - portR * 0.5, portCY - portR * 0.2, portR, 0.2).fill({
+        color: 0xffd6a0, alpha: 0.85,
+      });
+      g.rect(portCX - portR * 0.3, portCY + portR * 0.1, portR * 0.6, 0.2).fill({
+        color: 0xffaca0, alpha: 0.7,
+      });
+    }
+    // Reflexion
+    g.circle(portCX - portR * 0.4, portCY - portR * 0.4, portR * 0.18).fill({
+      color: 0xfff8f0, alpha: 0.55,
+    });
+  }
+
+  // Hängende Wäscheleine über den Maschinen
+  if (inner.w > 8) {
+    const lineY = inner.y + 1.5;
+    g.rect(inner.x + 2, lineY, inner.w - 4, 0.05).fill({
+      color: 0x9a9690, alpha: 0.85,
+    });
+    const items = ["#ffd6a0", "#a8c8e0", "#f5c451", "#c4e0a8"];
+    for (let i = 0; i < 4; i++) {
+      const ix = inner.x + 2.5 + i * ((inner.w - 5) / 3);
+      const itemColor = parseInt(items[i]!.slice(1), 16);
+      g.rect(ix - 0.4, lineY + 0.05, 0.8, 1.1).fill({
+        color: itemColor, alpha: 0.95,
+      });
+      g.rect(ix - 0.2, lineY, 0.4, 0.15).fill({
+        color: 0x4a4640, alpha: 0.95,
+      });
+    }
+  }
+
+  // Deckenleuchte (kühles Leuchtstoffröhren-Licht — anders als die meisten
+  // Untergrund-Räume, weil Wäschereien klassisch fluoreszent beleuchtet sind)
+  if (lit > 0.2) {
+    const tubeW = inner.w * 0.55;
+    const tubeX = inner.x + (inner.w - tubeW) / 2;
+    g.rect(tubeX, inner.y + 0.7, tubeW, 0.22).fill({
+      color: 0x6a7a8a, alpha: 0.95,
+    });
+    g.rect(tubeX + 0.2, inner.y + 0.78, tubeW - 0.4, 0.12).fill({
+      color: winColor, alpha: 0.95 * lit,
+    });
+    g.rect(tubeX - 0.4, inner.y + 0.85, tubeW + 0.8, 1).fill({
+      color: winColor, alpha: 0.13 * lit,
+    });
+  }
+}
+
+/**
+ * Speakeasy — backbar mit Flaschenwand, Kupfertheke, samtene Sessel,
+ * goldene Schrift "OPEN" leuchtet. Hero: bottle wall + bar.
+ */
+function drawSpeakeasyInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.7, 1.0);
+
+  // Tiefes weinrotes Backwand-Material
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x2a0e14, alpha: 0.97,
+  });
+  // Vertikale Wand-Paneele (Tudor/Art-Deco-Andeutung)
+  for (let i = 1; i < 5; i++) {
+    g.rect(inner.x + 1 + i * (inner.w - 2) / 5, inner.y + 0.6, 0.08, inner.h - 2.7).fill({
+      color: 0x140608, alpha: 0.85,
+    });
+  }
+  // Boden — dunkler Holzparkett
+  g.rect(inner.x + 1, inner.y + inner.h - 2, inner.w - 2, 1.6).fill({
+    color: 0x1c0e08, alpha: 0.97,
+  });
+
+  // Backbar — die Hero-Flaschenwand. Drei Regalebenen mit Flaschen.
+  const bbX = inner.x + 1.5;
+  const bbY = inner.y + 1.2;
+  const bbW = inner.w - 3;
+  const bbH = inner.h - 5;
+  // Hintergrund (gespiegeltes dunkles Glas)
+  g.rect(bbX, bbY, bbW, bbH).fill({ color: 0x080004, alpha: 0.97 });
+  g.rect(bbX, bbY, bbW, 0.2).fill({ color: 0x4a2018, alpha: 0.85 });
+  g.rect(bbX, bbY + bbH - 0.18, bbW, 0.18).fill({ color: 0x4a2018, alpha: 0.85 });
+
+  // 3 Regalleisten mit Flaschen
+  const shelves = 3;
+  const bottleColors = [0x6a4030, 0x8a5a30, 0x4a3018, 0xc88040, 0xa05828, 0x3a2010];
+  for (let s = 0; s < shelves; s++) {
+    const shelfY = bbY + 0.4 + s * (bbH - 0.8) / shelves;
+    g.rect(bbX + 0.2, shelfY + 1.1, bbW - 0.4, 0.14).fill({
+      color: 0x4a3020, alpha: 0.97,
+    });
+    // Flaschen — viele kleine
+    const bottlesPerShelf = Math.max(6, Math.floor(bbW * 1.2));
+    for (let b = 0; b < bottlesPerShelf; b++) {
+      const bx = bbX + 0.5 + b * (bbW - 1) / bottlesPerShelf;
+      const bColor = bottleColors[((seed >> ((s * 4 + b * 2) % 28)) >>> 0) % bottleColors.length]!;
+      const bH2 = 0.85 + (((seed >> b) & 3) * 0.05);
+      g.rect(bx, shelfY + 1.1 - bH2, 0.28, bH2).fill({
+        color: bColor, alpha: 0.97,
+      });
+      // Flaschen-Glanz
+      g.rect(bx + 0.05, shelfY + 1.1 - bH2 + 0.2, 0.08, bH2 * 0.5).fill({
+        color: lighten(bColor, 0.4), alpha: 0.6,
+      });
+      // Hals
+      g.rect(bx + 0.08, shelfY + 1.1 - bH2 - 0.2, 0.12, 0.2).fill({
+        color: bColor, alpha: 0.97,
+      });
+    }
+    // Backlight hinter den Flaschen (warm gold) — der Magic-Touch
+    if (lit > 0.4) {
+      g.rect(bbX + 0.3, shelfY + 0.9, bbW - 0.6, 0.18).fill({
+        color: winColor, alpha: 0.45 * lit,
+      });
+      g.rect(bbX, shelfY + 0.7, bbW, 0.6).fill({
+        color: winColor, alpha: 0.12 * lit,
+      });
+    }
+  }
+
+  // Theke vor der Wand (Kupfer-Look)
+  const barY = inner.y + inner.h - 3;
+  const barW = inner.w - 2.5;
+  const barX = inner.x + 1.25;
+  g.rect(barX, barY, barW, 0.35).fill({ color: 0xc88a3a, alpha: 0.97 });
+  g.rect(barX, barY, barW, 0.12).fill({ color: 0xffe098, alpha: 0.97 });
+  g.rect(barX, barY + 0.35, barW, 0.6).fill({ color: 0x4a2810, alpha: 0.97 });
+  // Stützen darunter
+  g.rect(barX + 0.4, barY + 0.95, 0.25, 0.7).fill({ color: 0x2a1410, alpha: 0.95 });
+  g.rect(barX + barW - 0.65, barY + 0.95, 0.25, 0.7).fill({
+    color: 0x2a1410, alpha: 0.95,
+  });
+
+  // Drei Cocktailgläser auf der Theke (Glow!)
+  const glassPositions = [0.2, 0.5, 0.8];
+  for (let i = 0; i < glassPositions.length; i++) {
+    const gx = barX + barW * glassPositions[i]!;
+    // Stiel
+    g.rect(gx - 0.04, barY - 0.6, 0.08, 0.7).fill({
+      color: 0xfff5e0, alpha: 0.65,
+    });
+    // Schale (V-Form approximiert via zwei Trapeze)
+    g.rect(gx - 0.32, barY - 0.95, 0.64, 0.18).fill({
+      color: 0xfff5e0, alpha: 0.55,
+    });
+    g.rect(gx - 0.22, barY - 0.78, 0.44, 0.18).fill({
+      color: 0xff9040, alpha: 0.85,
+    });
+    // Olive
+    g.circle(gx + 0.1, barY - 0.78, 0.08).fill({
+      color: 0x4a6020, alpha: 0.95,
+    });
+  }
+
+  // OPEN-Schild — kleines Neon-Style oben rechts in Gold
+  if (lit > 0.5) {
+    const sX = inner.x + inner.w - 4;
+    const sY = inner.y + 1.5;
+    g.rect(sX - 1.6, sY, 1.4, 0.85).fill({
+      color: 0x1a0408, alpha: 0.97,
+    });
+    g.rect(sX - 1.55, sY + 0.05, 1.3, 0.75).stroke({
+      color: 0xf5c451, width: 0.12, alpha: 0.95,
+    });
+    // "OPEN" als 4 kleine Striche
+    for (let i = 0; i < 4; i++) {
+      g.rect(sX - 1.45 + i * 0.32, sY + 0.3, 0.18, 0.3).fill({
+        color: 0xf5c451, alpha: 0.95 * lit,
+      });
+    }
+    // Neonglow
+    g.rect(sX - 2, sY - 0.2, 2.2, 1.3).fill({
+      color: 0xf5c451, alpha: 0.18 * lit,
+    });
+  }
+
+  // Pendelleuchte über der Theke (kupferfarbene Lampe)
+  if (lit > 0.3) {
+    const lpX = inner.x + inner.w * 0.35;
+    g.rect(lpX - 0.05, inner.y + 0.6, 0.1, 1.5).fill({
+      color: 0x1a0410, alpha: 0.95,
+    });
+    g.rect(lpX - 0.55, inner.y + 2.1, 1.1, 0.55).fill({
+      color: 0xc88a3a, alpha: 0.97,
+    });
+    g.rect(lpX - 0.4, inner.y + 2.65, 0.8, 0.15).fill({
+      color: winColor, alpha: 0.95 * lit,
+    });
+    g.rect(lpX - 1.4, inner.y + 2.6, 2.8, 1.5).fill({
+      color: winColor, alpha: 0.20 * lit,
+    });
+  }
+}
+
+/**
+ * Weinkeller — Wein-Regale mit Flaschen liegend (klassisch eingelegt),
+ * Holzfass, Kerzenleuchter. Hero: das X-Pattern der gestapelten Flaschen.
+ */
+function drawWineCellarInterior(
+  g: Graphics,
+  inner: { x: number; y: number; w: number; h: number },
+  winColor: number,
+  seed: number,
+  ctx?: RoomRenderContext,
+) {
+  const lit = computeLitFraction(ctx, 0.6, 0.92);
+
+  // Bogengewölbe-Andeutung — dunkles warmes Rot mit Stein-Hint
+  g.rect(inner.x + 1, inner.y + 0.5, inner.w - 2, inner.h - 2.5).fill({
+    color: 0x261612, alpha: 0.95,
+  });
+  // Stein-Bögen oben (zwei kleine Halbbögen)
+  for (let i = 0; i < 2; i++) {
+    const arcX = inner.x + 2 + i * (inner.w - 4);
+    g.rect(arcX - 1, inner.y + 0.55, 2, 0.5).fill({
+      color: 0x140a08, alpha: 0.85,
+    });
+    g.rect(arcX - 1.6, inner.y + 1.05, 3.2, 0.18).fill({
+      color: 0x3a201a, alpha: 0.85,
+    });
+  }
+  // Boden — Steinplatten
+  g.rect(inner.x + 1, inner.y + inner.h - 2, inner.w - 2, 1.6).fill({
+    color: 0x1a0e08, alpha: 0.97,
+  });
+  for (let s = 0; s < 4; s++) {
+    g.rect(inner.x + 1.5 + s * (inner.w - 3) / 4, inner.y + inner.h - 2, 0.08, 1.6).fill({
+      color: 0x080404, alpha: 0.85,
+    });
+  }
+
+  // Weinregal links — X-Pattern aus Holzfächern, jedes mit einer Flasche
+  const rackY = inner.y + 1.4;
+  const rackH = inner.h - 4.2;
+  const rackW = inner.w * 0.45;
+  const rackX = inner.x + 1.5;
+  // Rahmen
+  g.rect(rackX, rackY, rackW, rackH).fill({ color: 0x4a2818, alpha: 0.97 });
+  g.rect(rackX, rackY, rackW, 0.18).fill({ color: 0x6a3818, alpha: 0.85 });
+  // X-Diamant-Felder im Inneren — drei Reihen
+  const rowCount = 3;
+  const colCount = 4;
+  const cellW = rackW / colCount;
+  const cellH = rackH / rowCount;
+  for (let r = 0; r < rowCount; r++) {
+    for (let c = 0; c < colCount; c++) {
+      const cx = rackX + c * cellW;
+      const cy = rackY + r * cellH;
+      g.rect(cx, cy, cellW, 0.12).fill({ color: 0x140a08, alpha: 0.85 });
+      g.rect(cx, cy, 0.12, cellH).fill({ color: 0x140a08, alpha: 0.85 });
+      // Diagonale Streben (X-Pattern)
+      g.rect(cx + 0.1, cy + 0.1, cellW - 0.2, 0.08).fill({
+        color: 0x6a3818, alpha: 0.65,
+      });
+      // Eingelegte Flasche (liegender Bauch + Hals)
+      const bColor = ((seed >> (r * 4 + c)) & 1) ? 0x4a1018 : 0x2a0608;
+      g.rect(cx + cellW * 0.2, cy + cellH * 0.4, cellW * 0.55, cellH * 0.32).fill({
+        color: bColor, alpha: 0.97,
+      });
+      // Hals der Flasche
+      g.rect(cx + cellW * 0.75, cy + cellH * 0.46, cellW * 0.18, cellH * 0.22).fill({
+        color: bColor, alpha: 0.97,
+      });
+      // Etikett
+      g.rect(cx + cellW * 0.32, cy + cellH * 0.45, cellW * 0.28, cellH * 0.22).fill({
+        color: 0xfff5e0, alpha: 0.85,
+      });
+      g.rect(cx + cellW * 0.36, cy + cellH * 0.5, cellW * 0.2, 0.08).fill({
+        color: 0x2a0608, alpha: 0.85,
+      });
+    }
+  }
+
+  // Holzfass rechts (klassisches Eichenfass, liegend)
+  const barrelX = inner.x + inner.w * 0.66;
+  const barrelY = inner.y + inner.h - 4.5;
+  const barrelW = Math.min(3.6, inner.w * 0.28);
+  const barrelH = 2.2;
+  // Schatten
+  g.rect(barrelX - 0.2, barrelY + barrelH, barrelW + 0.4, 0.3).fill({
+    color: 0x000000, alpha: 0.55,
+  });
+  // Bauch (dunkles Eichenholz)
+  g.rect(barrelX, barrelY + 0.2, barrelW, barrelH - 0.4).fill({
+    color: 0x6a3a20, alpha: 0.97,
+  });
+  g.rect(barrelX, barrelY, barrelW, 0.3).fill({ color: 0x4a2818, alpha: 0.97 });
+  g.rect(barrelX, barrelY + barrelH - 0.3, barrelW, 0.3).fill({
+    color: 0x4a2818, alpha: 0.97,
+  });
+  // Bauch-Wölbung (heller in der Mitte)
+  g.rect(barrelX, barrelY + barrelH * 0.4, barrelW, 0.3).fill({
+    color: 0x8a4a30, alpha: 0.95,
+  });
+  // Eisenbänder
+  g.rect(barrelX, barrelY + 0.3, barrelW, 0.18).fill({ color: 0x2a2018, alpha: 0.97 });
+  g.rect(barrelX, barrelY + barrelH - 0.5, barrelW, 0.18).fill({
+    color: 0x2a2018, alpha: 0.97,
+  });
+  g.rect(barrelX, barrelY + barrelH * 0.5, barrelW, 0.14).fill({
+    color: 0x2a2018, alpha: 0.97,
+  });
+  // Front-Kreis (Fass-Stirn)
+  g.circle(barrelX + barrelW * 0.15, barrelY + barrelH * 0.5, barrelH * 0.4).fill({
+    color: 0x3a1a10, alpha: 0.97,
+  });
+
+  // Kerzenleuchter auf dem Fass — Hero-Lichtpunkt
+  const ckX = barrelX + barrelW * 0.7;
+  const ckY = barrelY - 0.2;
+  g.rect(ckX - 0.25, ckY + 0.5, 0.5, 0.18).fill({ color: 0xc88a3a, alpha: 0.97 });
+  g.rect(ckX - 0.06, ckY - 0.3, 0.12, 0.85).fill({ color: 0xfff8d0, alpha: 0.95 });
+  // Flamme
+  if (lit > 0.4) {
+    g.rect(ckX - 0.05, ckY - 0.55, 0.1, 0.3).fill({
+      color: 0xff9040, alpha: 0.95,
+    });
+    g.circle(ckX, ckY - 0.4, 0.6).fill({
+      color: 0xff9040, alpha: 0.18 * lit,
+    });
+    g.circle(ckX, ckY - 0.4, 0.18).fill({
+      color: 0xfff5c0, alpha: 0.95 * lit,
+    });
+  }
+}
+// ═══════════════════════════════════════════════════════════════════════════
+// END UNTERGRUND-MOTIVE
+// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Stack-Density mode — render a room as a flat colored bar plus a 1px

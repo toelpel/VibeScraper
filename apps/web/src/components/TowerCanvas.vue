@@ -189,7 +189,11 @@ onMounted(async () => {
           scene?.floatTextWorld(wx, wy, "Verschoben", 0xf5c451);
         } else {
           const econ = ROOM_ECONOMY[kind];
-          scene?.floatTextWorld(wx, wy, `−$${spec.cost.toLocaleString("en-US")}`, 0xff9a6a);
+          // Echte Ausgabekosten anzeigen — inkl. Tech-Discounts und Aushub-
+          // Surcharge (Untergrund). `build.effectiveCost(kind, floor)` rechnet
+          // beides ein und matcht damit, was tatsächlich von game.cash abging.
+          const paid = build.effectiveCost(kind, floor);
+          scene?.floatTextWorld(wx, wy, `−$${paid.toLocaleString("en-US")}`, 0xff9a6a);
           if (econ.rent > 0) {
             setTimeout(() => {
               scene?.floatTextWorld(wx, wy, `+$${econ.rent}/min`, 0x9de6a8);
@@ -201,7 +205,10 @@ onMounted(async () => {
     },
     onDemolish: (floor, x) => {
       const room = roomAtCell(floor, x);
-      const refund = room ? Math.round(ROOM_SPECS[room.kind].cost * DEMOLITION_REFUND_RATIO) : 0;
+      // Echter Refund spiegelt auch Aushub + Tech-Discounts — siehe build store.
+      const refund = room
+        ? Math.round(build.effectiveCost(room.kind, room.floor) * DEMOLITION_REFUND_RATIO)
+        : 0;
       const ok = build.demolishAt(floor, x);
       if (ok) {
         ui.selectRoom(null);

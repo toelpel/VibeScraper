@@ -109,6 +109,14 @@ export interface SkyAmbienceLayer {
     dayPhase: number;
     season: Season;
     paused?: boolean;
+    /**
+     * Camera offset relative to the scene's neutral position (camera.x at
+     * scene start). Used for horizontal parallax — without this the layer
+     * "slides against" the city skylines as the player pans the camera.
+     */
+    cameraDx?: number;
+    /** Vertical camera delta (camera.y - horizonScreenY). */
+    cameraDy?: number;
   }) => void;
   destroy: () => void;
 }
@@ -175,14 +183,36 @@ function hslToColor(h: number, s: number, l: number): number {
 
 // ─── Factory ───────────────────────────────────────────────────────────────
 
+/**
+ * Parallax tiers. The skylines use 8% / 18% / 32% (far/mid/near) — we slot in
+ * between, biased toward the far end since most of these effects are high in
+ * the sky and far from the player tower. Drones live closer to the camera so
+ * they get a stronger parallax to read as foreground rather than distant dots.
+ */
+const FAR_PARALLAX_X = 0.06;
+const FAR_PARALLAX_Y = 0.92;
+const NEAR_PARALLAX_X = 0.22;
+const NEAR_PARALLAX_Y = 0.96;
+
 export function createSkyAmbience(): SkyAmbienceLayer {
   const container = new Container();
-  // Lower layer: birds + shooting-star trails get drawn on this; aurora too.
+  // Two depth tiers, each with a regular + additive Graphics. The far tier
+  // hosts everything that reads as "high in the sky" (planes, UFOs, shooting
+  // stars, aurora, balloons, birds). The near tier hosts drones, which
+  // read as foreground machinery rather than distant dots. Each tier gets
+  // its own parallax x/y in the host so panning the camera doesn't make the
+  // ambient layer slide against the city skylines.
+  const farSky = new Container();
+  const nearSky = new Container();
   const gfxLow = new Graphics();
-  // Higher layer (additive): UFO rim, plane lights, aurora glow ribbons.
   const gfxGlow = new Graphics();
   gfxGlow.blendMode = "add";
-  container.addChild(gfxLow, gfxGlow);
+  const gfxNearLow = new Graphics();
+  const gfxNearGlow = new Graphics();
+  gfxNearGlow.blendMode = "add";
+  farSky.addChild(gfxLow, gfxGlow);
+  nearSky.addChild(gfxNearLow, gfxNearGlow);
+  container.addChild(farSky, nearSky);
 
   // Singleton trackers (we keep at most one of each on-screen at a time).
   let plane: Plane | null = null;
@@ -333,6 +363,8 @@ export function createSkyAmbience(): SkyAmbienceLayer {
     dayPhase: number;
     season: Season;
     paused?: boolean;
+    cameraDx?: number;
+    cameraDy?: number;
   }) {
     const dt = params.paused === true ? 0 : Math.min(params.deltaMs, 100);
     const w = params.viewportW;
@@ -404,9 +436,23 @@ export function createSkyAmbience(): SkyAmbienceLayer {
       }
     }
 
+    // ─── Parallax: shift each tier proportional to how the camera moved
+    //     since scene-start. Mirrors the skyline parallax in game-scene.ts
+    //     so a panning camera doesn't make ambient effects slide against
+    //     the city silhouettes. Zoom is reflected because camera.x/y
+    //     shift to keep the focus point stable during zoom.
+    const cdx = params.cameraDx ?? 0;
+    const cdy = params.cameraDy ?? 0;
+    farSky.x = cdx * FAR_PARALLAX_X;
+    farSky.y = cdy * FAR_PARALLAX_Y;
+    nearSky.x = cdx * NEAR_PARALLAX_X;
+    nearSky.y = cdy * NEAR_PARALLAX_Y;
+
     // ─── Render ─────────────────────────────────────────────────────────
     gfxLow.clear();
     gfxGlow.clear();
+    gfxNearLow.clear();
+    gfxNearGlow.clear();
 
     // ─── Aurora (drawn first — sits behind everything else in this layer) ──
     if (aurora) {
@@ -575,8 +621,9 @@ export function createSkyAmbience(): SkyAmbienceLayer {
       } else {
         const dx = drone.x;
         const dy = drone.y;
-        // Body: small dark X with 4 rotor dots.
-        gfxLow
+        // Drones render into the NEAR tier so they parallax stronger and
+        // read as foreground machinery rather than distant sky dots.
+        gfxNearLow
           .moveTo(dx - 4, dy - 2)
           .lineTo(dx + 4, dy + 2)
           .moveTo(dx - 4, dy + 2)
@@ -584,14 +631,14 @@ export function createSkyAmbience(): SkyAmbienceLayer {
           .stroke({ color: 0x111118, width: 1.2, alpha: 0.85 });
         // Rotor dots (faint blur via two stacked circles).
         for (const dxn of [-4, 4]) for (const dyn of [-2, 2]) {
-          gfxLow.circle(dx + dxn, dy + dyn, 1.6).fill({ color: 0x222230, alpha: 0.65 });
-          gfxLow.circle(dx + dxn, dy + dyn, 2.6).fill({ color: 0x000000, alpha: 0.10 });
+          gfxNearLow.circle(dx + dxn, dy + dyn, 1.6).fill({ color: 0x222230, alpha: 0.65 });
+          gfxNearLow.circle(dx + dxn, dy + dyn, 2.6).fill({ color: 0x000000, alpha: 0.10 });
         }
         // Blinking red status light (~1.5 Hz).
         const blink = (Math.sin(drone.blinkPhase * 0.0095) + 1) * 0.5;
         if (blink > 0.85) {
-          gfxGlow.circle(dx, dy, 2.4).fill({ color: 0xff5050, alpha: 0.55 });
-          gfxGlow.circle(dx, dy, 1.0).fill({ color: 0xff8080, alpha: 0.95 });
+          gfxNearGlow.circle(dx, dy, 2.4).fill({ color: 0xff5050, alpha: 0.55 });
+          gfxNearGlow.circle(dx, dy, 1.0).fill({ color: 0xff8080, alpha: 0.95 });
         }
       }
     }

@@ -202,6 +202,19 @@ function migrateV5ToV6(data: GameState): GameState {
 }
 
 /**
+ * Migration v6 → v7: introduces the underground domain (negative floor
+ * indices, 7 new underground-only room kinds: parking, storage,
+ * boiler-room, workshop, laundry, speakeasy, wine-cellar). Pure additive
+ * change — old saves have no underground rooms, so nothing to backfill.
+ * The version bump exists so a v6 client that doesn't know about the new
+ * RoomKind enum values doesn't silently mis-parse a v7 save with rooms
+ * placed at floor=-1.
+ */
+function migrateV6ToV7(data: GameState): GameState {
+  return { ...data, schemaVersion: 7 };
+}
+
+/**
  * Parse a raw unknown value into a validated GameState, running migrations
  * forward as schemas evolve.
  */
@@ -230,6 +243,9 @@ export function loadGameState(raw: unknown): GameState {
   }
   if (data.schemaVersion < 6) {
     data = migrateV5ToV6(data);
+  }
+  if (data.schemaVersion < 7) {
+    data = migrateV6ToV7(data);
   }
   return data;
 }

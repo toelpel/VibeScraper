@@ -1,8 +1,11 @@
 import {
   DEMOLITION_REFUND_RATIO,
+  MIN_FLOOR,
   ROOM_SPECS,
   computeTechModifiers,
   costMulFor,
+  excavationMultiplier,
+  isLegalFloor,
   isRoomUnlocked,
   type PlacedRoom,
   type RoomKind,
@@ -31,10 +34,18 @@ export const useBuildStore = defineStore("build", () => {
     selected.value ? ROOM_SPECS[selected.value] : null,
   );
 
-  /** Effective build cost for the given kind, after tech-tree discounts. */
-  function effectiveCost(kind: RoomKind): number {
+  /**
+   * Effective build cost for the given kind, after tech-tree discounts and
+   * — when {@link floor} is provided and below ground — the excavation
+   * surcharge. The surcharge applies *after* the tech discount, so a player
+   * who has researched cheaper underground building still benefits when
+   * placing on -3.
+   */
+  function effectiveCost(kind: RoomKind, floor?: number): number {
     const mods = computeTechModifiers(game.state.unlockedNodes ?? []);
-    return Math.round(ROOM_SPECS[kind].cost * costMulFor(mods, kind));
+    const baseCost = ROOM_SPECS[kind].cost * costMulFor(mods, kind);
+    const dig = floor !== undefined ? excavationMultiplier(floor) : 1;
+    return Math.round(baseCost * dig);
   }
 
   function select(kind: RoomKind | null) {
@@ -59,10 +70,10 @@ export const useBuildStore = defineStore("build", () => {
     hoverX.value = x;
   }
 
-  function canAfford(): boolean {
+  function canAfford(floor?: number): boolean {
     if (movingId.value) return true;
     if (!selected.value) return false;
-    return game.state.cash >= effectiveCost(selected.value);
+    return game.state.cash >= effectiveCost(selected.value, floor);
   }
 
   function isUnlocked(): boolean {
@@ -72,6 +83,28 @@ export const useBuildStore = defineStore("build", () => {
     if (movingId.value) return true;
     if (!selected.value) return false;
     return isRoomUnlocked(game.state.unlockedNodes ?? [], selected.value);
+  }
+
+  /**
+   * Floor is legal for the currently selected room kind, including:
+   *   - {@link MIN_FLOOR} … infinity range,
+   *   - `requiresUnderground` (must be < 0),
+   *   - `forbidsUnderground` (must be ≥ 0),
+   *   - `singleton` (only one instance allowed in the tower).
+   */
+  function isLegalPlacement(floor: number): boolean {
+    if (!selected.value) return false;
+    if (floor < MIN_FLOOR) return false;
+    if (!isLegalFloor(selected.value, floor)) return false;
+    const spec = ROOM_SPECS[selected.value];
+    if (spec.singleton && !movingId.value) {
+      // Singleton check skips the source room when relocating (so moving the
+      // existing boiler-room one cell to the side is allowed).
+      for (const r of game.state.rooms) {
+        if (r.kind === selected.value) return false;
+      }
+    }
+    return true;
   }
 
   function collides(floor: number, x: number): boolean {
@@ -92,8 +125,9 @@ export const useBuildStore = defineStore("build", () => {
 
   function place(floor: number, x: number): boolean {
     if (!selected.value || !selectedSpec.value) return false;
-    if (!canAfford()) return false;
+    if (!canAfford(floor)) return false;
     if (!isUnlocked()) return false;
+    if (!isLegalPlacement(floor)) return false;
     if (collides(floor, x)) return false;
     if (movingId.value) {
       const id = movingId.value;
@@ -105,7 +139,7 @@ export const useBuildStore = defineStore("build", () => {
       return ok;
     }
     game.placeRoom(selected.value, floor, x);
-    game.spend(effectiveCost(selected.value));
+    game.spend(effectiveCost(selected.value, floor));
     return true;
   }
 
@@ -126,7 +160,9 @@ export const useBuildStore = defineStore("build", () => {
     if (!room) return false;
     if (room.id === "lobby-0") return false;
     game.removeRoom(room.id);
-    game.credit(Math.round(effectiveCost(room.kind) * DEMOLITION_REFUND_RATIO));
+    // Refund spiegelt auch die Aushubkosten — wer eine Tiefgarage auf -3 baut
+    // und wieder abreisst, bekommt 75% von 1.75× zurück (nicht nur 75% Basis).
+    game.credit(Math.round(effectiveCost(room.kind, room.floor) * DEMOLITION_REFUND_RATIO));
     return true;
   }
 
@@ -157,6 +193,7 @@ export const useBuildStore = defineStore("build", () => {
     setHover,
     canAfford,
     isUnlocked,
+    isLegalPlacement,
     collides,
     place,
     demolishAt,

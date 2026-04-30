@@ -51,6 +51,16 @@ const KIND_ORDER: RoomKind[] = [
   "party-hall",
   "metro",
   "cathedral",
+  // Untergrund — gruppiert ans Ende, damit der Showroom sie als eigenen Block
+  // zeigt. Render-Floor bleibt 0; das `isUnderground`-Flag wird im Showroom-
+  // Pfad nicht gesetzt, daher rendern sie hell wie alle anderen Mockups.
+  "parking",
+  "storage",
+  "boiler-room",
+  "workshop",
+  "laundry",
+  "speakeasy",
+  "wine-cellar",
 ];
 
 export interface ShowroomState {
@@ -299,14 +309,18 @@ export async function createShowroomScene(opts: ShowroomSceneOptions): Promise<S
   }
 
   function renderAll(state: ShowroomState) {
-    const ctx = {
-      dayPhase: state.dayPhase,
-      occupancy: state.occupancy,
-      elapsed: 0, // frozen — keeps screenshots stable
-    };
-
     for (const cell of cells) {
       const room = makeRoom(cell.kind, cell.variantIndex);
+      // Untergrund-Räume rendern auch im Showroom mit Untergrund-Beleuchtung,
+      // damit sich Speakeasy-Glow + Boiler-Glut + Backbar-Backlight richtig
+      // zeigen (sonst wirken sie tagsüber-ausgeblichen).
+      const spec = ROOM_SPECS[cell.kind];
+      const ctx = {
+        dayPhase: state.dayPhase,
+        occupancy: state.occupancy,
+        elapsed: 0, // frozen — keeps screenshots stable
+        isUnderground: spec.requiresUnderground === true,
+      };
       if (cell.usesSprites && cell.spriteRenderer) {
         cell.spriteRenderer.upsertRoom(room, ctx);
         cell.spriteRenderer.retain(new Set([cell.roomId]));

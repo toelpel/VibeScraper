@@ -202,6 +202,21 @@ function crowdingDelta(person: Person, persons: Person[], rooms: PlacedRoom[]): 
   return clamp(-(sameFloor - 4) * 2, -10, 0);
 }
 
+/**
+ * Tiefgaragen-Bonus: +2 Happiness pro Parking-Room im Tower, gecappt bei +6
+ * (3 Garagen). Greift nur für Bewohner und Mitarbeitende, deren Heimat- oder
+ * Arbeitsraum oberirdisch liegt — Gäste (Hotel) profitieren ebenfalls. Ist
+ * der Tower ohne Tiefgarage, gibt's keinen Malus, nur kein Bonus.
+ */
+function parkingHappinessDelta(person: Person, rooms: PlacedRoom[]): number {
+  let parkingCount = 0;
+  for (const r of rooms) if (r.kind === "parking") parkingCount++;
+  if (parkingCount === 0) return 0;
+  // Wirkt für alle, die einen Bezug zum Tower haben.
+  if (!person.homeRoomId && !person.workRoomId) return 0;
+  return Math.min(6, parkingCount * 2);
+}
+
 /** Vibe match: +12 / -10 / 0 based on archetype affinity vs current tower vibe. */
 function vibeDelta(person: Person, towerVibe: Vibe): { delta: number; matched: boolean | null } {
   if (towerVibe === "neutral") return { delta: 0, matched: null };
@@ -300,6 +315,13 @@ export function computeHappiness(
     reasons.push(`Wunsch erfüllt: ${wishLabel(person.wish)}`);
   }
 
+  // 8b) Tiefgaragen-Komfort
+  const parkingDelta = parkingHappinessDelta(person, state.rooms);
+  if (parkingDelta > 0) {
+    score += parkingDelta;
+    reasons.push(`Tiefgarage im Tower (+${parkingDelta})`);
+  }
+
   // 9) Worklessness — a resident with no job in the tower drifts unhappy.
   // Exempts retirees (Rentner:in *enjoy* not having a job) and anyone whose
   // archetype is creatively coded as not employment-driven. Without this
@@ -366,7 +388,8 @@ export type HappinessFactorKind =
   | "friend"
   | "tech"
   | "wish"
-  | "workless";
+  | "workless"
+  | "parking";
 
 export interface HappinessFactor {
   kind: HappinessFactorKind;
@@ -506,6 +529,19 @@ export function computeHappinessReport(
       delta: techDelta,
       detail:
         techDelta > 0 ? "Forschung wirkt" : "Keine wirksame Forschung",
+    });
+  }
+
+  // 7c) Tiefgarage
+  const parkingDelta2 = parkingHappinessDelta(person, state.rooms);
+  if (parkingDelta2 > 0) {
+    score += parkingDelta2;
+    const count = state.rooms.filter((r) => r.kind === "parking").length;
+    factors.push({
+      kind: "parking",
+      label: "Tiefgarage",
+      delta: parkingDelta2,
+      detail: `${count}× im Tower`,
     });
   }
 

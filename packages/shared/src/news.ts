@@ -118,6 +118,42 @@ const TEMPLATES: Record<RoomKind, string[]> = {
     "Galerie: {tenant} kauft das umstrittene Hauptwerk.",
     "Galerie: Kuratoren-Talk um {time} füllt den Raum.",
   ],
+  // ── Untergrund ────────────────────────────────────────────────────
+  parking: [
+    "Tiefgarage: Stellplatz {floor} frei geworden — Pendler atmen auf.",
+    "Tiefgarage: {tenant} parkt rückwärts ein, Spiegel überlebt.",
+    "Tiefgarage: Lichtsensor an Säule B blinkt, niemand weiss warum.",
+  ],
+  storage: [
+    "Lager: Palette mit Karton-Etiketten kommt um {time} an.",
+    "Lager: {tenant} sortiert Inventar nach Farbe — Trello dankt.",
+    "Lager: Hubwagen-Reifen platt, Werkstatt benachrichtigt.",
+  ],
+  "boiler-room": [
+    "Heizungsraum: Druckmesser im grünen Bereich — alles ruhig.",
+    "Heizungsraum: Service-Tech wechselt Filter um {time}.",
+  ],
+  workshop: [
+    "Werkstatt: {tenant} repariert Aufzugs-Riemen vor der Frühschicht.",
+    "Werkstatt: Funkenflug um {time}, Sicherheit gibt Entwarnung.",
+    "Werkstatt: Neuer 3D-Drucker geliefert — Floor {floor} feiert.",
+  ],
+  laundry: [
+    "Wäscherei: Berg an Hotel-Bettwäsche um {time} bewältigt.",
+    "Wäscherei: {tenant} findet Stammgast-Socke nach drei Tagen.",
+    "Wäscherei: Trockner #4 brummt verdächtig — Werkstatt informiert.",
+  ],
+  speakeasy: [
+    "Speakeasy: Live-Jazz um {time} — Anmeldung nur über Passwort.",
+    "Speakeasy: {tenant} ordert den 'House Manhattan' und bleibt bis Mitternacht.",
+    "Speakeasy: Geheime Bar erwischt heute den passenden Vibe.",
+    "Speakeasy: {tenant} ({archetype}) sitzt mit Notizbuch in der Ecke.",
+  ],
+  "wine-cellar": [
+    "Weinkeller: Anlieferung von 1979er Burgunder um {time}.",
+    "Weinkeller: {tenant} testet Pairing für das Restaurant.",
+    "Weinkeller: Temperatur-Log meldet stabile 14°C.",
+  ],
 };
 
 function seeded(text: string, seed: number): string {

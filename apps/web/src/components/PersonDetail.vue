@@ -50,6 +50,10 @@ const ROOM_LABEL: Record<RoomKind, string> = {
   cafe: "Café", library: "Bibliothek", clinic: "Klinik",
   "rooftop-bar": "Rooftop-Bar", "yoga-studio": "Yoga-Studio",
   "podcast-studio": "Podcast-Studio", "art-gallery": "Art-Galerie",
+  // Untergrund
+  parking: "Tiefgarage", storage: "Lager-UG", "boiler-room": "Heizungsraum",
+  workshop: "Werkstatt", laundry: "Wäscherei", speakeasy: "Speakeasy",
+  "wine-cellar": "Weinkeller",
 };
 
 const happinessLabel = computed(() => {
@@ -73,6 +77,7 @@ const FACTOR_ICON: Record<HappinessFactor["kind"], string> = {
   tech: "🔬",
   wish: "🌟",
   workless: "💼",
+  parking: "🅿",
 };
 
 const happinessReport = computed(() => {

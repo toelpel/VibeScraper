@@ -419,6 +419,14 @@ const PROFESSION_COLOR: Record<RoomKind, number> = {
   "yoga-studio": 0xc4e0a8,
   "podcast-studio": 0xa8a0e8,
   "art-gallery": 0xffe0a8,
+  // Untergrund — warme Bernstein-/Kupfer-Töne
+  parking: 0xc8a878,
+  storage: 0xb89868,
+  "boiler-room": 0xff8c50,
+  workshop: 0xd8a868,
+  laundry: 0xa8c8e0,
+  speakeasy: 0xff7878,
+  "wine-cellar": 0xc88060,
 };
 
 /** Activities → preferred destination room kinds (preference-rough order). */

@@ -49,6 +49,14 @@ const CATEGORY_OF: Record<RoomKind, CategoryKey> = {
   "yoga-studio": "wellness",
   "podcast-studio": "work",
   "art-gallery": "leisure",
+  // Untergrund — Mappings nach dem stärksten Charakter (siehe ROOM_CATEGORY in shared).
+  parking: "transport",
+  storage: "service",
+  "boiler-room": "service",
+  workshop: "service",
+  laundry: "service",
+  speakeasy: "leisure",
+  "wine-cellar": "leisure",
 };
 
 const CATEGORY_COLOR: Record<CategoryKey, string> = {
