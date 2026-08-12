@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  spessasynth_core: 4.2.13
+  spessasynth_core: 4.3.17
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
 
 importers:
@@ -86,8 +86,8 @@ importers:
         specifier: ^8.5.1
         version: 8.18.1
       spessasynth_lib:
-        specifier: ^4.2.15
-        version: 4.2.15
+        specifier: ^4.3.13
+        version: 4.3.13
       vue:
         specifier: ^3.5.11
         version: 3.5.33(typescript@5.9.3)
@@ -1330,12 +1330,11 @@ packages:
     resolution: {integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==}
     engines: {node: '>=0.10.0'}
 
-  spessasynth_core@4.2.13:
-    resolution: {integrity: sha512-IB3K1MZBsvgufvjuaB0FT71+btQfwBsNJt0iQFGG/iaprlRbKkgQ5IYvZ9+y9vsKLgJryOlt/mtlGomt0hRSjQ==}
-    deprecated: Versions below 4.3.0 are no longer supported.
+  spessasynth_core@4.3.17:
+    resolution: {integrity: sha512-izy6QR9TX7ZFOlMQzDMSLn3cYTYyXvIUGRaLrKYTMJPCiYnaJ3+3IdPaBiClR97Y4/89oEAdbMPUXpaqXCDjaw==}
 
-  spessasynth_lib@4.2.15:
-    resolution: {integrity: sha512-3QEOkzws6J/z/hkYS4jTO9uxM99NwoPH1J/L61+DAAxoedeBZopY3M5Ebql/r+4DOy1rcULnQYExucEjVp0C8w==}
+  spessasynth_lib@4.3.13:
+    resolution: {integrity: sha512-lDf6ImzgNvJKhRjem0ehS7lhYag/fe5UzCJutp76j2EvfpRTiYCS5xBkXOwx16YWVNuLNjPh21zWqmusKiXL8A==}
 
   split2@4.2.0:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
@@ -1347,6 +1346,9 @@ packages:
   statuses@2.0.2:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
+
+  stb-vorbis@0.0.6:
+    resolution: {integrity: sha512-CyvjJEGROIdnuZknwFvdOfMIO1ssUxO2OawsXCR3IlbJ8z2IMBjDe8FDxFJqBfLgf1ZOdqvoHAYx3Xk8q9rbbg==}
 
   std-env@3.10.0:
     resolution: {integrity: sha512-5GS12FdOZNliM5mAOxFRg7Ir0pWz8MdpYm6AY6VPkGpbA7ZzmbzNcBJQ0GPvvyWgcY7QAhCgf9Uy89I03faLkg==}
@@ -2523,17 +2525,21 @@ snapshots:
 
   source-map@0.6.1: {}
 
-  spessasynth_core@4.2.13: {}
-
-  spessasynth_lib@4.2.15:
+  spessasynth_core@4.3.17:
     dependencies:
-      spessasynth_core: 4.2.13
+      stb-vorbis: 0.0.6
+
+  spessasynth_lib@4.3.13:
+    dependencies:
+      spessasynth_core: 4.3.17
 
   split2@4.2.0: {}
 
   stackback@0.0.2: {}
 
   statuses@2.0.2: {}
+
+  stb-vorbis@0.0.6: {}
 
   std-env@3.10.0: {}
 
