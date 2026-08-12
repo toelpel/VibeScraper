@@ -1,5 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import fp from "fastify-plugin/plugin.js";
+// Paket-Wurzel, nicht "fastify-plugin/plugin.js": fastify-plugin 6 hat den
+// Subpfad entfernt. Der alte Import ueberlebt Typecheck UND Build und faellt
+// erst beim Start der API als ERR_MODULE_NOT_FOUND auf.
+import fp from "fastify-plugin";
 
 declare module "fastify" {
   interface FastifyRequest {
