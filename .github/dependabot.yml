@@ -1,0 +1,76 @@
+version: 2
+
+# Wichtig für pnpm-Workspaces: Das einzige Lockfile (pnpm-lock.yaml) liegt im
+# Repo-Root. Wird Dependabot pro App-Verzeichnis konfiguriert (/apps/web usw.),
+# sieht es die Manifeste, aber nicht das Root-Lockfile — es entstehen PRs, die
+# nur package.json anfassen und in CI an `pnpm install --frozen-lockfile`
+# sterben (ERR_PNPM_OUTDATED_LOCKFILE). Deshalb: directory "/" als Workspace-
+# Wurzel, damit Manifest und Lockfile gemeinsam aktualisiert werden.
+
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 5
+    versioning-strategy: increase
+    commit-message:
+      prefix: chore
+      prefix-development: chore
+      include: scope
+    labels:
+      - dependencies
+
+    groups:
+      # Dev-/Build-Toolchain zusammen — vite, vitest und esbuild hängen über
+      # Peer-Ranges aneinander und lassen sich einzeln kaum sauber mergen.
+      build-toolchain:
+        applies-to: version-updates
+        patterns:
+          - vite
+          - vitest
+          - "@vitejs/*"
+          - "@vitest/*"
+          - esbuild
+          - typescript
+          - vue-tsc
+        update-types:
+          - minor
+          - patch
+
+      # Alles Übrige gebündelt, damit nicht pro Paket ein PR aufmacht.
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+
+      # Security-Fixes ebenfalls in EINEN PR — verhindert den Fall, dass zwei
+      # PRs dieselbe package.json anfassen und sich gegenseitig blockieren.
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+    ignore:
+      # Peer von spessasynth_lib, das seinen Range als "latest" deklariert.
+      # Der Core ist in package.json via pnpm.overrides gepinnt; ein Bump hier
+      # bricht den Web-Build (DEFAULT_MASTER_PARAMETERS entfällt ab 4.3.x).
+      - dependency-name: spessasynth_core
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    labels:
+      - dependencies
+      - github-actions
+    groups:
+      actions:
+        patterns:
+          - "*"
