@@ -30,6 +30,12 @@ export async function buildServer() {
   await app.register(sensible);
   await app.register(cors, {
     origin: config.NODE_ENV === "production" ? false : true,
+    // Explizit, nicht auf den Default verlassen: @fastify/cors 11 hat den
+    // Default von GET,HEAD,PUT,PATCH,POST,DELETE auf GET,HEAD,POST verengt.
+    // Ohne diese Zeile lehnt der Browser die Preflights fuer
+    // `PUT /api/saves/:id` und `DELETE /api/saves/:id` ab — still, und erst
+    // dann, wenn Web und API auf getrennten Origins laufen.
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
     allowedHeaders: ["Content-Type", "X-Player-Id", "If-Match"],
     exposedHeaders: ["ETag"],
   });
