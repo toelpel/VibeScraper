@@ -8,7 +8,9 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
+    "test:db:up": "docker run --rm -d --name vibescraper-test-db -p 55433:5432 -e POSTGRES_USER=vibescraper -e POSTGRES_PASSWORD=vibescraper -e POSTGRES_DB=vibescraper_test postgres:16-alpine",
+    "test:db:down": "docker rm -f vibescraper-test-db",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts"
   },
