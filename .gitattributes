@@ -1,0 +1,24 @@
+# Normalise line endings in the repository to LF. Windows checkouts still get
+# CRLF in the working tree for ordinary source files (core.autocrlf), which is
+# fine — but a few files must arrive byte-identical.
+
+* text=auto eol=lf
+
+# Vendored/minified bundles are compared byte-for-byte against the copy inside
+# node_modules (see apps/web/scripts/sync-worklet.mjs). If Git rewrites their
+# line endings on checkout, the comparison always fails, the sync step rewrites
+# the file, and every single build leaves a dirty working tree.
+*.min.js -text
+
+# Binary assets — never touch these.
+*.png  binary
+*.jpg  binary
+*.webp binary
+*.ico  binary
+*.sf3  binary
+*.mid  binary
+*.woff  binary
+*.woff2 binary
+
+# Lockfiles: keep the diff readable, never merge them by hand.
+pnpm-lock.yaml -diff linguist-generated=true

@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "dev": "node scripts/sync-worklet.mjs && vite",
+    "build": "node scripts/sync-worklet.mjs && vue-tsc --noEmit && vite build",
+    "sync:worklet": "node scripts/sync-worklet.mjs",
     "preview": "vite preview --port 4173",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run --passWithNoTests"
@@ -15,7 +16,7 @@
     "midi-writer-js": "^3.2.1",
     "pinia": "^2.2.4",
     "pixi.js": "^8.5.1",
-    "spessasynth_lib": "^4.2.15",
+    "spessasynth_lib": "^4.3.13",
     "vue": "^3.5.11"
   },
   "devDependencies": {
