@@ -10,7 +10,7 @@ A modern browser-based homage to Yoot Saito's **SimTower** (1994). Faithful to t
 - **Frontend (`apps/web`):** Vue 3 + TypeScript + Vite + **Pixi.js v8** (WebGL 2D). Pinia for state. Vue handles UI chrome (menus, HUD, modals); Pixi handles the tower canvas.
 - **Backend (`apps/api`):** Fastify + TypeScript. Drizzle ORM. Postgres 16.
 - **Shared (`packages/shared`):** Domain types and pure logic usable on both sides (e.g. save-game schema, economy formulas).
-- **Tests:** Vitest.
+- **Tests:** Vitest. 107 unit tests in `packages/shared`, 42 API integration tests in `apps/api` (real Fastify + real Postgres).
 - **Runtime:** Node.js 22+.
 - **Prod:** Docker Compose, multi-stage builds. Dev: native node + Postgres-in-Docker.
 
@@ -46,6 +46,51 @@ docker/     Dockerfiles
 - Save-game JSON is the authoritative state. Schema lives in `packages/shared`.
 - Versioned: every save carries `schemaVersion`. Migrations in `packages/shared/migrations`.
 
+### Tests
+Two suites, both Vitest, both run by `pnpm -r run test`:
+
+- **`packages/shared/src/__tests__/`** — 107 unit tests over the pure domain
+  logic (save migrations, economy, elevator routing, tech-tree DAG, calendar,
+  room rules). No I/O, no fixtures. `packages/shared` runs **without**
+  `--passWithNoTests`, so a deleted suite turns CI red instead of green.
+- **`apps/api/src/__tests__/`** — 42 integration tests that drive the real
+  Fastify app against real Postgres via `app.inject()`. Covers saves CRUD,
+  ETag/`If-Match` conflicts, cross-player isolation, the recovery-code flow,
+  CORS preflights and the rate limiter.
+
+Run the API suite locally:
+```bash
+pnpm --filter @vibescraper/api test:db:up    # throwaway Postgres on :55433
+pnpm --filter @vibescraper/api test
+pnpm --filter @vibescraper/api test:db:down
+```
+The suite picks its database itself (`:5432` under `CI`, `:55433` locally) and
+reads **only** `TEST_DATABASE_URL` as an override — never `DATABASE_URL`,
+because it `TRUNCATE`s tables and must never touch a dev database.
+
+**Why the API suite exists:** three defects reached or nearly reached `main`
+that typecheck and build both waved through — a removed module subpath that
+only crashed at boot, `@fastify/cors` narrowing its default methods so PUT and
+DELETE preflights would fail, and a rate limiter answering 500 instead of 429.
+Static checks cannot see any of those. When touching the API, add a test at
+that layer rather than trusting a green build.
+
+Both `tsconfig.build.json` files exclude `src/__tests__/**` from emit — tests
+must not land in `dist/` or the prod image. The typecheck still covers them.
+
+### Dependencies
+- `pnpm.overrides` in the root `package.json` carries a `//pnpm-overrides`
+  sibling documenting **why** each pin exists and **when** it may go. Keep that
+  in sync — an undocumented override is indistinguishable from a mistake.
+- `spessasynth_lib` declares its peer as `"latest"`. The `spessasynth_core` pin
+  must therefore move **together with** the lib version, never alone.
+- `apps/web/public/spessasynth_processor.min.js` is copied from the installed
+  package by `scripts/sync-worklet.mjs`, wired into `dev` and `build`. Never
+  hand-edit it; it drifted silently once already.
+- Dependabot config lives in `.github/dependabot.yml` and uses
+  `directory: "/"` — the workspace root. Anything narrower misses the root
+  `pnpm-lock.yaml` and produces PRs that cannot pass `--frozen-lockfile`.
+
 ## Local Dev
 
 ```bash
@@ -57,6 +102,20 @@ Reset the dev DB to a clean slate:
 ```bash
 pnpm db:reset  # destroys the dev volume; next API boot re-applies migrations
 ```
+
+Run everything CI runs, in CI's order:
+```bash
+pnpm --filter @vibescraper/shared build   # the other packages typecheck against dist/
+pnpm -r run typecheck
+pnpm --filter @vibescraper/api test:db:up # the API suite needs a database
+pnpm -r run test
+pnpm -r run build
+```
+
+`drizzle-kit generate` diffs the schema against the snapshot chain in
+`apps/api/src/db/migrations/meta/`. **Every** migration needs its snapshot —
+a hand-written `.sql` without one breaks the chain, and the next `generate`
+then emits a migration that re-creates existing tables.
 
 ## Prod
 
@@ -157,3 +216,24 @@ Deferred (consider in Phase 3+):
 - `/security-review` when touching auth, session, or save-load.
 - `/simplify` after big changes.
 - Update this file when conventions change.
+
+### Verifying dependency and API changes
+A green `pnpm -r run typecheck && pnpm -r run build` is **not** sufficient
+evidence that a dependency bump is safe. Established the hard way, 2026-08:
+
+- A removed module subpath (`fastify-plugin/plugin.js`) passed typecheck *and*
+  build, then crashed the API at startup.
+- `@fastify/cors` 11 narrowed its default `methods`, which no static check sees.
+- `@fastify/cors` 11 alone broke the build because `@fastify/rate-limit` 10
+  still wanted `fastify-plugin@5`. Plugin families move as a set.
+- A CI run reported green against an outdated base; the same tree failed once
+  merged into current `main`. Trust a local merge + verify over a PR's badge.
+
+So: **boot the thing.** `pnpm --filter @vibescraper/api test` for API changes,
+and for renderer/store changes launch the app and check the browser console —
+zero errors, and confirm the sim actually advances (cash changes, clock moves),
+not merely that the page mounts.
+
+When a bump looks like a regression, build a control group before believing it.
+A docker-action bump appeared broken until the same harness failed identically
+with the *old* actions — the fault was the test setup, not the bump.

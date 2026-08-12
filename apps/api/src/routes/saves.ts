@@ -51,13 +51,23 @@ export async function registerSaveRoutes(app: FastifyInstance) {
         tick: saves.tick,
         createdAt: saves.createdAt,
         updatedAt: saves.updatedAt,
-        completedAt: sql<number | null>`(state->>'completedAt')::bigint`.as("completedAt"),
+        // `string | null`, not `number | null`: the postgres driver hands
+        // bigint back as a string to avoid silent precision loss. The old
+        // `sql<number | null>` was a lie that survived typecheck and shipped
+        // a string to the client, where lib/api.ts declares it a number.
+        // Ticks fit comfortably in a JS number, so the cast below is lossless.
+        completedAt: sql<string | null>`(state->>'completedAt')::bigint`.as("completedAt"),
       })
       .from(saves)
       .where(eq(saves.owner, req.playerId))
       .orderBy(desc(saves.updatedAt))
       .limit(50);
-    return { saves: rows };
+    return {
+      saves: rows.map((r) => ({
+        ...r,
+        completedAt: r.completedAt == null ? null : Number(r.completedAt),
+      })),
+    };
   });
 
   // Full state for one save. Sets ETag on the response so the client can
