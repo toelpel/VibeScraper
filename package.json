@@ -22,10 +22,14 @@
     "playwright": "1.59.1",
     "typescript": "^5.6.3"
   },
-  "//pnpm-overrides": "spessasynth_lib deklariert seinen Peer als 'latest' — ohne Pin zieht jeder Install einen beliebigen Core. 4.3.x hat DEFAULT_MASTER_PARAMETERS entfernt, was den Web-Build bricht. Pin lösen, sobald spessasynth_lib auf 4.3.x angehoben wird.",
+  "//pnpm-overrides": {
+    "spessasynth_core": "spessasynth_lib deklariert seinen Peer als 'latest' — ohne Pin zieht jeder Install einen beliebigen Core. 4.3.x hat DEFAULT_MASTER_PARAMETERS entfernt, was den Web-Build bricht. Pin lösen, sobald spessasynth_lib auf 4.3.x angehoben wird.",
+    "@esbuild-kit/core-utils>esbuild": "drizzle-kit haengt auch in 0.31.10 noch am deprecated @esbuild-kit/esm-loader, der esbuild auf 0.18.20 festnagelt (GHSA fuer <=0.24.2). @esbuild-kit nutzt esbuild nur zum Transpilieren von drizzle.config.ts, nie als Dev-Server — der Override auf 0.25.x ist verifiziert (drizzle-kit generate laeuft). Entfernen, sobald drizzle-kit auf tsx umgestellt hat."
+  },
   "pnpm": {
     "overrides": {
-      "spessasynth_core": "4.2.13"
+      "spessasynth_core": "4.2.13",
+      "@esbuild-kit/core-utils>esbuild": "^0.25.12"
     }
   }
 }
