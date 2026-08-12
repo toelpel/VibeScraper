@@ -19,7 +19,7 @@
     "db:reset": "docker compose -f docker-compose.dev.yml down -v && pnpm db:up"
   },
   "devDependencies": {
-    "playwright": "1.59.1",
+    "playwright": "1.62.1",
     "typescript": "^5.6.3"
   },
   "//pnpm-overrides": "spessasynth_lib deklariert seinen Peer als 'latest' — ohne Pin zieht jeder Install einen beliebigen Core. 4.3.x hat DEFAULT_MASTER_PARAMETERS entfernt, was den Web-Build bricht. Pin lösen, sobald spessasynth_lib auf 4.3.x angehoben wird.",

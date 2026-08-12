@@ -14,13 +14,13 @@
     "@vibescraper/shared": "workspace:*",
     "midi-writer-js": "^3.2.1",
     "pinia": "^2.2.4",
-    "pixi.js": "^8.5.1",
-    "spessasynth_lib": "^4.2.15",
-    "vue": "^3.5.11"
+    "pixi.js": "^8.19.0",
+    "spessasynth_lib": "^4.3.12",
+    "vue": "^3.5.41"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.1.4",
-    "@vue/tsconfig": "^0.5.1",
+    "@vue/tsconfig": "^0.9.1",
     "typescript": "^5.6.3",
     "vite": "^5.4.9",
     "vitest": "^2.1.2",
