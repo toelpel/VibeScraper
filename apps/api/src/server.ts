@@ -53,10 +53,20 @@ export async function buildServer() {
       const id = Array.isArray(raw) ? raw[0] : raw;
       return id && /^[0-9a-f-]{36}$/i.test(id) ? `pid:${id.toLowerCase()}` : `ip:${req.ip}`;
     },
-    errorResponseBuilder: (_req, ctx) => ({
-      error: "rate limit exceeded",
-      retryAfterSec: Math.ceil(ctx.ttl / 1000),
-    }),
+    // @fastify/rate-limit *wirft* den Rueckgabewert dieses Builders. Ein
+    // nacktes Objekt ist kein Error und traegt keinen Status, weshalb Fastify
+    // daraus einen 500er machte statt eines 429ers — RecoverDialog.vue prueft
+    // auf `status === 429` und zeigte seine Meldung deshalb nie an.
+    // `statusCode` kommt aus dem Context (429, bzw. 403 wenn gebannt).
+    errorResponseBuilder: (_req, ctx) => {
+      const err = new Error("rate limit exceeded") as Error & {
+        statusCode: number;
+        retryAfterSec: number;
+      };
+      err.statusCode = ctx.statusCode;
+      err.retryAfterSec = Math.ceil(ctx.ttl / 1000);
+      return err;
+    },
   });
 
   await app.register(playerIdPlugin);
