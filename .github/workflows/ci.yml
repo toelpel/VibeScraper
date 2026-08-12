@@ -74,7 +74,7 @@ jobs:
     name: Build & Push API Image
     needs: ci-green
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.head_ref == 'ci/verify-actions-control' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       contents: read
       packages: write
@@ -104,7 +104,7 @@ jobs:
         with:
           context: .
           file: ./docker/api.Dockerfile
-          push: true
+          push: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=api
@@ -114,7 +114,7 @@ jobs:
     name: Build & Push Web Image
     needs: ci-green
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.head_ref == 'ci/verify-actions-control' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       contents: read
       packages: write
@@ -144,7 +144,7 @@ jobs:
         with:
           context: .
           file: ./docker/web.Dockerfile
-          push: true
+          push: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=web
