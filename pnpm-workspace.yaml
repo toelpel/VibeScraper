@@ -1,3 +1,31 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# Seit pnpm 11 wird das "pnpm"-Feld in package.json nicht mehr gelesen —
+# Overrides und Build-Freigaben leben hier. Ein Override ohne Begruendung ist
+# von einem Versehen nicht zu unterscheiden, also steht das Warum daneben.
+overrides:
+  # spessasynth_lib deklariert seinen Peer-Range als "latest" (auch in 4.3.14).
+  # Ohne exakten Pin zieht JEDER Install einen beliebigen Core — inklusive
+  # einer Major-Version, die den Web-Build bricht. Der Pin muss zur
+  # lib-Version passen und wird mit ihr zusammen angehoben, nie einzeln.
+  spessasynth_core: 4.3.20
+  # drizzle-kit haengt auch in 0.31.10 noch am deprecated
+  # @esbuild-kit/esm-loader, der esbuild auf 0.18.20 festnagelt (GHSA fuer
+  # <=0.24.2). @esbuild-kit nutzt esbuild nur zum Transpilieren von
+  # drizzle.config.ts, nie als Dev-Server — der Override auf 0.25.x ist
+  # verifiziert (drizzle-kit generate laeuft). Entfernen, sobald drizzle-kit
+  # auf tsx umgestellt hat.
+  "@esbuild-kit/core-utils>esbuild": ^0.25.12
+
+# pnpm 11 setzt strictDepBuilds standardmaessig auf true: ein Install bricht
+# mit ERR_PNPM_IGNORED_BUILDS ab, solange ein Postinstall-Script weder
+# freigegeben noch blockiert ist. Jeder Eintrag hier ist eine bewusste
+# Entscheidung, kein Stummschalten.
+allowBuilds:
+  # install.js loest die plattformspezifische esbuild-Binary auf.
+  esbuild: true
+  # postinstall.js druckt ausschliesslich "Please give MidiWriterJS a star on
+  # GitHub". Kein Grund, das laufen zu lassen.
+  midi-writer-js: false

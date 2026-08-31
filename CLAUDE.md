@@ -88,9 +88,24 @@ Both `tsconfig.build.json` files exclude `src/__tests__/**` from emit — tests
 must not land in `dist/` or the prod image. The typecheck still covers them.
 
 ### Dependencies
-- `pnpm.overrides` in the root `package.json` carries a `//pnpm-overrides`
-  sibling documenting **why** each pin exists and **when** it may go. Keep that
-  in sync — an undocumented override is indistinguishable from a mistake.
+pnpm is pinned in `packageManager` (root `package.json`) and mirrored in
+`PNPM_VERSION` in `.github/workflows/ci.yml` — **both move together**. The
+Dockerfiles need no change: they `corepack enable` and call bare `pnpm`, which
+follows `packageManager` on its own.
+
+- **All pnpm settings live in `pnpm-workspace.yaml`.** Since pnpm 11 the
+  `pnpm` field in `package.json` is no longer read — a stray `pnpm.overrides`
+  there is silently ignored, and both of ours are load-bearing. Each override
+  carries a comment saying **why** it exists and **when** it may go; an
+  undocumented override is indistinguishable from a mistake.
+- `allowBuilds` in the same file is not a mute button. pnpm 11 defaults
+  `strictDepBuilds` to true, so an install fails with `ERR_PNPM_IGNORED_BUILDS`
+  until every postinstall script is explicitly allowed or blocked. Read the
+  script before adding an entry — `midi-writer-js` is blocked because its
+  postinstall only prints a plea for a GitHub star.
+- `minimumReleaseAge` defaults to 1 day in pnpm 11. A Dependabot PR opened
+  right after an upstream release therefore fails to install until the package
+  is 24 h old. That is the guard working, not a broken PR — re-run it later.
 - `spessasynth_lib` declares its peer as `"latest"`. The `spessasynth_core` pin
   must therefore move **together with** the lib version, never alone.
 - `apps/web/public/spessasynth_processor.min.js` is copied from the installed
