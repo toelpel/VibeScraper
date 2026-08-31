@@ -10,7 +10,7 @@ A modern browser-based homage to Yoot Saito's **SimTower** (1994). Faithful to t
 - **Frontend (`apps/web`):** Vue 3 + TypeScript + Vite + **Pixi.js v8** (WebGL 2D). Pinia for state. Vue handles UI chrome (menus, HUD, modals); Pixi handles the tower canvas.
 - **Backend (`apps/api`):** Fastify + TypeScript. Drizzle ORM. Postgres 16.
 - **Shared (`packages/shared`):** Domain types and pure logic usable on both sides (e.g. save-game schema, economy formulas).
-- **Tests:** Vitest. 107 unit tests in `packages/shared`, 42 API integration tests in `apps/api` (real Fastify + real Postgres).
+- **Tests:** Vitest. 112 unit tests in `packages/shared`, 42 API integration tests in `apps/api` (real Fastify + real Postgres).
 - **Runtime:** Node.js 22+.
 - **Prod:** Docker Compose, multi-stage builds. Dev: native node + Postgres-in-Docker.
 
@@ -49,7 +49,7 @@ docker/     Dockerfiles
 ### Tests
 Two suites, both Vitest, both run by `pnpm -r run test`:
 
-- **`packages/shared/src/__tests__/`** — 107 unit tests over the pure domain
+- **`packages/shared/src/__tests__/`** — 112 unit tests over the pure domain
   logic (save migrations, economy, elevator routing, tech-tree DAG, calendar,
   room rules). No I/O, no fixtures. `packages/shared` runs **without**
   `--passWithNoTests`, so a deleted suite turns CI red instead of green.
@@ -74,6 +74,15 @@ only crashed at boot, `@fastify/cors` narrowing its default methods so PUT and
 DELETE preflights would fail, and a rate limiter answering 500 instead of 429.
 Static checks cannot see any of those. When touching the API, add a test at
 that layer rather than trusting a green build.
+
+**Why the save forward-compat suite exists:** the nested schemas in
+`save-io.ts` use `z.looseObject` so a save written by a *newer* build keeps
+fields this client has never heard of — drop them and an older tab destroys
+the player's data on its next autosave. Nothing about the schema shows whether
+it strips or keeps, and neither typecheck nor build can see the difference, so
+a zod bump could silently flip it. If you touch those schemas, check the
+mutation still bites: swap `z.looseObject` for `z.object` and exactly the four
+passthrough cases must go red.
 
 Both `tsconfig.build.json` files exclude `src/__tests__/**` from emit — tests
 must not land in `dist/` or the prod image. The typecheck still covers them.
