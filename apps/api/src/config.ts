@@ -10,7 +10,9 @@ let dir = here;
 for (let i = 0; i < 6; i++) {
   const candidate = resolve(dir, ".env");
   if (existsSync(candidate)) {
-    loadEnv({ path: candidate });
+    // `quiet` seit dotenv 17: ohne das Flag schreibt jeder Boot eine
+    // "injected env (n) from .env // tip: ..."-Zeile in die Logs.
+    loadEnv({ path: candidate, quiet: true });
     break;
   }
   const parent = dirname(dir);
