@@ -120,3 +120,112 @@ describe("loadGameState — migration chain", () => {
     expect(second).toEqual(first);
   });
 });
+
+/**
+ * The nested schemas are deliberately permissive: a save written by a *newer*
+ * build carries fields this client has never heard of, and dropping them here
+ * would silently destroy the player's data the moment an older tab autosaves
+ * over it. That forward-compatibility is load-bearing and invisible — the
+ * schema reads the same whether it strips or keeps — so it gets its own test.
+ * A zod bump that quietly changes the behaviour must turn this suite red.
+ */
+describe("loadGameState — forward compatibility with newer builds", () => {
+  const FUTURE = { futureField: "keep-me", futureNested: { a: 1 } };
+
+  it("keeps unknown fields on events", () => {
+    const state = loadGameState(
+      rawSave(SAVE_SCHEMA_VERSION, {
+        events: [
+          {
+            id: "e1",
+            kind: "fire",
+            startTick: 10,
+            durationMin: 90,
+            title: "Feuer",
+            blurb: "…",
+            icon: "🔥",
+            incomeMul: 0.55,
+            ...FUTURE,
+          },
+        ],
+      }),
+    );
+    expect(state.events?.[0]).toMatchObject(FUTURE);
+  });
+
+  it("keeps unknown fields on persons", () => {
+    const state = loadGameState(
+      rawSave(SAVE_SCHEMA_VERSION, {
+        persons: [
+          {
+            id: "p1",
+            name: "Mara B.",
+            archetype: "artist",
+            homeRoomId: "r2",
+            workRoomId: null,
+            role: "resident",
+            lifeStage: "adult",
+            arrivedTick: 100,
+            leavesTick: null,
+            hasPet: true,
+            color: 0xf5c451,
+            bestFriendId: null,
+            ...FUTURE,
+          },
+        ],
+      }),
+    );
+    expect(state.persons?.[0]).toMatchObject(FUTURE);
+  });
+
+  it("keeps unknown fields on wedding and memories", () => {
+    const state = loadGameState(
+      rawSave(SAVE_SCHEMA_VERSION, {
+        wedding: {
+          cathedralId: "c1",
+          startTick: 1,
+          endTick: 2,
+          phase: "completed",
+          guestPersonIds: [],
+          ...FUTURE,
+        },
+        memories: [
+          { id: "m1", tick: 3, title: "Hochzeit", image: "data:,", ...FUTURE },
+        ],
+      }),
+    );
+    expect(state.wedding).toMatchObject(FUTURE);
+    expect(state.memories?.[0]).toMatchObject(FUTURE);
+  });
+
+  it("still strips unknown fields at the top level", () => {
+    // Only the nested schemas passthrough. The top level stays strict, so a
+    // stray key cannot smuggle itself into GameState and confuse the sim.
+    const state = loadGameState(rawSave(SAVE_SCHEMA_VERSION, FUTURE));
+    expect(state).not.toHaveProperty("futureField");
+  });
+
+  it("survives a full round-trip through the migration chain", () => {
+    // The migrations spread state objects around; an unknown field must come
+    // out the far end of a v1 save intact, not just out of the parse step.
+    const state = loadGameState(
+      rawSave(1, {
+        events: [
+          {
+            id: "e1",
+            kind: "vip",
+            startTick: 1,
+            durationMin: 60,
+            title: "VIP",
+            blurb: "…",
+            icon: "⭐",
+            incomeMul: 1.2,
+            ...FUTURE,
+          },
+        ],
+      }),
+    );
+    expect(state.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
+    expect(state.events?.[0]).toMatchObject(FUTURE);
+  });
+});
