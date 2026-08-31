@@ -7,7 +7,7 @@ A modern browser homage to **SimTower** (Yoot Saito, 1994). Build, staff, and gr
 ## Prerequisites
 
 - Node.js 22+ (see `.nvmrc`)
-- [pnpm](https://pnpm.io/) 9+ (`corepack enable` then `corepack prepare pnpm@latest --activate`)
+- [pnpm](https://pnpm.io/) — version is pinned in `package.json` (`packageManager`); just run `corepack enable` and pnpm picks it up
 - Docker Desktop (for Postgres)
 
 ## Quick start
