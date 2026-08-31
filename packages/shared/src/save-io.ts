@@ -35,58 +35,50 @@ const placedRoomSchema = z.object({
   x: z.number().int(),
 });
 
-const eventSchema = z
-  .object({
-    id: z.string(),
-    kind: z.string(),
-    startTick: z.number().int(),
-    durationMin: z.number().int(),
-    title: z.string(),
-    blurb: z.string(),
-    icon: z.string(),
-    incomeMul: z.number(),
-  })
-  .passthrough();
+const eventSchema = z.looseObject({
+  id: z.string(),
+  kind: z.string(),
+  startTick: z.number().int(),
+  durationMin: z.number().int(),
+  title: z.string(),
+  blurb: z.string(),
+  icon: z.string(),
+  incomeMul: z.number(),
+});
 
-const personSchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    archetype: z.string(),
-    homeRoomId: z.string().nullable(),
-    workRoomId: z.string().nullable(),
-    role: z.union([z.literal("resident"), z.literal("guest"), z.literal("employee")]),
-    lifeStage: z.union([z.literal("young"), z.literal("adult"), z.literal("senior")]),
-    arrivedTick: z.number().int(),
-    leavesTick: z.number().int().nullable(),
-    hasPet: z.boolean(),
-    color: z.number().int(),
-    bestFriendId: z.string().nullable(),
-    happiness: z.number().int().min(0).max(100).optional(),
-    unhappySinceTick: z.number().int().nullable().optional(),
-  })
-  .passthrough();
+const personSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  archetype: z.string(),
+  homeRoomId: z.string().nullable(),
+  workRoomId: z.string().nullable(),
+  role: z.union([z.literal("resident"), z.literal("guest"), z.literal("employee")]),
+  lifeStage: z.union([z.literal("young"), z.literal("adult"), z.literal("senior")]),
+  arrivedTick: z.number().int(),
+  leavesTick: z.number().int().nullable(),
+  hasPet: z.boolean(),
+  color: z.number().int(),
+  bestFriendId: z.string().nullable(),
+  happiness: z.number().int().min(0).max(100).optional(),
+  unhappySinceTick: z.number().int().nullable().optional(),
+});
 
-const weddingSchema = z
-  .object({
-    cathedralId: z.string(),
-    startTick: z.number().int(),
-    endTick: z.number().int(),
-    phase: z.union([z.literal("scheduled"), z.literal("active"), z.literal("completed")]),
-    guestPersonIds: z.array(z.string()),
-  })
-  .passthrough();
+const weddingSchema = z.looseObject({
+  cathedralId: z.string(),
+  startTick: z.number().int(),
+  endTick: z.number().int(),
+  phase: z.union([z.literal("scheduled"), z.literal("active"), z.literal("completed")]),
+  guestPersonIds: z.array(z.string()),
+});
 
-const memorySchema = z
-  .object({
-    id: z.string(),
-    tick: z.number().int(),
-    title: z.string(),
-    blurb: z.string().optional(),
-    image: z.string(),
-    pinned: z.boolean().optional(),
-  })
-  .passthrough();
+const memorySchema = z.looseObject({
+  id: z.string(),
+  tick: z.number().int(),
+  title: z.string(),
+  blurb: z.string().optional(),
+  image: z.string(),
+  pinned: z.boolean().optional(),
+});
 
 export const gameStateSchema = z.object({
   schemaVersion: z.number().int().positive(),
