@@ -25,28 +25,16 @@ updates:
       - dependencies
 
     groups:
-      # Dev-/Build-Toolchain zusammen — vite, vitest und esbuild hängen über
-      # Peer-Ranges aneinander und lassen sich einzeln kaum sauber mergen.
-      build-toolchain:
-        applies-to: version-updates
-        patterns:
-          - vite
-          - vitest
-          - "@vitejs/*"
-          - "@vitest/*"
-          - esbuild
-          - typescript
-          - vue-tsc
-        update-types:
-          - minor
-          - patch
-
-      # Alles Übrige gebündelt, damit nicht pro Paket ein PR aufmacht.
-      minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+      # Patch und Minor bewusst GETRENNT: ein gruppierter PR meldet immer den
+      # höchsten enthaltenen Update-Typ. Eine gemeinsame minor+patch-Gruppe
+      # meldete daher stets "minor", und das Patch-Gate im Auto-Merge-Job in
+      # ci.yml käme nie zum Zug.
+      npm-patch:
+        patterns: ['*']
+        update-types: ['patch']
+      npm-minor:
+        patterns: ['*']
+        update-types: ['minor']
 
       # Security-Fixes ebenfalls in EINEN PR — verhindert den Fall, dass zwei
       # PRs dieselbe package.json anfassen und sich gegenseitig blockieren.
@@ -65,6 +53,7 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    open-pull-requests-limit: 5
     commit-message:
       prefix: ci
     labels:
@@ -72,5 +61,24 @@ updates:
       - github-actions
     groups:
       actions:
+        patterns:
+          - "*"
+
+  # Beide Dockerfiles (api.Dockerfile, web.Dockerfile) liegen in /docker.
+  - package-ecosystem: docker
+    directory: "/docker"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+    labels:
+      - dependencies
+      - docker
+    groups:
+      docker:
         patterns:
           - "*"
