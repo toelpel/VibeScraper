@@ -18,7 +18,7 @@ COPY apps/web apps/web
 RUN pnpm --filter @vibescraper/shared build && \
     pnpm --filter @vibescraper/web build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 COPY docker/web.nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 80
