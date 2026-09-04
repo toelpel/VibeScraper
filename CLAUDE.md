@@ -11,7 +11,7 @@ A modern browser-based homage to Yoot Saito's **SimTower** (1994). Faithful to t
 - **Backend (`apps/api`):** Fastify + TypeScript. Drizzle ORM. Postgres 16.
 - **Shared (`packages/shared`):** Domain types and pure logic usable on both sides (e.g. save-game schema, economy formulas).
 - **Tests:** Vitest. 112 unit tests in `packages/shared`, 42 API integration tests in `apps/api` (real Fastify + real Postgres).
-- **Runtime:** Node.js 22+.
+- **Runtime:** Node.js 24+ (aktive LTS "Krypton"). CI, beide Dockerfiles, `engines` und `@types/node` bewegen sich gemeinsam.
 - **Prod:** Docker Compose, multi-stage builds. Dev: native node + Postgres-in-Docker.
 
 ## Directory Layout
