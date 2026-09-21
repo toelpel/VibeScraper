@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:24-alpine AS base
-RUN corepack enable
+FROM node:26-alpine AS base
+# Corepack ist ab Node 25 nicht mehr Teil der Node-Distribution (auch nicht im
+# offiziellen Image). Wir installieren es nach, damit `pnpm` weiterhin der
+# `packageManager`-Pin aus package.json folgt und die Version nur dort lebt.
+RUN npm install -g corepack && corepack enable
 WORKDIR /repo
 
 FROM base AS deps

@@ -5,7 +5,7 @@
   "description": "VibeScraper — a modern browser remake of SimTower (1994).",
   "packageManager": "pnpm@11.24.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "setup": "pnpm install && pnpm --filter @vibescraper/shared build && pnpm db:up",

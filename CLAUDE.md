@@ -11,7 +11,7 @@ A modern browser-based homage to Yoot Saito's **SimTower** (1994). Faithful to t
 - **Backend (`apps/api`):** Fastify + TypeScript. Drizzle ORM. Postgres 16.
 - **Shared (`packages/shared`):** Domain types and pure logic usable on both sides (e.g. save-game schema, economy formulas).
 - **Tests:** Vitest. 112 unit tests in `packages/shared`, 42 API integration tests in `apps/api` (real Fastify + real Postgres).
-- **Runtime:** Node.js 24+ (aktive LTS "Krypton"). CI, beide Dockerfiles, `engines` und `@types/node` bewegen sich gemeinsam.
+- **Runtime:** Node.js 26+ (LTS ab 2026-10-28; Node 24 "Krypton" ist ab 2026-10-20 nur noch Maintenance). CI, beide Dockerfiles, `.nvmrc`, `engines` und `@types/node` bewegen sich gemeinsam.
 - **Prod:** Docker Compose, multi-stage builds. Dev: native node + Postgres-in-Docker.
 
 ## Directory Layout
@@ -90,8 +90,13 @@ must not land in `dist/` or the prod image. The typecheck still covers them.
 ### Dependencies
 pnpm is pinned in `packageManager` (root `package.json`) and mirrored in
 `PNPM_VERSION` in `.github/workflows/ci.yml` — **both move together**. The
-Dockerfiles need no change: they `corepack enable` and call bare `pnpm`, which
-follows `packageManager` on its own.
+Dockerfiles need no change: they call bare `pnpm` via Corepack, which follows
+`packageManager` on its own. Since Node 25 Corepack is no longer part of the
+Node distribution or the official `node:*` images. Both Dockerfiles (and
+every fresh local Node install) run `npm install -g corepack` before
+`corepack enable`. A `node:26-alpine` image without that step fails at build
+time with `corepack: not found` — and PR CI cannot see it, because the Docker
+jobs only run on pushes to `main`.
 
 - **All pnpm settings live in `pnpm-workspace.yaml`.** Since pnpm 11 the
   `pnpm` field in `package.json` is no longer read — a stray `pnpm.overrides`
