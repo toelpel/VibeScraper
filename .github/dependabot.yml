@@ -13,7 +13,7 @@ updates:
     schedule:
       interval: weekly
       day: monday
-      time: "06:00"
+      time: "03:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 5
     versioning-strategy: increase
@@ -23,6 +23,20 @@ updates:
       include: scope
     labels:
       - dependencies
+
+    # Majors eine Woche zurueckhalten: ein Major erscheint meist, bevor die
+    # Pakete, die exakt darauf peeren, ueberhaupt etwas veroeffentlicht haben —
+    # eine Gruppe kann kein Geschwister auf eine Version heben, die es noch
+    # nicht gibt. Die Woche laesst die Familie vollstaendig werden.
+    # Minor/Patch ein Tag: pnpm 11 erzwingt ohnehin minimumReleaseAge von 24 h,
+    # und das schlaegt beim `pnpm install` zu — also vor jedem Test. Im
+    # Auto-Merge-Pfad heisst das: der PR wartet auf einen Menschen, genau das,
+    # was die Patch-Lane vermeiden soll. Beide Keys stehen explizit da; das
+    # dokumentierte default-days-Verhalten (3 Tage) trat beobachtet nicht ein.
+    cooldown:
+      semver-major-days: 7
+      semver-minor-days: 1
+      semver-patch-days: 1
 
     groups:
       # Patch und Minor bewusst GETRENNT: ein gruppierter PR meldet immer den
@@ -52,7 +66,10 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Europe/Zurich
     open-pull-requests-limit: 5
     commit-message:
       prefix: ci
@@ -70,7 +87,7 @@ updates:
     schedule:
       interval: weekly
       day: monday
-      time: "06:00"
+      time: "03:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 5
     commit-message:
