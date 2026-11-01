@@ -18,6 +18,7 @@ import {
 } from "@vibescraper/shared";
 import { Application, BlurFilter, Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from "pixi.js";
 import { createEffects, type Effects } from "./effects.js";
+import { releaseFilterBindGroup } from "./filters.js";
 import {
   getCachedDecorTexture,
   getDecorAssetsForSeason,
@@ -3134,6 +3135,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       skyAmbience.destroy();
       spriteRenderer.destroy();
       app.canvas.remove();
+      releaseFilterBindGroup(app.renderer);
       app.destroy(false, { children: true });
     },
   };

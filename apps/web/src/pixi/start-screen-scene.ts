@@ -6,6 +6,7 @@ import {
   NoiseFilter,
   type Ticker,
 } from "pixi.js";
+import { releaseFilterBindGroup } from "./filters.js";
 
 export interface StartScreenSceneOptions {
   host: HTMLElement;
@@ -601,6 +602,7 @@ export async function createStartScreenScene(
       app.renderer.off("resize", onResize);
       opts.host.removeEventListener("pointermove", onPointerMove);
       app.canvas.remove();
+      releaseFilterBindGroup(app.renderer);
       app.destroy(false, { children: true });
     },
   };

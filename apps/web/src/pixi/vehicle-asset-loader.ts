@@ -106,27 +106,32 @@ export function hasVehicleAssets(): boolean {
 }
 
 /**
- * URLs we've finished loading. Tracked locally to avoid Pixi cache-miss
- * warnings during the warm-up window — same pattern as room-asset-loader.
+ * Render-ready (auto-cropped) textures by URL. Kept locally instead of in
+ * Pixi's cache — same pattern and reasons as room-asset-loader.
  */
-const loadedUrls = new Set<string>();
+const textures = new Map<string, Texture>();
+let warming: Promise<void> | null = null;
 
 export function getCachedVehicleTexture(url: string): Texture | null {
-  if (!loadedUrls.has(url)) return null;
-  const cached = Assets.get(url);
-  return cached instanceof Texture ? cached : null;
+  return textures.get(url) ?? null;
 }
 
 /**
- * Load all vehicle textures. Idempotent — call once at scene init.
+ * Load all vehicle textures. Idempotent — concurrent callers share one
+ * in-flight load.
  */
-export async function warmVehicleAssets(): Promise<void> {
-  const urls = ASSETS.map((a) => a.url).filter((u) => !loadedUrls.has(u));
+export function warmVehicleAssets(): Promise<void> {
+  warming ??= loadVehicleAssets().finally(() => (warming = null));
+  return warming;
+}
+
+async function loadVehicleAssets(): Promise<void> {
+  const urls = ASSETS.map((a) => a.url).filter((u) => !textures.has(u));
   if (urls.length === 0) return;
   await Assets.load(urls);
   for (const url of urls) {
-    autoCropVehicleTexture(url);
-    loadedUrls.add(url);
+    const tex = Assets.get(url);
+    if (tex instanceof Texture) textures.set(url, autoCropVehicleTexture(tex));
   }
 }
 
@@ -136,13 +141,11 @@ export async function warmVehicleAssets(): Promise<void> {
  * cropping to the alpha bounding box ensures the visible silhouette
  * lines up with the vehicle's logical position in the simulation.
  */
-function autoCropVehicleTexture(url: string): void {
-  const tex = Assets.get(url);
-  if (!(tex instanceof Texture)) return;
+function autoCropVehicleTexture(tex: Texture): Texture {
   const source = tex.source;
   const w = source.width;
   const h = source.height;
-  if (w === 0 || h === 0) return;
+  if (w === 0 || h === 0) return tex;
 
   const resource = (source as unknown as { resource: unknown }).resource;
   if (
@@ -150,7 +153,7 @@ function autoCropVehicleTexture(url: string): void {
     !(resource instanceof HTMLCanvasElement) &&
     !(typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap)
   ) {
-    return;
+    return tex;
   }
 
   try {
@@ -158,7 +161,7 @@ function autoCropVehicleTexture(url: string): void {
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
+    if (!ctx) return tex;
     ctx.drawImage(resource as CanvasImageSource, 0, 0);
     const data = ctx.getImageData(0, 0, w, h).data;
 
@@ -181,17 +184,17 @@ function autoCropVehicleTexture(url: string): void {
         }
       }
     }
-    if (maxX < 0) return;
+    if (maxX < 0) return tex;
     const cropW = maxX - minX + 1;
     const cropH = maxY - minY + 1;
-    if (cropW >= w * 0.95 && cropH >= h * 0.95) return;
+    if (cropW >= w * 0.95 && cropH >= h * 0.95) return tex;
 
-    const cropped = new Texture({
+    return new Texture({
       source: tex.source,
       frame: new Rectangle(minX, minY, cropW, cropH),
     });
-    Assets.cache.set(url, cropped);
   } catch {
     // Cross-origin or context creation failed — leave the texture as-is.
+    return tex;
   }
 }

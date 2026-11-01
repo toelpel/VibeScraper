@@ -221,12 +221,16 @@ export function pickAssetUrl(family: AssetFamily, role: string, seed: number): s
 }
 
 /**
- * URLs we've finished loading. We track this ourselves rather than asking
- * Pixi's cache because `Assets.cache.get(url)` prints a warning on miss
- * (even when miss is expected during the warm-up window). Looking up via
- * our own set avoids per-frame log spam.
+ * Render-ready (auto-cropped) textures by URL. We keep these ourselves
+ * rather than in Pixi's cache: `Assets.cache.get(url)` prints a warning on
+ * miss (expected during the warm-up window), and overwriting a cache entry
+ * with the cropped texture prints "[Cache] already has key". Pixi's cache
+ * keeps the original, uncropped texture that `Assets.load` produced.
  */
-const loadedUrls = new Set<string>();
+const textures = new Map<string, Texture>();
+
+/** In-flight warm-ups, so concurrent callers share one load + crop pass. */
+const warming = new Map<AssetFamily, Promise<void>>();
 
 /**
  * Returns a Texture *if it's already loaded*. Used during the synchronous
@@ -235,9 +239,7 @@ const loadedUrls = new Set<string>();
  * texture (warmFamily having resolved in the meantime).
  */
 export function getCachedTexture(url: string): Texture | null {
-  if (!loadedUrls.has(url)) return null;
-  const cached = Assets.get(url);
-  return cached instanceof Texture ? cached : null;
+  return textures.get(url) ?? null;
 }
 
 /**
@@ -245,10 +247,19 @@ export function getCachedTexture(url: string): Texture | null {
  * Idempotent — subsequent calls are no-ops once textures are loaded.
  *
  * Call this when a room of `family`'s kind is first observed (e.g. on
- * scene init and after each `redrawRooms()`). The loader debounces
- * naturally because `Assets.load` deduplicates pending requests.
+ * scene init and after each `redrawRooms()`). Concurrent calls for the
+ * same family share one in-flight promise.
  */
-export async function warmFamily(family: AssetFamily): Promise<void> {
+export function warmFamily(family: AssetFamily): Promise<void> {
+  let pending = warming.get(family);
+  if (!pending) {
+    pending = loadFamily(family).finally(() => warming.delete(family));
+    warming.set(family, pending);
+  }
+  return pending;
+}
+
+async function loadFamily(family: AssetFamily): Promise<void> {
   const fam = MANIFEST[family];
   if (!fam) return;
   const urls: string[] = [];
@@ -257,14 +268,14 @@ export async function warmFamily(family: AssetFamily): Promise<void> {
     if (!variants) continue;
     for (const v in variants) {
       const url = variants[v];
-      if (url && !loadedUrls.has(url)) urls.push(url);
+      if (url && !textures.has(url)) urls.push(url);
     }
   }
   if (urls.length === 0) return;
   await Assets.load(urls);
   for (const url of urls) {
-    autoCropTexture(url);
-    loadedUrls.add(url);
+    const tex = Assets.get(url);
+    if (tex instanceof Texture) textures.set(url, autoCropTexture(tex));
   }
 }
 
@@ -282,16 +293,14 @@ export async function warmFamily(family: AssetFamily): Promise<void> {
  * texture's `frame`. Anchors then operate on the visible content directly.
  *
  * Cost: one canvas blit + one getImageData per asset, run once during the
- * family warm-up. Skipped silently if the source isn't a 2D image (e.g.
- * already-cropped or video).
+ * family warm-up. Returns `tex` unchanged if the source isn't a 2D image
+ * (e.g. video) or is already tight.
  */
-function autoCropTexture(url: string): void {
-  const tex = Assets.get(url);
-  if (!(tex instanceof Texture)) return;
+function autoCropTexture(tex: Texture): Texture {
   const source = tex.source;
   const w = source.width;
   const h = source.height;
-  if (w === 0 || h === 0) return;
+  if (w === 0 || h === 0) return tex;
 
   // Pixi v8 stores the loaded ImageBitmap / HTMLImageElement on
   // `source.resource`. Cast carefully — anything that isn't drawable to a
@@ -302,7 +311,7 @@ function autoCropTexture(url: string): void {
     !(resource instanceof HTMLCanvasElement) &&
     !(typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap)
   ) {
-    return;
+    return tex;
   }
 
   let canvas: HTMLCanvasElement;
@@ -311,7 +320,7 @@ function autoCropTexture(url: string): void {
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
+    if (!ctx) return tex;
     ctx.drawImage(resource as CanvasImageSource, 0, 0);
     const data = ctx.getImageData(0, 0, w, h).data;
 
@@ -330,26 +339,25 @@ function autoCropTexture(url: string): void {
         }
       }
     }
-    if (maxX < 0) return; // fully transparent
+    if (maxX < 0) return tex; // fully transparent
 
     const cropW = maxX - minX + 1;
     const cropH = maxY - minY + 1;
     // Skip if already tight (within 5% on both axes — this is the case for
     // wall-tile / floor textures even if we ever generated them).
-    if (cropW >= w * 0.95 && cropH >= h * 0.95) return;
+    if (cropW >= w * 0.95 && cropH >= h * 0.95) return tex;
 
     // Pixi v8's `Texture.frame` is read-only after construction. To rebase
     // the visible content we build a NEW Texture sharing the same source
-    // but with a tight frame, then replace the cache entry — subsequent
-    // `Assets.get(url)` calls return the cropped texture.
-    const cropped = new Texture({
+    // but with a tight frame.
+    return new Texture({
       source: tex.source,
       frame: new Rectangle(minX, minY, cropW, cropH),
     });
-    Assets.cache.set(url, cropped);
   } catch {
     // Cross-origin or context creation failed — leave the texture as-is.
     // The sprite will still render, just with the original padding.
+    return tex;
   }
 }
 

@@ -170,17 +170,20 @@ export function hasDecorAssets(): boolean {
   return ASSETS.length > 0;
 }
 
-const loadedUrls = new Set<string>();
+/**
+ * Render-ready (auto-cropped) textures by URL. Kept locally instead of in
+ * Pixi's cache — same pattern and reasons as room-asset-loader.
+ */
+const textures = new Map<string, Texture>();
+let warming: Promise<void> | null = null;
 
 export function getCachedDecorTexture(url: string): Texture | null {
-  if (!loadedUrls.has(url)) return null;
-  const cached = Assets.get(url);
-  return cached instanceof Texture ? cached : null;
+  return textures.get(url) ?? null;
 }
 
 /**
  * Load all decor textures (including animation frames). Idempotent —
- * call once at scene init.
+ * concurrent callers (game scene + street life) share one in-flight load.
  *
  * Cropping strategy:
  *   - **Standalone assets** (no animation): each PNG gets its own tight
@@ -195,7 +198,12 @@ export function getCachedDecorTexture(url: string): Texture | null {
  *     keeps every frame identical-sized so the cycle reads as smooth
  *     limb motion only.
  */
-export async function warmDecorAssets(): Promise<void> {
+export function warmDecorAssets(): Promise<void> {
+  warming ??= loadDecorAssets().finally(() => (warming = null));
+  return warming;
+}
+
+async function loadDecorAssets(): Promise<void> {
   const baseUrls = ASSETS.map((a) => a.url);
   const animUrls: string[] = [];
   for (const baseMap of ANIMATION_URLS.values()) {
@@ -205,12 +213,16 @@ export async function warmDecorAssets(): Promise<void> {
       }
     }
   }
-  const urls = [...baseUrls, ...animUrls].filter((u) => !loadedUrls.has(u));
+  const urls = [...baseUrls, ...animUrls].filter((u) => !textures.has(u));
   if (urls.length === 0) return;
   await Assets.load(urls);
 
-  // Mark every URL loaded first so subsequent crop calls can read pixels.
-  for (const url of urls) loadedUrls.add(url);
+  // Register the uncropped textures first; the crop passes below replace
+  // them in `textures` where a tighter frame applies.
+  for (const url of urls) {
+    const tex = Assets.get(url);
+    if (tex instanceof Texture) textures.set(url, tex);
+  }
 
   // Build the set of URLs that belong to an animation group. For each
   // group we'll do a shared-bbox crop instead of per-asset.
@@ -367,7 +379,7 @@ function cropTexturesToUnionBbox(urls: readonly string[]): void {
       source: tex.source,
       frame: new Rectangle(minX, minY, cropW, cropH),
     });
-    Assets.cache.set(url, cropped);
+    textures.set(url, cropped);
   }
 }
 
@@ -428,7 +440,7 @@ function autoCropDecorTexture(url: string): void {
       source: tex.source,
       frame: new Rectangle(minX, minY, cropW, cropH),
     });
-    Assets.cache.set(url, cropped);
+    textures.set(url, cropped);
   } catch {
     // Cross-origin or context creation failed — leave the texture as-is.
   }
