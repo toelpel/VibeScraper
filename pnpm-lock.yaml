@@ -89,8 +89,8 @@ importers:
         specifier: ^8.22.0
         version: 8.22.0
       spessasynth_lib:
-        specifier: ^4.3.14
-        version: 4.3.14
+        specifier: ^4.4.2
+        version: 4.4.2
       vue:
         specifier: ^3.5.44
         version: 3.5.44(typescript@5.9.3)
@@ -1320,9 +1320,8 @@ packages:
     resolution: {integrity: sha512-RcYCXemGESRKIRbGEAGOwFgNSXcsuLMptjk3BmRTJJWtF6RH4KLRXKkUs6rzREUh3ooInfsJla/sRmWvwZzjhw==}
     deprecated: Only the latest version of spessasynth_core is supported.
 
-  spessasynth_lib@4.3.14:
-    resolution: {integrity: sha512-M3In44Erc0OPlbLwOrPoqnMiva0nbh7LCbGfNTi21JV+NMN/B4sun2d8HR17J/dSGp+PEQnJ0ZkujnWEHWfi4Q==}
-    deprecated: Only the latest version of spessasynth_lib is supported.
+  spessasynth_lib@4.4.2:
+    resolution: {integrity: sha512-L8SHFcoMCSosCfnB/lYcfzFyh0v2U3XFi/uqNHiWPFmYFv//DYKi5JHJGncHGt8FCXElEhzs4NUZ86vS+WZbGA==}
 
   split2@4.2.0:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
@@ -2466,7 +2465,7 @@ snapshots:
     dependencies:
       stb-vorbis: 0.0.7
 
-  spessasynth_lib@4.3.14:
+  spessasynth_lib@4.4.2:
     dependencies:
       spessasynth_core: 4.3.20
 
