@@ -15,7 +15,7 @@
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
-    "@fastify/cors": "^11.3.1",
+    "@fastify/cors": "^11.4.1",
     "@fastify/rate-limit": "^11.2.2",
     "@fastify/sensible": "^6.0.7",
     "@vibescraper/shared": "workspace:*",
@@ -32,6 +32,6 @@
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "typescript": "^5.6.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.0"
   }
 }
