@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
-    "@fastify/rate-limit": "^11.2.2",
+    "@fastify/rate-limit": "^11.3.0",
     "@fastify/sensible": "^6.0.8",
     "@vibescraper/shared": "workspace:*",
     "dotenv": "^18.0.10",
