@@ -17,7 +17,7 @@
     "midi-writer-js": "^3.2.1",
     "pinia": "^4.1.0",
     "pixi.js": "^8.23.0",
-    "spessasynth_lib": "^4.4.10",
+    "spessasynth_lib": "^4.4.11",
     "vue": "^3.5.46"
   },
   "devDependencies": {
@@ -25,7 +25,7 @@
     "@vue/tsconfig": "^0.9.1",
     "typescript": "^5.6.3",
     "vite": "^8.3.8",
-    "vitest": "^5.1.1",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   }
 }
