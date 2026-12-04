@@ -1,7 +1,13 @@
+import { isModalOpen, isTypingTarget } from "../lib/modal.js";
+import { drawMoon, drawSun } from "./celestial.js";
+import { drawGround } from "./ground-art.js";
+import { drawSkylineLayer, mixColor } from "./skyline-art.js";
+import { createSkyClouds, type SkyCloudsLayer } from "./sky-clouds.js";
 import {
   CELL_PX,
   FLOOR_PX,
   computeVibe,
+  floorShort,
   getRivals,
   getSeason,
   previewSynergies,
@@ -140,6 +146,22 @@ export interface GameSceneOptions {
   host: HTMLElement;
   state: GameState;
   getSelectedKind: () => RoomKind | null;
+  /**
+   * Full placement verdict for the selected kind at a cell (affordability,
+   * collisions, scenario rules …). Drives the ghost colour so "red" means
+   * exactly "a click here will not build". Optional — the showroom has no
+   * build store.
+   */
+  canPlaceAt?: (floor: number, x: number) => boolean;
+  /** Short reason why the selected kind cannot go at a cell, or null. */
+  placementReason?: (floor: number, x: number) => string | null;
+  /** Scenario plot limits, drawn as a boundary while in build mode. */
+  getPlotLimits?: () => {
+    minX: number | undefined;
+    maxX: number | undefined;
+    maxFloor: number | undefined;
+    noUnderground: boolean | undefined;
+  } | null;
   getClockTick: () => number;
   getStars: () => TowerStars;
   /** True while the sim is paused (clock.speed === 0) — freezes ambient agents. */
@@ -319,7 +341,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   skylineMid.addChild(midBuildings, midWindowsGfx);
   skylineNear.addChild(nearBuildings, nearWindowsGfx);
   const groundOverlay = new Graphics();
-  app.stage.addChild(sky, atmosphericHaze, skylineFar, atmosphericHaze2, skylineMid, skylineNear);
+  // Soft drifting clouds: above the gradient, behind haze + skylines.
+  const skyClouds: SkyCloudsLayer = createSkyClouds();
+  app.stage.addChild(sky, skyClouds.container, atmosphericHaze, skylineFar, atmosphericHaze2, skylineMid, skylineNear);
 
   // --- Fireworks layer sits *between* the parallax city and the rivals ---
   // so bursts read as "back-of-the-city" celebration, not foreground confetti.
@@ -474,6 +498,16 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const seasonParticles: SeasonParticleLayer = createSeasonParticles();
   let personSim: PersonSimLayer | null = null;
   const ghost = new Graphics();
+  // "Why can't I build here?" pill shown above a red ghost.
+  const reasonLabel = new Container();
+  const reasonBg = new Graphics();
+  const reasonText = new Text({
+    text: "",
+    style: { fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: "600", fill: 0xffffff },
+  });
+  reasonText.anchor.set(0.5, 0.5);
+  reasonLabel.addChild(reasonBg, reasonText);
+  reasonLabel.visible = false;
   // Synergy preview during build mode: highlights involved rooms + connection lines.
   // Sits on top of rooms so it pops, but below the ghost which it complements.
   const synergyHints = new Graphics();
@@ -498,7 +532,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // lampposts/trees in its footprint). Effects (smoke, fire, ghost preview,
   // floor labels) still render on top of streetLife so a fire's smoke etc.
   // remain visible above passing cars.
-  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, vacancyOverlay, elevators, facadeFx.container, streetLife.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels);
+  world.addChild(groundWorld, streetDecor, grid, frame, roomShadows, rooms, roomSprites, rimLight, elevatorStress, tenantDots, roomsOverlay, moodOverlay, vacancyOverlay, elevators, facadeFx.container, streetLife.container, smokeLayer, fireLayer, pulseRingGfx, synergyHints, ghost, synergyLabels, floorLabels, reasonLabel);
 
   // Weather overlay is stage-fixed (falls across the screen regardless of pan)
   const weather = new Graphics();
@@ -514,10 +548,11 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     floorLabels.removeChildren();
     const LABEL_X = -CELL_PX * 16;
     for (let f = 1; f <= 80; f++) {
-      if (f % 5 !== 0) continue;
+      // Every fifth storey as the player counts them (index 4 = "5").
+      if ((f + 1) % 5 !== 0) continue;
       const y = -f * FLOOR_PX;
       const text = new Text({
-        text: `${f}`,
+        text: floorShort(f),
         style: {
           fontFamily: "JetBrains Mono, ui-monospace, monospace",
           fontSize: 10,
@@ -527,7 +562,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       });
       text.alpha = 0.3;
       text.x = LABEL_X;
-      text.y = y - 7;
+      text.y = y - FLOOR_PX / 2 - 6;
       floorLabels.addChild(text);
     }
     // Negative-Floor-Labels in Kupfer-Bronze, damit sich der Untergrund
@@ -536,7 +571,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     for (let f = -1; f >= -4; f--) {
       const y = -f * FLOOR_PX;
       const text = new Text({
-        text: `${f}`,
+        text: floorShort(f),
         style: {
           fontFamily: "JetBrains Mono, ui-monospace, monospace",
           fontSize: 10,
@@ -546,11 +581,11 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       });
       text.alpha = 0.45;
       text.x = LABEL_X;
-      text.y = y - 7;
+      text.y = y - FLOOR_PX / 2 - 6;
       floorLabels.addChild(text);
     }
     const gtext = new Text({
-      text: "GROUND",
+      text: "EG",
       style: {
         fontFamily: "Inter, sans-serif",
         fontSize: 9,
@@ -575,11 +610,72 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     y: 0,
     zoom: 1.4,
   };
+  /**
+   * Frame the tower inside the part of the screen the HUD leaves free: below
+   * the two top bars, left of the build rail. Zooms out just far enough that
+   * the roof clears the top HUD (never in past 1×), so loading a tall tower
+   * — or pressing 0 — shows the whole building instead of sliding its upper
+   * floors under the status bar.
+   */
   function centerCamera() {
-    camera.x = app.renderer.width / 2;
-    camera.y = app.renderer.height * 0.78;
+    const w = app.renderer.width;
+    const h = app.renderer.height;
+    const narrow = w < 900;
+    const insetTop = narrow ? 120 : 150;
+    const insetRight = narrow ? 0 : 250;
+    const groundY = h * 0.78;
+    let minX = 0;
+    let maxX = 1;
+    let top = 1;
+    for (const r of opts.state.rooms) {
+      const spec = ROOM_SPECS[r.kind];
+      minX = Math.min(minX, r.x);
+      maxX = Math.max(maxX, r.x + spec.width);
+      top = Math.max(top, r.floor + spec.height);
+    }
+    // +1.3 floors of headroom for the roofscape and the beacon mast.
+    const needed = (top + 1.3) * FLOOR_PX;
+    // A young tower is framed close (up to 2.2×): a lone lobby at 1× was a
+    // 35px box lost under two rival skyscrapers.
+    const zoomH = (groundY - insetTop) / (needed + 2 * FLOOR_PX);
+    // …and wide towers must fit between the mini map and the build rail.
+    const zoomW = (w - insetRight - (narrow ? 20 : 190)) / ((maxX - minX + 2) * CELL_PX);
+    const zoom = Math.max(MIN_ZOOM, Math.min(2.2, zoomH, zoomW));
+    camera.zoom = zoom;
+    const midWorldX = ((minX + maxX) / 2) * CELL_PX;
+    camera.x = (w - insetRight) / 2 - midWorldX * zoom;
+    camera.y = groundY;
   }
   centerCamera();
+  /**
+   * Auto-framing. Until the player moves the camera themselves, every room
+   * they place eases the view back to "whole tower, clear of the HUD" — so
+   * the close-up opening shot widens by itself as the tower grows instead
+   * of sliding floor five under the status bar. The first manual pan or
+   * zoom hands the camera over for good; 0 takes the framing back.
+   */
+  let autoFrame = true;
+  let frameTarget: { x: number; y: number; zoom: number } | null = null;
+  /** `elapsed` timestamp from which the pending re-frame may start easing. */
+  let frameDue = 0;
+  function retargetFrame() {
+    const keep = { x: camera.x, y: camera.y, zoom: camera.zoom };
+    centerCamera();
+    const target = { x: camera.x, y: camera.y, zoom: camera.zoom };
+    camera.x = keep.x;
+    camera.y = keep.y;
+    camera.zoom = keep.zoom;
+    // Only ever widen the shot. Re-centring after every click would slide
+    // the cells out from under a player placing rooms one by one.
+    if (target.zoom >= camera.zoom - 0.01) return;
+    frameTarget = target;
+    // …and wait a beat, so a quick series of placements is not disturbed.
+    frameDue = elapsed + 900;
+  }
+  function releaseAutoFrame() {
+    autoFrame = false;
+    frameTarget = null;
+  }
   // Captured ONCE so sky-ambience parallax is computed relative to the
   // scene's neutral camera position. Without this, ambient effects would
   // start out shifted on the first frame because the parallax formula
@@ -674,12 +770,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const moonX = w * 0.78;
     const moonY = horizonScreenY * 0.22;
     const moonR = Math.min(w, h) * 0.028;
-    for (let i = 0; i < 8; i++) {
-      sky
-        .circle(moonX, moonY, moonR * (1.5 + i * 0.7))
-        .fill({ color: 0xffe8b0, alpha: 0.04 - i * 0.004 });
-    }
-    sky.circle(moonX, moonY, moonR).fill({ color: 0xfff3d0, alpha: 0.92 });
+    drawMoon(sky, moonX, moonY, moonR, 1);
 
     // Warm horizon glow
     for (let i = 0; i < 24; i++) {
@@ -706,41 +797,14 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         .fill({ color: 0x4a6080, alpha: 0.12 * fade });
     }
 
-    // --- Far city silhouette (stage-space, parallaxed) ---
-    farBuildings.clear();
-    farBgWindows = [];
-    const farSeed = rng(202);
-    const farBase = horizonScreenY + 6;
-    let fx = -200;
-    while (fx < w * 3 + 200) {
-      const bW = 24 + farSeed() * 60;
-      const bH = 40 + farSeed() * 140;
-      // Far buildings: cool, washed-out — atmospheric perspective.
-      farBuildings.rect(fx, farBase - bH, bW, bH).fill({ color: 0x1a2444 });
-      if (farSeed() > 0.6) {
-        farBuildings
-          .rect(fx + bW * 0.3, farBase - bH - 6, bW * 0.4, 6)
-          .fill({ color: 0x1a2444 });
-      }
-      const rows = Math.floor(bH / 10);
-      const cols = Math.floor(bW / 6);
-      for (let r2 = 0; r2 < rows; r2++) {
-        for (let c = 0; c < cols; c++) {
-          if (farSeed() > 0.9) {
-            farBgWindows.push({
-              x: fx + c * 6 + 2,
-              y: farBase - bH + r2 * 10 + 3,
-              w: 2,
-              h: 3,
-              phase: farSeed() * Math.PI * 2,
-              speed: 0.0005 + farSeed() * 0.001,
-              color: farSeed() > 0.4 ? 0xffd587 : 0xffeac2,
-            });
-          }
-        }
-      }
-      fx += bW + farSeed() * 10;
-    }
+    // --- City silhouettes (stage-space, parallaxed). Geometry is greyscale;
+    // `setSkylineMood` colours each layer through its tint. ---
+    farBgWindows = drawSkylineLayer(farBuildings, {
+      seed: 202, baseY: horizonScreenY + 6, startX: -200, endX: w * 3 + 200,
+      minW: 24, maxW: 84, minH: 40, maxH: 180, gap: 10,
+      pitchX: 6, pitchY: 10, winW: 2, winH: 3, litChance: 0.1, detail: 0,
+      warmColors: [0xffd587, 0xffeac2],
+    });
 
     // --- Second haze pass between far and mid layers — adds tonal depth.
     atmosphericHaze2.clear();
@@ -754,220 +818,26 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         .fill({ color: 0x2a3a58, alpha: 0.11 * fade });
     }
 
-    // --- Mid city silhouette ---
-    midBuildings.clear();
-    midBgWindows = [];
-    const midSeed = rng(505);
-    const midBase = horizonScreenY + 40;
-    let mx = -300;
-    while (mx < w * 3 + 300) {
-      const bW = 60 + midSeed() * 120;
-      const bH = 90 + midSeed() * 220;
-      midBuildings.rect(mx, midBase - bH, bW, bH).fill({ color: 0x0e1636 });
-      if (midSeed() > 0.5) {
-        const sH = bH * (0.15 + midSeed() * 0.2);
-        midBuildings
-          .rect(mx + bW * 0.15, midBase - bH - sH, bW * 0.7, sH)
-          .fill({ color: 0x0e1636 });
-      }
-      if (midSeed() > 0.7) {
-        midBuildings
-          .rect(mx + bW / 2 - 1, midBase - bH - 14, 2, 14)
-          .fill({ color: 0x0e1636 });
-      }
-      const rows = Math.floor(bH / 14);
-      const cols = Math.floor(bW / 9);
-      for (let r2 = 0; r2 < rows; r2++) {
-        for (let c = 0; c < cols; c++) {
-          if (midSeed() > 0.75) {
-            midBgWindows.push({
-              x: mx + c * 9 + 3,
-              y: midBase - bH + r2 * 14 + 4,
-              w: 3,
-              h: 5,
-              phase: midSeed() * Math.PI * 2,
-              speed: 0.0008 + midSeed() * 0.0014,
-              color: midSeed() > 0.35 ? 0xffc978 : 0xffe4a8,
-            });
-          }
-        }
-      }
-      mx += bW + midSeed() * 20;
-    }
-
-    // --- Near city silhouette: chunkier, darker, slightly warmer.
-    // Sits closest to the camera so it parallaxes the most. This adds the
-    // "lived-in neighbourhood" feel behind the player tower instead of an
-    // empty sky beyond the mid layer. ---
-    nearBuildings.clear();
-    nearBgWindows = [];
-    const nearSeed = rng(818);
-    const nearBase = horizonScreenY + 80;
-    let nx = -400;
-    while (nx < w * 3 + 400) {
-      const bW = 80 + nearSeed() * 160;
-      const bH = 130 + nearSeed() * 260;
-      nearBuildings.rect(nx, nearBase - bH, bW, bH).fill({ color: 0x07102a });
-      // Roof crown — most near buildings have a slim mechanical penthouse.
-      if (nearSeed() > 0.4) {
-        const cH = 8 + nearSeed() * 14;
-        nearBuildings
-          .rect(nx + bW * 0.2, nearBase - bH - cH, bW * 0.6, cH)
-          .fill({ color: 0x07102a });
-      }
-      if (nearSeed() > 0.55) {
-        nearBuildings
-          .rect(nx + bW / 2 - 1.5, nearBase - bH - 22, 3, 22)
-          .fill({ color: 0x07102a });
-      }
-      const rows = Math.floor(bH / 18);
-      const cols = Math.floor(bW / 12);
-      for (let r2 = 0; r2 < rows; r2++) {
-        for (let c = 0; c < cols; c++) {
-          if (nearSeed() > 0.7) {
-            nearBgWindows.push({
-              x: nx + c * 12 + 4,
-              y: nearBase - bH + r2 * 18 + 5,
-              w: 4,
-              h: 6,
-              phase: nearSeed() * Math.PI * 2,
-              speed: 0.0009 + nearSeed() * 0.0016,
-              color: nearSeed() > 0.3 ? 0xffb878 : 0xffd4a0,
-            });
-          }
-        }
-      }
-      nx += bW + nearSeed() * 14;
-    }
+    // --- Mid + near city silhouettes ---
+    midBgWindows = drawSkylineLayer(midBuildings, {
+      seed: 505, baseY: horizonScreenY + 40, startX: -300, endX: w * 3 + 300,
+      minW: 60, maxW: 180, minH: 90, maxH: 310, gap: 20,
+      pitchX: 9, pitchY: 14, winW: 3, winH: 5, litChance: 0.25, detail: 0.5,
+      warmColors: [0xffc978, 0xffe4a8],
+    });
+    nearBgWindows = drawSkylineLayer(nearBuildings, {
+      seed: 818, baseY: horizonScreenY + 80, startX: -400, endX: w * 3 + 400,
+      minW: 80, maxW: 240, minH: 130, maxH: 390, gap: 14,
+      pitchX: 12, pitchY: 18, winW: 4, winH: 6, litChance: 0.3, detail: 1,
+      warmColors: [0xffb878, 0xffd4a0],
+    });
 
     // --- Ground (world space) — geological cross-section underneath the
     // tower. Now that the player can pan down past the street, the area below
     // Y=0 needs to feel intentional. Rendered as layered strata + utility
     // lines + a cosy street level. ---
-    groundWorld.clear();
     const GROUND_EXTENT = 4000;
-    const GROUND_DEPTH = 200000;
-    const groundSeed = rng(999);
-    // Geological strata — top is dark warm asphalt/topsoil, middle is sub-
-    // basement concrete, bottom fades to deep cool bedrock. Each band gets a
-    // slightly different tint so the eye never reads it as flat black.
-    interface Stratum {
-      yTop: number;
-      yBot: number;
-      color: number;
-    }
-    const strata: Stratum[] = [
-      { yTop: 0,    yBot: 90,            color: 0x1a1410 }, // sub-street fill
-      { yTop: 90,   yBot: 360,           color: 0x14110d }, // upper sub-basement
-      { yTop: 360,  yBot: 900,           color: 0x0e0d0a }, // packed earth
-      { yTop: 900,  yBot: 2400,          color: 0x0a0a0d }, // deep soil
-      { yTop: 2400, yBot: 6000,          color: 0x07080d }, // bedrock approach
-      { yTop: 6000, yBot: GROUND_DEPTH,  color: 0x040508 }, // abyssal bedrock
-    ];
-    for (const s of strata) {
-      groundWorld
-        .rect(-GROUND_EXTENT, s.yTop, GROUND_EXTENT * 2, s.yBot - s.yTop)
-        .fill({ color: s.color });
-    }
-    // Soft horizontal banding between strata — fakes geological compression.
-    for (let i = 1; i < strata.length; i++) {
-      const y = strata[i]!.yTop;
-      groundWorld
-        .rect(-GROUND_EXTENT, y - 1, GROUND_EXTENT * 2, 2)
-        .fill({ color: 0x000000, alpha: 0.5 });
-      groundWorld
-        .rect(-GROUND_EXTENT, y + 1, GROUND_EXTENT * 2, 1)
-        .fill({ color: 0x2a2218, alpha: 0.18 });
-    }
-    // Soil grain — denser near street level, sparser in deep rock.
-    for (let i = 0; i < 600; i++) {
-      const gx = -GROUND_EXTENT + groundSeed() * GROUND_EXTENT * 2;
-      // Bias y toward the upper layers (visible most often) using sqrt curve.
-      const gy = Math.pow(groundSeed(), 1.6) * 4000;
-      const sz = 1 + groundSeed() * 2.4;
-      const tone = groundSeed() < 0.6 ? 0x1f1a14 : 0x0c0c12;
-      groundWorld.rect(gx, gy, sz, 1).fill({ color: tone, alpha: 0.55 });
-    }
-    // Embedded gold-flecks deeper down — gives the underworld a magical hint
-    // when zoomed in, instead of a flat slab of darkness.
-    for (let i = 0; i < 80; i++) {
-      const gx = -GROUND_EXTENT + groundSeed() * GROUND_EXTENT * 2;
-      const gy = 800 + groundSeed() * 4000;
-      groundWorld
-        .circle(gx, gy, 0.4 + groundSeed() * 0.7)
-        .fill({ color: 0xf5c451, alpha: 0.18 + groundSeed() * 0.18 });
-    }
-    // Glowing utility/subway lines — long horizontal "veins" that run far
-    // beneath street level. Two faint lines at different depths so panning
-    // down feels like uncovering city infrastructure.
-    const utilityY = [340, 1100];
-    const utilityColors = [0x6aa0d0, 0xff9d6a];
-    for (let i = 0; i < utilityY.length; i++) {
-      const y = utilityY[i]!;
-      groundWorld
-        .rect(-GROUND_EXTENT, y - 0.5, GROUND_EXTENT * 2, 1)
-        .fill({ color: utilityColors[i]!, alpha: 0.12 });
-      // Pilot lights along the line at irregular intervals.
-      let lx = -GROUND_EXTENT + 40;
-      while (lx < GROUND_EXTENT) {
-        const step = 60 + groundSeed() * 180;
-        groundWorld
-          .circle(lx, y, 1.4)
-          .fill({ color: utilityColors[i]!, alpha: 0.65 });
-        groundWorld
-          .circle(lx, y, 3.6)
-          .fill({ color: utilityColors[i]!, alpha: 0.12 });
-        lx += step;
-      }
-    }
-    // Sub-basement vertical pillars / foundation columns under the player
-    // tower, repeated every 180 world-px. Stops at strata-boundary 360.
-    for (let cx = -GROUND_EXTENT + 90; cx < GROUND_EXTENT; cx += 180) {
-      groundWorld
-        .rect(cx - 1, 0, 2, 360)
-        .fill({ color: 0x2a2218, alpha: 0.45 });
-    }
-
-    // --- Street level: a warm, lived-in surface at world Y=0 that connects
-    // the player tower to the surrounding city. The base layer (sidewalk
-    // band + kerb gold line + asphalt tile divisions) is static and lives
-    // here. The "city furniture" (lamps, trees, cars, hydrants, benches)
-    // is drawn into the dedicated `streetDecor` Graphics by
-    // `redrawStreetDecor()` so it can react to room placement.
-    groundWorld
-      .rect(-GROUND_EXTENT, -4, GROUND_EXTENT * 2, 4)
-      .fill({ color: 0x16100b });
-    groundWorld
-      .rect(-GROUND_EXTENT, -1, GROUND_EXTENT * 2, 1)
-      .fill({ color: 0xf5c451, alpha: 0.55 });
-    for (let sx = -GROUND_EXTENT; sx < GROUND_EXTENT; sx += 8) {
-      groundWorld
-        .rect(sx, -4, 0.4, 4)
-        .fill({ color: 0x000000, alpha: 0.35 });
-    }
-
-    // --- Untergrund-Korridor-Glow: warmes additives Lichtleck unter jeder
-    // Untergrund-Etage. Liest als "in den Korridoren brennt warmes Licht" und
-    // setzt den Untergrund visuell vom Strata-Hintergrund ab. Lebt in
-    // groundWorld, damit Rooms drüber sauber occluden. ---
-    for (let f = -1; f >= -4; f--) {
-      const corridorY = -f * FLOOR_PX - 2;
-      // Tiefer warmer Glow direkt unter der Etage-Linie
-      groundWorld
-        .rect(-GROUND_EXTENT, corridorY, GROUND_EXTENT * 2, 4)
-        .fill({ color: 0xff9040, alpha: 0.06 });
-      groundWorld
-        .rect(-GROUND_EXTENT, corridorY + 1, GROUND_EXTENT * 2, 1)
-        .fill({ color: 0xf5c451, alpha: 0.18 });
-    }
-    // Untergrund-Decken-Stützen unter dem Tower — feine vertikale "Pillar"-
-    // Linien, die nur den negativen Bereich akzentuieren, damit man ihn als
-    // intentionalen Bauraum liest.
-    for (let cx = -GROUND_EXTENT + 60; cx < GROUND_EXTENT; cx += 64) {
-      groundWorld
-        .rect(cx, -4 * FLOOR_PX, 0.6, 4 * FLOOR_PX)
-        .fill({ color: 0x6a4a30, alpha: 0.18 });
-    }
+    drawGround(groundWorld, GROUND_EXTENT, 200000);
 
     // --- Grid: subtle floor lines, accented ground line ---
     grid.clear();
@@ -976,8 +846,9 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       const y = -f * FLOOR_PX;
       // Unter Floor 0: stärker betonen (Kupfer-Gold), damit man die Etagen
       // durch den dunklen Untergrund-Hintergrund klar sieht.
-      const alpha = f === 0 ? 0.3 : f < 0 ? 0.16 : f % 5 === 0 ? 0.08 : 0.03;
-      const color = f < 0 ? 0xf5c451 : 0xffffff;
+      // The street line itself is drawn by the pavement in `drawGround`.
+      const alpha = f === 0 ? 0 : f < 0 ? 0.07 : f % 5 === 0 ? 0.055 : 0.03;
+      const color = f < 0 ? 0xffe2b8 : 0xffffff;
       grid
         .rect(-GROUND_EXTENT, y, GROUND_EXTENT * 2, 1)
         .fill({ color, alpha });
@@ -987,11 +858,16 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       const x = c * CELL_PX;
       grid
         .rect(x, -floors * FLOOR_PX, 1, floors * FLOOR_PX + 6 * FLOOR_PX)
-        .fill({ color: 0xffffff, alpha: c === 0 ? 0.18 : 0.02 });
+        .fill({ color: 0xffffff, alpha: c === 0 ? 0.06 : 0.02 });
     }
 
     groundOverlay.clear();
     redrawStreetDecor();
+    // The sky above was painted for deep night. Force the next frame to
+    // re-tint for the actual hour — otherwise a tower loaded at 07:00 (or any
+    // window resize) keeps a midnight sky over a daylit city until the sun
+    // has moved far enough to trip the re-tint threshold.
+    lastDayPhase = -1;
   }
 
   /**
@@ -1446,16 +1322,137 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       frame.rect(x1, y + 1, x2 - x1, 1).fill({ color: 0x000000, alpha: 0.45 });
     }
 
-    // Outer vertical pilasters along the tower's overall footprint
-    const topY = -(highest + 1) * FLOOR_PX;
-    const bottomY = -lowest * FLOOR_PX;
+    // Outer vertical pilasters, per floor, hugging that floor's own extent.
+    // (They used to span the tower's *overall* footprint top-to-bottom, which
+    // left a free-standing hairline in mid-air beside every floor narrower
+    // than the widest one.)
     const wallAlpha = 0.85;
-    frame
-      .rect(footprintMinX * CELL_PX - 1, topY, 1, bottomY - topY)
-      .fill({ color: 0x4a5178, alpha: wallAlpha });
-    frame
-      .rect(footprintMaxX * CELL_PX, topY, 1, bottomY - topY)
-      .fill({ color: 0x4a5178, alpha: wallAlpha });
+    for (const [f, ext] of byFloor) {
+      const y = -(f + 1) * FLOOR_PX;
+      frame
+        .rect(ext.minX * CELL_PX - 1, y, 1, FLOOR_PX)
+        .fill({ color: 0x4a5178, alpha: wallAlpha });
+      frame
+        .rect(ext.maxX * CELL_PX, y, 1, FLOOR_PX)
+        .fill({ color: 0x4a5178, alpha: wallAlpha });
+    }
+
+    drawRoofs(highest);
+  }
+
+  /**
+   * Roofscape. Wherever a room has open sky above it, the tower gets a
+   * parapet and — on runs wide enough — rooftop furniture: AC units, vent
+   * stacks, a water tank, a dish. The single highest roof carries the mast
+   * with the aviation beacon. Without this the tower simply stopped at the
+   * last room's ceiling, like a cut-away drawing rather than a building.
+   * Props are picked from a hash of the cell, so they never shuffle when
+   * something unrelated is built.
+   */
+  function drawRoofs(highest: number) {
+    const occupied = new Set<string>();
+    const openTop = new Set<RoomKind>(["rooftop-garden", "rooftop-bar", "cathedral"]);
+    const kindAt = new Map<string, RoomKind>();
+    for (const r of opts.state.rooms) {
+      const spec = ROOM_SPECS[r.kind];
+      for (let f = r.floor; f < r.floor + spec.height; f++) {
+        for (let cx = r.x; cx < r.x + spec.width; cx++) {
+          occupied.add(`${f}:${cx}`);
+          kindAt.set(`${f}:${cx}`, r.kind);
+        }
+      }
+    }
+    // Collect contiguous exposed runs per floor.
+    const runs: { f: number; x0: number; x1: number; bare: boolean }[] = [];
+    const cellsByFloor = new Map<number, number[]>();
+    for (const key of occupied) {
+      const [fs, xs] = key.split(":");
+      const f = Number(fs);
+      if (f < 0 || occupied.has(`${f + 1}:${xs}`)) continue;
+      if (!cellsByFloor.has(f)) cellsByFloor.set(f, []);
+      cellsByFloor.get(f)!.push(Number(xs));
+    }
+    for (const [f, xs] of cellsByFloor) {
+      xs.sort((a, b) => a - b);
+      let start = xs[0]!;
+      let prev = start;
+      const flush = (x0: number, x1: number) => {
+        let bare = true;
+        for (let cx = x0; cx <= x1; cx++) if (openTop.has(kindAt.get(`${f}:${cx}`)!)) bare = false;
+        runs.push({ f, x0, x1: x1 + 1, bare });
+      };
+      for (let i = 1; i < xs.length; i++) {
+        const cx = xs[i]!;
+        if (cx !== prev + 1) {
+          flush(start, prev);
+          start = cx;
+        }
+        prev = cx;
+      }
+      flush(start, prev);
+    }
+    const hash = (a: number, b: number) => {
+      let h = (a * 73856093) ^ (b * 19349663) ^ 0x9e3779b9;
+      h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
+      return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+    };
+    const BODY = 0x7780a2;
+    const LIGHT = 0xb4bcd8;
+    const DARK = 0x363c5c;
+    let mastDone = false;
+    for (const run of runs) {
+      const y = -(run.f + 1) * FLOOR_PX;
+      const x0 = run.x0 * CELL_PX;
+      const x1 = run.x1 * CELL_PX;
+      // Parapet: slab + lit coping + end caps.
+      frame.rect(x0 - 2, y - 4, x1 - x0 + 4, 4).fill({ color: DARK });
+      frame.rect(x0 - 2, y - 5, x1 - x0 + 4, 1.5).fill({ color: LIGHT, alpha: 0.9 });
+      frame.rect(x0 - 2, y - 1, x1 - x0 + 4, 1).fill({ color: 0x000000, alpha: 0.4 });
+      if (!run.bare) continue;
+      const cells = run.x1 - run.x0;
+      for (let c = 0; c < cells; c++) {
+        const cx = x0 + c * CELL_PX;
+        const h = hash(run.f, run.x0 + c);
+        const top = y - 5;
+        if (h < 0.22) {
+          // AC unit with grille.
+          frame.rect(cx + 8, top - 8, 14, 8).fill({ color: BODY });
+          frame.rect(cx + 8, top - 8, 14, 1.5).fill({ color: LIGHT });
+          for (let gx = cx + 10; gx < cx + 21; gx += 3) frame.rect(gx, top - 5, 1, 4).fill({ color: DARK, alpha: 0.8 });
+        } else if (h < 0.36) {
+          // Vent stack with cap.
+          frame.rect(cx + 14, top - 10, 3, 10).fill({ color: BODY });
+          frame.rect(cx + 12, top - 12, 7, 2.5).fill({ color: LIGHT });
+        } else if (h < 0.46 && c + 1 < cells) {
+          // Water tank on stilts.
+          frame.rect(cx + 9, top - 5, 1.5, 5).fill({ color: DARK });
+          frame.rect(cx + 21, top - 5, 1.5, 5).fill({ color: DARK });
+          frame.rect(cx + 7, top - 16, 18, 11).fill({ color: 0x8a6f58 });
+          frame.rect(cx + 7, top - 16, 4, 11).fill({ color: 0xffffff, alpha: 0.14 });
+          frame.rect(cx + 7, top - 12, 18, 1).fill({ color: 0x000000, alpha: 0.3 });
+          frame.poly([cx + 6, top - 16, cx + 26, top - 16, cx + 16, top - 21]).fill({ color: 0x6a5546 });
+        } else if (h < 0.54) {
+          // Satellite dish.
+          frame.rect(cx + 15, top - 6, 1.5, 6).fill({ color: DARK });
+          frame.ellipse(cx + 16, top - 8, 6, 3).fill({ color: LIGHT });
+          frame.ellipse(cx + 17, top - 8, 4, 2).fill({ color: BODY });
+        } else if (h < 0.6) {
+          // Skylight.
+          frame.poly([cx + 6, top, cx + 12, top - 6, cx + 22, top - 6, cx + 28, top]).fill({ color: 0x9fd2e8, alpha: 0.55 });
+          frame.poly([cx + 6, top, cx + 12, top - 6, cx + 22, top - 6, cx + 28, top]).stroke({ color: LIGHT, width: 1, alpha: 0.8 });
+        }
+      }
+      // Mast + beacon on the highest bare roof, centred on its run.
+      if (!mastDone && run.f === highest) {
+        mastDone = true;
+        const mx = (x0 + x1) / 2;
+        frame.rect(mx - 1, y - 39, 2, 34).fill({ color: BODY });
+        frame.rect(mx - 5, y - 27, 10, 1.5).fill({ color: BODY });
+        frame.rect(mx - 3, y - 33, 6, 1.5).fill({ color: BODY });
+        frame.circle(mx, y - 40, 2.2).fill({ color: 0xff5a4a });
+        frame.circle(mx, y - 40, 5).fill({ color: 0xff5a4a, alpha: 0.22 });
+      }
+    }
   }
 
   // --- Input: pan via drag, zoom via wheel/pinch, place via click ---
@@ -1469,6 +1466,14 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
 
   let dragging = false;
   let dragStart = { x: 0, y: 0 };
+  /** Where the right button went down — decides click (demolish) vs drag (pan). */
+  let rightDownAt: { x: number; y: number } | null = null;
+  /** Active drag-to-build stroke (mouse only), or null. */
+  let paint: {
+    origin: { floor: number; x: number };
+    last: { floor: number; x: number };
+    axis: "h" | "v" | null;
+  } | null = null;
   let camStart = { x: 0, y: 0 };
   let pointerScreen = { x: 0, y: 0 };
   /** Suppresses the trailing pointerup tap-action after a multi-touch gesture. */
@@ -1514,13 +1519,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       if (touches.size > 2) return; // ignore extra fingers
     }
 
-    // Right-click: demolish room under cursor (if any), else pan.
+    // Right button: a *click* demolishes the room under the cursor, a
+    // *drag* pans. The demolition therefore waits for the button release —
+    // it used to fire on press, so starting a right-drag over the tower to
+    // pan the camera tore down whatever room happened to be under the cursor.
     if (ev.button === 2) {
-      const cell = screenToCell(ev.global.x, ev.global.y);
-      if (cell && opts.onDemolish(cell.floor, cell.x)) {
-        redrawRooms();
-        return;
-      }
+      rightDownAt = { x: ev.global.x, y: ev.global.y };
       dragging = true;
       dragStart = { x: ev.global.x, y: ev.global.y };
       camStart = { x: camera.x, y: camera.y };
@@ -1542,7 +1546,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       // doesn't place. On mouse the original click-to-place is preserved.
       if (ev.pointerType !== "touch") {
         const cell = screenToCell(ev.global.x, ev.global.y);
-        if (cell) opts.onPlace(cell.floor, cell.x);
+        if (cell) {
+          opts.onPlace(cell.floor, cell.x);
+          // Holding the button turns the click into a brush: dragging lays
+          // a row (or a column) of the same room. See `paintTo`.
+          paint = { origin: cell, last: cell, axis: null };
+        }
         return;
       }
     } else if (ev.pointerType !== "touch") {
@@ -1553,7 +1562,50 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     dragStart = { x: ev.global.x, y: ev.global.y };
     camStart = { x: camera.x, y: camera.y };
   }
+  /**
+   * Drag-to-build. The first cell the pointer leaves the origin through
+   * locks the stroke to that axis, so a slightly wobbly drag still yields a
+   * clean row of offices or a straight elevator shaft. Every cell between
+   * the last painted one and the pointer is tried in order — a fast mouse
+   * move skips pointer events, and without the walk it would leave gaps.
+   * Cells where nothing can be built (occupied, too expensive, outside the
+   * plot) are skipped silently: only the initial click explains itself.
+   */
+  function paintTo(cell: { floor: number; x: number }) {
+    if (!paint || !opts.canPlaceAt) return;
+    if (!paint.axis) {
+      if (cell.floor !== paint.origin.floor) paint.axis = "v";
+      else if (cell.x !== paint.origin.x) paint.axis = "h";
+      else return;
+    }
+    const horizontal = paint.axis === "h";
+    const from = horizontal ? paint.last.x : paint.last.floor;
+    const to = horizontal ? cell.x : cell.floor;
+    if (from === to) return;
+    const step = to > from ? 1 : -1;
+    for (let v = from + step; v !== to + step; v += step) {
+      // A relocation ends with the first placement — nothing left to paint.
+      if (!opts.getSelectedKind()) {
+        paint = null;
+        return;
+      }
+      const floor = horizontal ? paint.origin.floor : v;
+      const x = horizontal ? v : paint.origin.x;
+      if (opts.canPlaceAt(floor, x)) opts.onPlace(floor, x);
+    }
+    paint.last = horizontal ? { floor: paint.origin.floor, x: to } : { floor: to, x: paint.origin.x };
+  }
+
   function onPointerUp(ev: FederatedPointerEvent) {
+    paint = null;
+    if (ev.button === 2 && rightDownAt) {
+      const moved = Math.hypot(ev.global.x - rightDownAt.x, ev.global.y - rightDownAt.y);
+      rightDownAt = null;
+      if (moved < 6) {
+        const cell = screenToCell(ev.global.x, ev.global.y);
+        if (cell && opts.onDemolish(cell.floor, cell.x)) redrawRooms();
+      }
+    }
     if (ev.pointerType === "touch") {
       const wasTouching = touches.has(ev.pointerId);
       touches.delete(ev.pointerId);
@@ -1617,7 +1669,12 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         return;
       }
     }
+    if (paint) {
+      const cell = screenToCell(ev.global.x, ev.global.y);
+      if (cell) paintTo(cell);
+    }
     if (dragging) {
+      if (Math.hypot(ev.global.x - dragStart.x, ev.global.y - dragStart.y) > 4) releaseAutoFrame();
       camera.x = camStart.x + (ev.global.x - dragStart.x);
       camera.y = camStart.y + (ev.global.y - dragStart.y);
       clampCamera();
@@ -1631,6 +1688,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   }
   function onWheel(ev: WheelEvent) {
     ev.preventDefault();
+    releaseAutoFrame();
     const rect = app.canvas.getBoundingClientRect();
     const cx = ev.clientX - rect.left;
     const cy = ev.clientY - rect.top;
@@ -1677,8 +1735,10 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // Metropolis-View toggle. Shift+M activates the panorama; pressing it
     // again or Esc returns to the stashed camera state. Skip if user is
     // typing in an input.
-    const tgt = e.target as HTMLElement | null;
-    const inField = tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA");
+    // Typing in a field or a modal in front of the game: every camera key
+    // is inert (the pan/zoom branch below used to run regardless).
+    if (isTypingTarget(e) || isModalOpen()) return;
+    const inField = false;
     if (!inField && e.shiftKey && (e.key === "M" || e.key === "m")) {
       e.preventDefault();
       toggleMetropolisView();
@@ -1692,17 +1752,23 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // While metropolis-view is active, swallow regular pan/zoom — the player
     // is in a "snapshot" mode and shouldn't be able to drift away.
     if (metropolisActive) return;
+    // Ctrl/Cmd/Alt combos belong to the browser (Ctrl+S, Ctrl+D …).
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const step = 60;
-    if (e.key === "ArrowLeft" || e.key === "a") camera.x += step;
-    else if (e.key === "ArrowRight" || e.key === "d") camera.x -= step;
-    else if (e.key === "ArrowUp" || e.key === "w") camera.y += step;
-    else if (e.key === "ArrowDown" || e.key === "s") camera.y -= step;
+    // Lower-cased so WASD keeps working with CapsLock on.
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (key === "ArrowLeft" || key === "a") camera.x += step;
+    else if (key === "ArrowRight" || key === "d") camera.x -= step;
+    else if (key === "ArrowUp" || key === "w") camera.y += step;
+    else if (key === "ArrowDown" || key === "s") camera.y -= step;
     else if (e.key === "+" || e.key === "=") camera.zoom = Math.min(MAX_ZOOM, camera.zoom * 1.15);
     else if (e.key === "-") camera.zoom = Math.max(MIN_ZOOM, camera.zoom / 1.15);
     else if (e.key === "0") {
       centerCamera();
-      camera.zoom = 1;
+      autoFrame = true;
+      frameTarget = null;
     } else return;
+    if (e.key !== "0") releaseAutoFrame();
     clampCamera();
     applyCamera();
   }
@@ -1748,6 +1814,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // --- Ghost preview (build mode) ---
   function redrawGhost() {
     ghost.clear();
+    reasonLabel.visible = false;
     synergyHints.clear();
     synergyLabels.removeChildren();
     const kind = opts.getSelectedKind();
@@ -1764,11 +1831,71 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const undergroundOk = cell.floor < 0
       ? !spec.forbidsUnderground
       : !spec.requiresUnderground;
-    const ok = undergroundOk;
+    const ok = undergroundOk && (opts.canPlaceAt ? opts.canPlaceAt(cell.floor, cell.x) : true);
     const color = ok ? 0xf5c451 : 0xe8615a;
-    ghost.rect(x, y, w, h).fill({ color, alpha: 0.12 });
+    drawPlotLimits();
+    ghost.rect(x, y, w, h).fill({ color, alpha: ok ? 0.12 : 0.2 });
     ghost.rect(x, y, w, h).stroke({ color, alpha: 0.85, width: 2 });
+    // A red ghost says why, right where the player is looking — a dark pill
+    // above it, held at screen size whatever the zoom.
+    const reason = ok ? null : (opts.placementReason?.(cell.floor, cell.x) ?? null);
+    if (reason) {
+      if (reasonText.text !== reason) reasonText.text = reason;
+      const inv = 1 / camera.zoom;
+      reasonLabel.scale.set(inv);
+      reasonLabel.x = x + w / 2;
+      reasonLabel.y = y - 14 * inv;
+      const tw = reasonText.width + 16;
+      reasonBg.clear();
+      reasonBg.roundRect(-tw / 2, -11, tw, 22, 11).fill({ color: 0x0a0e1c, alpha: 0.92 });
+      reasonBg.roundRect(-tw / 2, -11, tw, 22, 11).stroke({ color: 0xe8615a, alpha: 0.8, width: 1 });
+      reasonLabel.visible = true;
+    }
     if (ok) drawSynergyPreview(kind, cell.floor, cell.x, x, y, w, h);
+  }
+
+  /**
+   * Scenario plot boundary — shades everything outside the buildable plot
+   * and draws its edge, so a "nur 8 Zellen breit" rule is something the
+   * player sees instead of discovering by red ghosts.
+   */
+  function drawPlotLimits() {
+    const lim = opts.getPlotLimits?.();
+    if (!lim) return;
+    const FAR = 4000;
+    // Dark enough to read as "not yours" at a glance, on any sky.
+    const shade = { color: 0x0a0c18, alpha: 0.34 };
+    const edge = { color: 0xe8615a, alpha: 0.7, width: 2 };
+    // Side edges span only the band that is buildable at all — from the
+    // deepest basement up — and are dashed, so they read as a surveyor's
+    // marking instead of a line glitching across the whole screen.
+    const bottom = lim.noUnderground ? 0 : 4 * FLOOR_PX;
+    const top = lim.maxFloor !== undefined ? -(lim.maxFloor + 1) * FLOOR_PX : -FAR;
+    const dashed = (px: number) => {
+      for (let y = bottom; y > top; y -= 18) {
+        ghost.moveTo(px, y).lineTo(px, Math.max(top, y - 10));
+      }
+      ghost.stroke(edge);
+    };
+    if (lim.minX !== undefined) {
+      const px = lim.minX * CELL_PX;
+      ghost.rect(px - FAR, top, FAR, bottom - top).fill(shade);
+      dashed(px);
+    }
+    if (lim.maxX !== undefined) {
+      const px = lim.maxX * CELL_PX;
+      ghost.rect(px, top, FAR, bottom - top).fill(shade);
+      dashed(px);
+    }
+    if (lim.maxFloor !== undefined) {
+      const py = -(lim.maxFloor + 1) * FLOOR_PX;
+      ghost.rect(-FAR, py - FAR, FAR * 2, FAR).fill(shade);
+      ghost.moveTo(-FAR, py).lineTo(FAR, py).stroke(edge);
+    }
+    if (lim.noUnderground) {
+      ghost.rect(-FAR, 0, FAR * 2, FAR).fill(shade);
+      ghost.moveTo(-FAR, 0).lineTo(FAR, 0).stroke(edge);
+    }
   }
 
   /**
@@ -1995,6 +2122,8 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // sims requested floors, not because of cosmetic bobbing. Drawing happens
   // inside `personSim.tick()` into the `elevators` Graphics.
 
+  /** Hour of day (fractional) the sky was last painted for. */
+  let skyHour = 12;
   function retintForDay(phase: number, season: Season = "autumn") {
     // Phase 0 = night (what we built), 1 = day. Tint stage by drawing over sky
     // with a day-blue overlay at alpha = phase.
@@ -2018,6 +2147,17 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       rr = lerp(rr, dR, phase);
       gg = lerp(gg, dG, phase);
       bb = lerp(bb, dB, phase);
+      // Golden hour. A straight night↔day blend passes through a muddy
+      // grey-mauve at twilight; instead the season's glow floods the lower
+      // sky and a rose band sits above it, both peaking mid-transition.
+      const dusk = 4 * phase * (1 - phase);
+      if (dusk > 0.02) {
+        const low = Math.pow(e, 1.7) * 0.8 * dusk;
+        const mid = Math.sin(Math.min(1, e * 1.15) * Math.PI) * 0.2 * dusk;
+        rr = lerp(lerp(rr, 0xd8, mid), (palette.glow >> 16) & 255, low);
+        gg = lerp(lerp(gg, 0x7c, mid), (palette.glow >> 8) & 255, low);
+        bb = lerp(lerp(bb, 0x9a, mid), palette.glow & 255, low);
+      }
       sky
         .rect(0, (horizonScreenY * i) / bands, vw, horizonScreenY / bands + 1)
         .fill({ color: (Math.round(rr) << 16) | (Math.round(gg) << 8) | Math.round(bb) });
@@ -2061,26 +2201,25 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const moonR = Math.min(vw, vh) * 0.028;
     if (phase < 0.85) {
       const moonX = vw * 0.78;
-      const moonY = horizonScreenY * 0.22;
       const moonAlpha = Math.max(0, 1 - phase * 1.2);
-      for (let i = 0; i < 8; i++) {
-        sky
-          .circle(moonX, moonY, moonR * (1.5 + i * 0.7))
-          .fill({ color: 0xffe8b0, alpha: (0.04 - i * 0.004) * moonAlpha });
-      }
-      sky.circle(moonX, moonY, moonR).fill({ color: 0xfff3d0, alpha: 0.92 * moonAlpha });
+      // The moon sinks toward the horizon as it fades, and picks up the
+      // season's dusk glow so it never reads as a flat grey disc at twilight.
+      const moonY = horizonScreenY * (0.22 + 0.2 * (1 - moonAlpha));
+      drawMoon(sky, moonX, moonY, moonR, moonAlpha, palette.glow, 0.45 * (1 - moonAlpha));
     }
     if (phase > 0.15) {
       // Sun on opposite side of screen
-      const sunX = vw * 0.22;
-      const sunY = horizonScreenY * 0.32;
+      // The sun crosses the sky: rising left, setting toward the right of
+      // the play area (the build rail covers the far right).
+      const dayFrac = Math.max(0, Math.min(1, (skyHour - 6) / 13));
+      const sunX = vw * (0.14 + 0.5 * dayFrac);
       const sunAlpha = Math.min(1, (phase - 0.15) / 0.3);
-      for (let i = 0; i < 10; i++) {
-        sky
-          .circle(sunX, sunY, moonR * 1.3 * (1.5 + i * 0.8))
-          .fill({ color: 0xffd97a, alpha: (0.06 - i * 0.005) * sunAlpha });
-      }
-      sky.circle(sunX, sunY, moonR * 1.3).fill({ color: 0xfff0c0, alpha: 0.95 * sunAlpha });
+      // Height + warmth follow the day phase: a low orange sun at dawn/dusk
+      // climbing to a white-gold disc at full day.
+      const climb = Math.max(0, Math.min(1, (phase - 0.15) / 0.7));
+      const eased = climb * climb * (3 - 2 * climb);
+      const sunY = horizonScreenY * (0.74 - 0.44 * eased);
+      drawSun(sky, sunX, sunY, moonR * 1.35, sunAlpha, 1 - eased);
     }
 
     // Warm horizon glow — stronger at dawn/dusk; season-tinted.
@@ -2096,12 +2235,33 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   // Dim distant skylines by day-phase too (via container alpha). Each tier
   // has its own falloff so the depth ordering stays readable: far is the most
   // washed-out (atmospheric perspective), near is the most opaque.
-  function setSkylineMood(phase: number) {
-    skylineFar.alpha = 0.4 + 0.5 * (1 - phase); // most ethereal at night
-    skylineMid.alpha = 0.55 + 0.4 * (1 - phase);
-    skylineNear.alpha = 0.7 + 0.3 * (1 - phase);
+  function setSkylineMood(phase: number, season: Season = "autumn") {
     // Atmospheric haze deepens at dusk/dawn; thinner at high noon.
     const duskBoost = 4 * phase * (1 - phase); // 0..1 peaks at phase=0.5
+    // Atmospheric perspective: by day the far layer is nearly the colour of
+    // the horizon sky and each nearer layer gains contrast; at night all
+    // three sink to navy. Dusk bleeds the season's glow into the far layers.
+    const palette = SEASON_SKY[season];
+    const horizonDay =
+      (palette.dayHorizon[0] << 16) | (palette.dayHorizon[1] << 8) | palette.dayHorizon[2];
+    const tintFor = (night: number, day: number, hazeMix: number, glowMix: number) =>
+      mixColor(
+        mixColor(night, mixColor(day, horizonDay, hazeMix), phase),
+        palette.glow,
+        glowMix * duskBoost,
+      );
+    farBuildings.tint = tintFor(0x1a2444, 0x8fa6c8, 0.55, 0.3);
+    midBuildings.tint = tintFor(0x0e1636, 0x6c84ad, 0.3, 0.2);
+    nearBuildings.tint = tintFor(0x07102a, 0x4d6590, 0.12, 0.1);
+    // The earth is painted in daylight colours and cooled down at night.
+    groundWorld.tint = mixColor(0x7c86b4, 0xffffff, phase);
+    // Night reaches indoors too: room art cools and dims a little after
+    // dark (lamps and lit windows are drawn on top by the lit-state pass).
+    const roomTint = mixColor(0xb4bade, 0xffffff, Math.min(1, phase * 1.4));
+    roomSprites.tint = roomTint;
+    rooms.tint = roomTint;
+    // Rivals step back until the player's own tower has some presence.
+    rivalsLayer.container.alpha = opts.getStars() < 2 ? 0.55 : 1;
     atmosphericHaze.alpha = 0.7 + 0.3 * duskBoost;
     atmosphericHaze2.alpha = 0.7 + 0.3 * duskBoost;
   }
@@ -2220,15 +2380,16 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       const height = Math.abs(lowY - highY);
       // Color + intensity ramp: amber early, red middle, alarm-red worst.
       let color = 0xffae5a;
-      let baseAlpha = 0.18;
-      if (sp.waiting >= auraAlarm) { color = 0xff5050; baseAlpha = 0.36; }
-      else if (sp.waiting >= auraRed) { color = 0xff7a3a; baseAlpha = 0.28; }
+      let baseAlpha = 0.14;
+      if (sp.waiting >= auraAlarm) { color = 0xff5050; baseAlpha = 0.26; }
+      else if (sp.waiting >= auraRed) { color = 0xff7a3a; baseAlpha = 0.2; }
       const pulse = sp.waiting >= auraRed
         ? 0.5 + 0.5 * Math.sin(elapsed * 0.0048)
         : 0.7 + 0.3 * Math.sin(elapsed * 0.003);
       const alpha = baseAlpha * pulse;
       // Fat soft halo (rounded rect spanning the shaft's vertical run).
-      const padX = 14;
+      // Kept tight to the shaft so the warning does not wash over the rooms beside it.
+      const padX = 5;
       elevatorStress
         .roundRect(cx - CELL_PX / 2 - padX, top - 6, CELL_PX + 2 * padX, height + 12, 8)
         .fill({ color, alpha: alpha * 0.5 });
@@ -2292,7 +2453,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
         if (since !== undefined && tick - since >= ALERT_ARM_DURATION) {
           const floorLabel = sp.byFloor.size === 1
             ? `Etage ${[...sp.byFloor.keys()][0]! + 1}`
-            : `Schacht bei x=${sp.shaftX}`;
+            : "auf mehreren Etagen";
           // Coarsen waiting count so 9 vs 10 vs 11 doesn't churn the toast.
           const coarse = Math.max(scaledAlert, Math.floor(sp.waiting / 2) * 2);
           congestionAlerts.push({
@@ -2634,6 +2795,23 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   const tickerFn = () => {
     const deltaMs = app.ticker.deltaMS;
     elapsed += deltaMs;
+    if (frameTarget && elapsed >= frameDue && !paint) {
+      const k = Math.min(1, deltaMs / 160);
+      camera.x += (frameTarget.x - camera.x) * k;
+      camera.y += (frameTarget.y - camera.y) * k;
+      camera.zoom += (frameTarget.zoom - camera.zoom) * k;
+      if (
+        Math.abs(frameTarget.x - camera.x) < 0.5 &&
+        Math.abs(frameTarget.y - camera.y) < 0.5 &&
+        Math.abs(frameTarget.zoom - camera.zoom) < 0.002
+      ) {
+        camera.x = frameTarget.x;
+        camera.y = frameTarget.y;
+        camera.zoom = frameTarget.zoom;
+        frameTarget = null;
+      }
+      applyCamera();
+    }
     redrawGhost();
     // PersonSim writes both the cab visuals and the avatars in one step.
     redrawTenantDots();
@@ -2672,6 +2850,15 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       // balloons + drones + winter aurora. Same pause/season inputs. Pass
       // camera deltas so the layer can apply per-tier parallax (otherwise
       // ambient effects would slide against the city skylines on pan/zoom).
+      skyClouds.update({
+        deltaMs,
+        viewportW: app.renderer.width,
+        horizonY: horizonScreenY,
+        dayPhase: lastDayPhase < 0 ? 0 : lastDayPhase,
+        glow: SEASON_SKY[season].glow,
+        paused: isPaused,
+        cameraDx: camera.x - initialCameraX,
+      });
       skyAmbience.update({
         deltaMs,
         elapsed,
@@ -2835,6 +3022,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     // also set (metropolis-view), ease it on the same curve so position and
     // scale arrive together rather than racing.
     if (focusTarget || zoomTarget !== null) {
+      releaseAutoFrame();
       const w = app.renderer.width;
       const h = app.renderer.height;
       if (zoomTarget !== null) {
@@ -2889,11 +3077,19 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
     const phase = dayPhase(opts.getClockTick());
     const currentSeason = getSeason(opts.getClockTick());
     const seasonChanged = currentSeason !== lastSeason;
+    // The sun's position follows the hour, so the sky alone is repainted
+    // every 20 sim-minutes even while the day phase sits flat at noon.
+    const hourNow = (opts.getClockTick() % 1440) / 60;
+    if (Math.abs(hourNow - skyHour) > 1 / 3 && Math.abs(phase - lastDayPhase) <= 0.06 && !seasonChanged) {
+      skyHour = hourNow;
+      retintForDay(phase, currentSeason);
+    }
     if (Math.abs(phase - lastDayPhase) > 0.06 || seasonChanged) {
+      skyHour = hourNow;
       lastDayPhase = phase;
       lastSeason = currentSeason;
       retintForDay(phase, currentSeason);
-      setSkylineMood(phase);
+      setSkylineMood(phase, currentSeason);
       // Interior lit-state and shadow direction depend on dayPhase, so refresh
       // both when the sun moves a meaningful amount.
       redrawRooms();
@@ -3026,7 +3222,10 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
   }
 
   return {
-    refreshRooms: redrawRooms,
+    refreshRooms: () => {
+      redrawRooms();
+      if (autoFrame) retargetFrame();
+    },
     burstConfetti: (sx, sy) => effects.burstConfetti(sx, sy),
     floatTextWorld: (wx, wy, text, color) => {
       const s = worldToScreen(wx, wy);
@@ -3133,6 +3332,7 @@ export async function createGameScene(opts: GameSceneOptions): Promise<GameScene
       streetLife.destroy();
       seasonParticles.destroy();
       skyAmbience.destroy();
+      skyClouds.destroy();
       spriteRenderer.destroy();
       app.canvas.remove();
       releaseFilterBindGroup(app.renderer);

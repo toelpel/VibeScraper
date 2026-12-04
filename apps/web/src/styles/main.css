@@ -53,7 +53,10 @@
 
   --font-display: "Limelight", "Cinzel Decorative", serif;
   --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
+  /* Numbers use the body face with tabular figures. JetBrains Mono's
+     slashed zero made "$1,000,000" read as "$1,888,888" at HUD sizes. */
+  --font-mono: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
 
   --ease-out-fancy: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-panel: 480ms;
@@ -260,7 +263,34 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
     0 20px 60px -20px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   animation: rise-in 1100ms var(--ease-out-fancy) 420ms both;
+  flex-direction: column;
+  align-items: center;
+  max-width: calc(100vw - 32px);
 }
+.start__menu-main {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+}
+.start__menu-util {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--c-text-mute);
+  font-size: 12px;
+}
+.menu-link {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--c-text-dim);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  transition: color 180ms ease;
+}
+.menu-link:hover { color: var(--c-accent); }
 
 .menu-btn {
   position: relative;
@@ -313,6 +343,16 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
 .menu-btn__primary:hover {
   background: linear-gradient(180deg, rgba(245, 196, 81, 0.32), rgba(245, 196, 81, 0.12));
   border-color: var(--c-accent);
+}
+
+.menu-btn__challenge {
+  border-color: rgba(125, 197, 255, 0.35);
+  background: linear-gradient(180deg, rgba(125, 197, 255, 0.12), rgba(125, 197, 255, 0.03));
+}
+.menu-btn__challenge:hover {
+  border-color: rgba(125, 197, 255, 0.7);
+  background: linear-gradient(180deg, rgba(125, 197, 255, 0.2), rgba(125, 197, 255, 0.06));
+  box-shadow: 0 12px 24px -12px rgba(125, 197, 255, 0.45);
 }
 
 .start__version {
@@ -679,7 +719,7 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
 }
 .build-menu__grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   padding: 0 1px;
 }
@@ -689,10 +729,10 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  aspect-ratio: 1 / 1.12;
+  gap: 1px;
+  min-height: 70px;
   min-width: 0;
-  padding: 5px 3px 4px;
+  padding: 6px 3px 5px;
   border-radius: 10px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.02));
   border: 1px solid rgba(255, 255, 255, 0.05);
@@ -722,12 +762,37 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   opacity: 1;
 }
 .build-tile__icon {
-  font-size: 28px;
+  font-size: 24px;
   line-height: 1;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
   pointer-events: none;
   position: relative;
   z-index: 1;
+}
+/* Every tile carries its name: an icon-only grid made the player hover
+   twenty tiles to learn what they are. */
+.build-tile__name {
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0;
+  color: var(--c-text);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  pointer-events: none;
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+}
+.build-tile--locked .build-tile__name { color: var(--c-text-dim); }
+.build-tile__cost--locked {
+  font-family: var(--font-body);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(245, 196, 81, 0.75);
 }
 .build-tile__cost {
   font-family: var(--font-mono);
@@ -758,7 +823,7 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   color: var(--c-accent);
 }
 .build-tile--locked {
-  opacity: 0.55;
+  opacity: 0.7;
   cursor: pointer;
   background: rgba(10, 14, 28, 0.4);
 }
@@ -819,11 +884,16 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
 
 /* ---------- Clock HUD ---------- */
 
+/* Top-HUD layout: row 1 = StatusBar (left) + ActionRail (right); row 2 =
+   ClockHud + PulseBar side by side, centred on the play area (viewport minus
+   the build rail). Row 1 can't hold the clock too below ~1900 px without the
+   three chips overlapping, so the clock lives in row 2 at every width. The
+   pair is anchored on a shared divide line so neither needs the other's
+   measured width. */
 .clock-hud {
   position: absolute;
-  top: var(--edge);
-  left: 50%;
-  transform: translateX(-50%);
+  top: var(--hud-row2-top, 78px);
+  right: calc(50% + var(--right-rail-offset) / 2 + 96px);
   background: var(--surf-1);
   border: 1px solid var(--gold-line);
   border-radius: var(--r-md);
@@ -886,8 +956,8 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
    itself. Self-pulses to read as a ceremonial banner. */
 .clock-hud-holiday {
   position: absolute;
-  top: calc(var(--edge) + 70px);
-  left: 50%;
+  top: calc(var(--hud-row2-top, 78px) + 62px);
+  left: calc(50% - var(--right-rail-offset) / 2);
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -1653,12 +1723,11 @@ body.mobile-sheet-open {
   }
   .start { padding: 16px; }
   .start__menu {
-    flex-wrap: wrap;
-    justify-content: center;
     padding: 12px;
     gap: 10px;
     max-width: calc(100vw - 24px);
   }
+  .start__menu-main { gap: 10px; }
   .menu-btn {
     min-width: 0;
     flex: 1 1 240px;
@@ -1689,7 +1758,7 @@ body.mobile-sheet-open {
   /* Build-menu compact widths when expanded — even when the rail is open
      it shouldn't eat half the screen. */
   .build-menu { width: 184px; padding: 10px 8px 8px; }
-  .build-menu__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .build-menu__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
   .build-tile { padding: 4px 2px 3px; }
   .build-tile__icon { font-size: 24px; }
   .build-tile__cost { font-size: 9px; }

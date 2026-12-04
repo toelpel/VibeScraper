@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEMOLITION_REFUND_RATIO, STAR_GATES, STARTING_TECH_POINTS } from "@vibescraper/shared";
 import { computed } from "vue";
 import { useUiStore } from "../stores/ui.js";
 
@@ -12,32 +13,40 @@ interface Step {
   cta: string;
 }
 
+const refundPct = Math.round(DEMOLITION_REFUND_RATIO * 100);
+const gate2 = STAR_GATES.find((g) => g.stars === 2)!;
+
+/**
+ * Four short cards: what the game is, how to build, how to grow, where the
+ * next goal is. Facts are read from the rules (refund ratio, start tech
+ * points, the 2★ gate) so the card can never drift from the sim again.
+ */
 const STEPS: Step[] = [
   {
     title: "Willkommen im Tower",
     body:
-      "Du bist Chefarchitekt:in eines neuen Hochhauses. Lass eine pulsierende Mini-Stadt entstehen — Mietshäuser, Büros, Restaurants, Kinos, ein Aufzug-System, das den Verkehr im Griff hat. Jede Etage zählt.",
+      "Aus einer einzelnen Lobby wird ein Hochhaus voller Leben. Du baust, die Menschen ziehen ein — und sagen dir ziemlich deutlich, was ihnen fehlt.",
     anchor: "center",
     cta: "Los geht's",
   },
   {
     title: "Bauen",
     body:
-      "Öffne rechts das Baumenü, wähle eine Raumart und platziere sie mit Linksklick auf einer Etage. Halte Linksklick, um zu schwenken. Mit Rechtsklick reisst du Räume ab (50% Rückerstattung).",
+      `Wähle rechts einen Raum und klicke auf eine Etage — gebaut wird auf der Strasse oder auf bestehenden Räumen. Gedrückt halten zieht eine ganze Reihe. Rechtsklick reisst ab — ${refundPct} % der Kosten kommen zurück. Ein Büro für Einnahmen, eine Condo für Bewohner: das ist der Anfang.`,
     anchor: "right",
     cta: "Verstanden",
   },
   {
-    title: "Aufzüge & Treppen",
+    title: "Kurze Wege",
     body:
-      "Pendelzeit ist der wichtigste Glücks-Hebel. Bau Aufzugsschächte vertikal durch alle Etagen, in denen Bewohner:innen wohnen oder arbeiten. Mehrere Schächte parallel halten Wartezeiten niedrig.",
+      "Wer mehrere Etagen baut, braucht Aufzüge oder Treppen. Je länger der Arbeitsweg, desto unglücklicher die Bewohner — die Pendelzeit steht oben in der Mitte.",
     anchor: "top",
     cta: "Macht Sinn",
   },
   {
-    title: "Tag, Nacht und Wochenende",
+    title: "Forschen und wachsen",
     body:
-      "Die Uhr oben zeigt Tag und Wochentag. Büros laufen werktags, Restaurants und Hotels boomen am Wochenende. Tempo wechselst du mit 1/2/3, Pause mit Leertaste, Hilfe mit ? — und die Audio-Steuerung sitzt oben rechts.",
+      `Du startest mit ${STARTING_TECH_POINTS} Tech-Punkten. Im Tech-Tree (T) schalten sie Shops und Restaurants frei — die bringen Besucher. Der zweite Stern kommt bei ${gate2.peopleMin} Menschen im Tower. Was als Nächstes fehlt, zeigen die Tipps unten rechts.`,
     anchor: "top",
     cta: "Bauen!",
   },

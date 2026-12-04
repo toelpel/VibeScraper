@@ -734,7 +734,7 @@ export const SYNERGY_RULES: SynergyRule[] = [
     withinCells: 99,
     rentMul: 1.05,
     label: "Aufzugs-Wartung",
-    tip: "Werkstatt: +5 %",
+    tip: "Werkstatt hält die Aufzüge in Schuss",
   },
 
   // Speakeasy: zieht Bohemian-Tenants an, aber stört Wohnen direkt darüber.
@@ -805,6 +805,10 @@ export function computeSynergies(rooms: PlacedRoom[]): Map<string, RoomSynergy> 
         if (source.id === beneficiary.id) continue;
         if (!withinRange(beneficiary, source, rule)) continue;
         if (!synergy) synergy = { rentMul: 1, happiness: 0, sources: [] };
+        // A rule counts once per beneficiary, however many sources are in
+        // range. It used to multiply per source, so twenty $80k storage
+        // rooms turned one restaurant into a ×16 money printer.
+        if (synergy.sources.some((s) => s.label === rule.label && s.sourceKind === rule.source)) break;
         synergy.rentMul *= rule.rentMul;
         synergy.happiness += rule.happinessBonus ?? 0;
         synergy.sources.push({
@@ -817,9 +821,33 @@ export function computeSynergies(rooms: PlacedRoom[]): Map<string, RoomSynergy> 
         });
       }
     }
-    if (synergy) out.set(beneficiary.id, synergy);
+    if (synergy) {
+      // Different rules still stack — but only up to a ceiling.
+      synergy.rentMul = Math.max(SYNERGY_RENT_FLOOR, Math.min(SYNERGY_RENT_CAP, synergy.rentMul));
+      synergy.happiness = Math.max(-SYNERGY_HAPPINESS_CAP, Math.min(SYNERGY_HAPPINESS_CAP, synergy.happiness));
+      out.set(beneficiary.id, synergy);
+    }
   }
   return out;
+}
+
+/** Hard ceiling / floor for the combined synergy rent multiplier of one room. */
+export const SYNERGY_RENT_CAP = 2;
+export const SYNERGY_RENT_FLOOR = 0.6;
+/** Largest happiness swing synergies can give one room's people. */
+export const SYNERGY_HAPPINESS_CAP = 10;
+
+let synergyCache: { key: string; map: Map<string, RoomSynergy> } | null = null;
+
+/**
+ * `computeSynergies` memoised on (tick, room count). Happiness is evaluated
+ * once per person per sync; without this every person would recompute the
+ * whole tower's synergy graph.
+ */
+export function synergiesAt(rooms: PlacedRoom[], tick: number): Map<string, RoomSynergy> {
+  const key = `${tick}|${rooms.length}`;
+  if (synergyCache?.key !== key) synergyCache = { key, map: computeSynergies(rooms) };
+  return synergyCache.map;
 }
 
 /** True if `source` is within rule's range of `beneficiary`. */

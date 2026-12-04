@@ -53,7 +53,7 @@ const visualToggles: VOToggle[] = [
   { key: "depth", label: "Tiefe", hint: "Iso-Tiefe + Innenraum-Details" },
   { key: "shadows", label: "Schatten", hint: "Schatten je Sonnenstand" },
   { key: "facadeFx", label: "Fassade", hint: "Banner & Vibe-Krone je Stern-Tier" },
-  { key: "mood", label: "Stimmung", hint: "Heatmap nach Bewohner-Glück" },
+  { key: "mood", label: "Stimmungs-Karte", hint: "Färbt Räume nach dem Glück der Bewohner" },
   { key: "densityMode", label: "Dichte-LOD", hint: "Beim Auszoomen Räume als Kategorie-Bars" },
   { key: "rivals", label: "Rivalen", hint: "Nachbartürme im Hintergrund" },
   { key: "rivalLabels", label: "Rivalen-Namen", hint: "Namensschilder über Rivalen" },

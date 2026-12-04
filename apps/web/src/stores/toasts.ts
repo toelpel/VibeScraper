@@ -25,6 +25,9 @@ export interface Toast {
 
 let nextId = 1;
 
+/** Most auto-dismissing toasts shown at once. */
+const MAX_TRANSIENT = 3;
+
 export const useToastStore = defineStore("toasts", () => {
   const list = ref<Toast[]>([]);
   // Track TTL timers per id so we can cancel them when a key is cleared
@@ -34,7 +37,22 @@ export const useToastStore = defineStore("toasts", () => {
   function push(t: Omit<Toast, "id">, ttlMs = 4500) {
     const id = nextId++;
     const toast: Toast = { id, ...t };
-    list.value = [...list.value, toast];
+    // Cap the transient stack. A burst (six move-ins after dragging out a
+    // row of condos) used to pile up into a column that covered the tower.
+    // The oldest keyless toasts make room; sticky keyed alerts are exempt —
+    // they describe a condition that still holds.
+    const next = [...list.value, toast];
+    let overflow = next.filter((x) => x.key === undefined).length - MAX_TRANSIENT;
+    list.value = next.filter((x) => {
+      if (overflow <= 0 || x.key !== undefined) return true;
+      overflow--;
+      const old = timers.get(x.id);
+      if (old) {
+        clearTimeout(old);
+        timers.delete(x.id);
+      }
+      return false;
+    });
     const timer = setTimeout(() => {
       list.value = list.value.filter((x) => x.id !== id);
       timers.delete(id);

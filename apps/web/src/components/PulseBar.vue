@@ -69,12 +69,12 @@ const commuteColor = computed(() =>
   commute.value.sampleSize > 0 ? gradeColor[commute.value.grade] ?? "var(--c-text)" : "var(--c-text-mute)",
 );
 
-const occupancyTooltip = "Aktuelle Köpfe / verfügbare Plätze im Turm.";
+const occupancyTooltip =
+  "Wer in diesem Moment im Tower ist / Plätze insgesamt. Für die Sterne zählen alle Bewohner, Angestellten und Besucher — siehe Fortschritt unter den Sternen.";
 const vibeTooltip = computed(() => vibeMeta.value.blurb);
 const commuteTooltip =
-  "Durchschnittliche Pendelzeit (Zuhause → Arbeitsplatz).\n" +
-  "Aufzug: 6–16 min/Etage je nach Auslastung. Treppe: 20 min/Etage.\n" +
-  "Tipp: ein Schacht je ~6 Bewohner:innen.";
+  "Durchschnittlicher Arbeitsweg der Bewohner.\n" +
+  "Unter 30 min macht glücklich, ab 60 min kostet es Glück.";
 </script>
 
 <template>
@@ -82,7 +82,7 @@ const commuteTooltip =
     <!-- Menschen / Kapazität -->
     <div class="pulse-bar__cell" :title="occupancyTooltip">
       <div class="pulse-bar__row">
-        <span class="pulse-bar__label">Menschen</span>
+        <span class="pulse-bar__label">Anwesend</span>
         <span class="pulse-bar__value">
           {{ occ.people }}<span class="pulse-bar__sep">/</span>{{ occ.capacity }}
         </span>
@@ -141,13 +141,12 @@ const commuteTooltip =
 <style scoped>
 .pulse-bar {
   position: absolute;
-  /* Sits below the ClockHud (~62 px tall incl. padding) and the floating
-     Holiday-Chip (which adds ~26 px when visible). Keeping a fixed offset
-     here is safe because the holiday pill is a centered chip; the pulse-bar
-     never collides with it horizontally. */
-  top: 92px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Row 2 of the top HUD, right of the ClockHud — both hang off the same
+     divide line (play-area centre − 90 px), see .clock-hud in main.css. */
+  top: var(--hud-row2-top, 78px);
+  left: calc(50% - var(--right-rail-offset) / 2 - 88px);
+  min-height: 60px;
+  align-items: center;
   display: flex;
   align-items: stretch;
   gap: 0;

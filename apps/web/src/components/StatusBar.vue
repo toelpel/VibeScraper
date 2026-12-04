@@ -8,11 +8,18 @@
  */
 import {
   computeEventModifiers,
+  applyScenarioIncome,
+  STAR_GATES,
+  TECH_BRANCH_META,
+  TECH_NODES,
+  totalOccupancyFromState,
   computeIncomeForTick,
+  computeRoomFill,
   computeSynergies,
   computeTechModifiers,
 } from "@vibescraper/shared";
 import { computed } from "vue";
+import { ROOM_DISPLAY } from "../data/room-display.js";
 import { api } from "../lib/api.js";
 import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
@@ -25,6 +32,29 @@ const session = useSessionStore();
 const clock = useClockStore();
 const ui = useUiStore();
 
+/**
+ * What the next star still needs — the same gate `evaluateProgression`
+ * checks, so the tooltip can never promise something the sim won't honour.
+ */
+const nextGate = computed(() => STAR_GATES.find((g) => g.stars === game.state.stars + 1) ?? null);
+const peopleNow = computed(() => totalOccupancyFromState(game.state).people);
+const gateRatio = computed(() => {
+  const gate = nextGate.value;
+  if (!gate) return 1;
+  const kinds = new Set(game.state.rooms.map((r) => r.kind));
+  const parts = [Math.min(1, peopleNow.value / gate.peopleMin), ...gate.requiresKinds.map((k) => (kinds.has(k) ? 1 : 0))];
+  return parts.reduce((a, b) => a + b, 0) / parts.length;
+});
+const starTitle = computed(() => {
+  const gate = nextGate.value;
+  if (!gate) return "5 von 5 Sternen";
+  const kinds = new Set(game.state.rooms.map((r) => r.kind));
+  const rooms = gate.requiresKinds
+    .map((k) => `${ROOM_DISPLAY[k]?.label ?? k} ${kinds.has(k) ? "✓" : "fehlt"}`)
+    .join(" · ");
+  return `${gate.stars}★: ${Math.min(peopleNow.value, gate.peopleMin)}/${gate.peopleMin} Menschen · ${rooms}`;
+});
+
 const cashFormatted = computed(() => `$${game.state.cash.toLocaleString("en-US")}`);
 const synergies = computed(() => computeSynergies(game.state.rooms));
 const techMods = computed(() => computeTechModifiers(game.state.unlockedNodes ?? []));
@@ -32,12 +62,16 @@ const eventMods = computed(() =>
   computeEventModifiers(game.state.events ?? [], game.state.tick),
 );
 const incomeNet = computed(() =>
-  computeIncomeForTick(
-    game.state.rooms,
-    game.state.tick,
-    synergies.value,
-    techMods.value,
-    eventMods.value,
+  applyScenarioIncome(
+    computeIncomeForTick(
+      game.state.rooms,
+      game.state.tick,
+      synergies.value,
+      techMods.value,
+      eventMods.value,
+      computeRoomFill(game.state),
+    ),
+    game.state.scenario?.rules,
   ),
 );
 const incomeFormatted = computed(() => {
@@ -86,12 +120,16 @@ function onBackup() {
   <header class="status-bar">
     <div class="status-bar__brand">
       <span class="status-bar__title">{{ session.activeSaveName ?? "VibeScraper" }}</span>
-      <strong class="status-bar__stars" :title="`${game.state.stars} von 5 Sternen`">
+      <strong class="status-bar__stars" :title="starTitle">
         <span
           v-for="n in 5"
           :key="n"
           :class="['status-bar__star', n <= game.state.stars ? 'status-bar__star--on' : 'status-bar__star--off']"
         >★</span>
+        <!-- Progress toward the next star, visible without hovering. -->
+        <span v-if="nextGate" class="status-bar__gate" aria-hidden="true">
+          <i :style="{ width: `${gateRatio * 100}%` }"></i>
+        </span>
       </strong>
     </div>
 
@@ -103,7 +141,7 @@ function onBackup() {
     </div>
 
     <div class="status-bar__stat">
-      <small>Einnahmen</small>
+      <small>Bilanz</small>
       <strong :class="['status-bar__income', incomePositive ? 'status-bar__income--good' : 'status-bar__income--bad']">
         {{ incomeFormatted }}
       </strong>
@@ -115,7 +153,7 @@ function onBackup() {
       <template #content>
         <strong>Tech-Tree</strong>
         <p v-if="techPoints > 0"><b style="color: var(--c-accent)">{{ techPoints }} TP verfügbar</b> — neue Räume und Boni freischalten.</p>
-        <p v-else>Forschungsbaum mit 60 Knoten in 6 Disziplinen. Punkte verdienst du durch Quests und Stern-Aufstiege.</p>
+        <p v-else>{{ TECH_NODES.length }} Knoten in {{ Object.keys(TECH_BRANCH_META).length }} Zweigen. Tech-Punkte verdienst du mit Zielen und Stern-Aufstiegen.</p>
       </template>
       <button
         class="status-bar__tech"
@@ -128,7 +166,7 @@ function onBackup() {
       </button>
     </Tooltip>
 
-    <Tooltip placement="bottom" text="Lädt eine JSON-Sicherung des aktuellen Turms herunter (Backup für Browser-Wechsel)">
+    <Tooltip placement="bottom" text="Lädt eine JSON-Sicherung des aktuellen Towers herunter (Backup für Browser-Wechsel)">
       <button class="status-bar__menu" @click="onBackup">
         <span>⤓</span>
         <span class="status-bar__menu-label">Backup</span>
@@ -145,6 +183,24 @@ function onBackup() {
 </template>
 
 <style scoped>
+.status-bar__stars { position: relative; padding-bottom: 5px; }
+.status-bar__gate {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.status-bar__gate i {
+  display: block;
+  height: 100%;
+  background: var(--c-accent);
+  transition: width 600ms var(--ease-out-fancy);
+}
+
 .status-bar {
   position: absolute;
   top: var(--edge);
@@ -177,6 +233,10 @@ function onBackup() {
   color: var(--c-accent);
   text-shadow: 0 0 14px rgba(245, 196, 81, 0.18);
   line-height: 1;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .status-bar__stars {
   letter-spacing: 0.1em;
@@ -288,5 +348,10 @@ function onBackup() {
   text-transform: uppercase;
   letter-spacing: 0.18em;
 }
-
+@media (max-width: 1500px) {
+  .status-bar__title { max-width: 130px; }
+  .status-bar__stat { padding: 4px 10px; }
+  .status-bar__menu-label { display: none; }
+  .status-bar__menu { padding: 0 9px; }
+}
 </style>

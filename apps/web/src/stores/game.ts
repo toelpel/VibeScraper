@@ -1,11 +1,14 @@
 import {
+  applyScenarioIncome,
   canScheduleWedding,
   computeEventModifiers,
   computeIncomeForTick,
+  computeRoomFill,
   computeSynergies,
   computeTechModifiers,
   createInitialState,
   evaluateProgression,
+  evaluateScenario,
   eventRollCadence,
   findHostCathedral,
   getTechNode,
@@ -17,12 +20,15 @@ import {
   QUESTS,
   questTechReward,
   researchNode,
+  scenarioMedal,
+  MEDAL_META,
   scheduleWedding as buildWeddingState,
   spawnWeddingGuests,
   starTechReward,
   syncPersons,
   WEDDING_GUEST_COUNT,
   WEDDING_PAYOUT,
+  WEDDING_REPEAT_PAYOUT,
   wishLabel,
   type GameState,
   type RoomKind,
@@ -33,6 +39,9 @@ import { reactive } from "vue";
 import { useAudioStore } from "./audio.js";
 import { useEffectsStore } from "./effects.js";
 import { useToastStore } from "./toasts.js";
+
+/** One tech point per this many sim-minutes (two sim-days). */
+const TECH_TRICKLE_TICKS = 2 * 24 * 60;
 
 export const useGameStore = defineStore("game", () => {
   const state = reactive<GameState>(createInitialState());
@@ -67,6 +76,10 @@ export const useGameStore = defineStore("game", () => {
     // would treat every quest as "new" and silently mark already-completed
     // ones — harmless, but also prevents legitimate payouts on first eval.
     state.seenQuests = next.seenQuests ?? [];
+    // Object.assign would keep the previous tower's scenario if the incoming
+    // save simply has no such key — a sandbox save must never inherit rules.
+    state.scenario = next.scenario ?? null;
+    state.vacatedRoomCooldowns = next.vacatedRoomCooldowns ?? {};
     runPersonSync();
   }
 
@@ -80,7 +93,10 @@ export const useGameStore = defineStore("game", () => {
       const synergies = computeSynergies(state.rooms);
       const techMods = computeTechModifiers(state.unlockedNodes ?? []);
       const eventMods = computeEventModifiers(state.events ?? [], state.tick);
-      const base = computeIncomeForTick(state.rooms, state.tick, synergies, techMods, eventMods);
+      const base = applyScenarioIncome(
+        computeIncomeForTick(state.rooms, state.tick, synergies, techMods, eventMods, computeRoomFill(state)),
+        state.scenario?.rules,
+      );
       state.cash += Math.round(base * 10);
     }
     // Progression check every 30 sim-minutes.
@@ -138,7 +154,7 @@ export const useGameStore = defineStore("game", () => {
         activeCount += 1;
       };
       if (activeCount < maxConcurrentEvents()) {
-        const fresh = maybeTriggerEvent(state.tick, state.rooms, state.stars, activeCount);
+        const fresh = maybeTriggerEvent(state.tick, state.rooms, state.stars, activeCount, state.seed);
         if (fresh) pushEvent(fresh);
       }
       // Rival-driven events share the same cadence + budget but live on a
@@ -160,11 +176,58 @@ export const useGameStore = defineStore("game", () => {
     // newly-built rooms, retires people whose room was demolished, and emits
     // move-in/check-in events to the toast feed.
     if (state.tick % 60 === 0) {
-      runPersonSync();
+      runPersonSync(true);
+    }
+
+    // Research budget: one tech point every two sim-days. Quests and stars
+    // are a finite supply (135 TP against a 450 TP tree), so without a
+    // trickle a player who researched "the wrong" branches could be locked
+    // out of the Cathedral for good.
+    if (state.tick % TECH_TRICKLE_TICKS === 0) {
+      state.techPoints = (state.techPoints ?? 0) + 1;
     }
 
     // Wedding lifecycle — scheduled → active → completed → null.
     advanceWedding();
+
+    // Scenario verdict — cheap, but objectives only move on the slower
+    // cadences above, so every 10 sim-minutes is plenty.
+    if (state.scenario && state.tick % 10 === 0) checkScenario();
+  }
+
+  /**
+   * Decide a running scenario: all objectives met → won, deadline passed →
+   * lost. The verdict is written into the save once and never revisited;
+   * GameScreen watches `scenario.status` to open the result modal.
+   */
+  function checkScenario() {
+    const sc = state.scenario;
+    if (!sc || sc.status !== "running") return;
+    const verdict = evaluateScenario(state);
+    if (verdict !== "won" && verdict !== "lost") return;
+    sc.status = verdict;
+    sc.endTick = state.tick;
+    const toasts = useToastStore();
+    if (verdict === "won") {
+      const medal = scenarioMedal(sc);
+      toasts.push(
+        {
+          kind: "celebrate",
+          title: `${sc.title} — geschafft!`,
+          message: medal ? `${MEDAL_META[medal].label}-Medaille` : "Alle Ziele erreicht.",
+          icon: medal ? MEDAL_META[medal].icon : "🏆",
+        },
+        7000,
+      );
+      const fx = useEffectsStore();
+      fx.celebrate();
+      fx.celebrateBig(9000);
+    } else {
+      toasts.push(
+        { kind: "warn", title: "Zeit abgelaufen", message: `${sc.title} ist gescheitert.`, icon: "⏳" },
+        7000,
+      );
+    }
   }
 
   /**
@@ -230,8 +293,9 @@ export const useGameStore = defineStore("game", () => {
     } else if (w.phase === "active" && tick >= w.endTick) {
       // Vows said. Pay out, fire the celebration, and — if this is the
       // player's first wedding — flip the win-stamp.
-      state.cash += WEDDING_PAYOUT;
       const isFirstWin = (state.completedAt ?? null) === null;
+      const payout = isFirstWin ? WEDDING_PAYOUT : WEDDING_REPEAT_PAYOUT;
+      state.cash += payout;
       if (isFirstWin) {
         state.completedAt = tick;
       }
@@ -244,8 +308,8 @@ export const useGameStore = defineStore("game", () => {
           kind: "celebrate",
           title: isFirstWin ? "Der Turm ist vollendet" : "Eine weitere Hochzeit",
           message: isFirstWin
-            ? `Konfetti regnet. +$${WEDDING_PAYOUT.toLocaleString("en-US")}.`
-            : `Die Stadt feiert wieder. +$${WEDDING_PAYOUT.toLocaleString("en-US")}.`,
+            ? `Konfetti regnet. +$${payout.toLocaleString("en-US")}.`
+            : `Die Stadt feiert wieder. +$${payout.toLocaleString("en-US")}.`,
           icon: "🎉",
         },
         7000,
@@ -297,8 +361,13 @@ export const useGameStore = defineStore("game", () => {
     );
   }
 
-  function runPersonSync() {
-    const result = syncPersons(state, state.tick);
+  /**
+   * @param rollMoveOuts only the hourly sync rolls the move-out dice; the
+   *   syncs triggered by building, demolishing or loading must not, or
+   *   every click would be an extra chance to lose an unhappy tenant.
+   */
+  function runPersonSync(rollMoveOuts = false) {
+    const result = syncPersons(state, state.tick, { rollMoveOuts });
     state.persons = result.persons;
     if (result.events.length === 0) return;
     const toasts = useToastStore();
@@ -342,6 +411,7 @@ export const useGameStore = defineStore("game", () => {
     state.rooms.push({ id: `${kind}-${nextRoomId++}`, kind, floor, x });
     evaluateQuests();
     runPersonSync();
+    checkScenario();
   }
 
   function removeRoom(id: string) {
@@ -464,6 +534,9 @@ export const useGameStore = defineStore("game", () => {
     if (!result.ok) return false;
     state.unlockedNodes = result.newUnlocked!;
     state.techPoints = result.newPoints!;
+    // Research quests ("Erste Forschung") should pay the moment they are
+    // met, not up to 20 sim-minutes later.
+    evaluateQuests();
     const node = getTechNode(nodeId);
     if (node) {
       useToastStore().push(

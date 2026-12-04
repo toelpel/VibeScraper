@@ -1,3 +1,4 @@
+import { drawMoon } from "./celestial.js";
 import {
   Application,
   BlurFilter,
@@ -182,25 +183,8 @@ export async function createStartScreenScene(
     const moonY = horizonY * 0.24;
     const moonR = Math.min(w, h) * 0.038;
     moonHalo.clear();
-    for (let i = 0; i < 9; i++) {
-      moonHalo
-        .circle(moonX, moonY, moonR * (1.6 + i * 0.75))
-        .fill({ color: 0xffe8b0, alpha: 0.05 - i * 0.0045 });
-    }
     moon.clear();
-    moon.circle(moonX, moonY, moonR).fill({ color: 0xfff3d0, alpha: 0.95 });
-    moon.circle(moonX - moonR * 0.22, moonY - moonR * 0.18, moonR * 0.88).fill({
-      color: 0xfff8e0,
-    });
-    // Tiny crater shadows
-    moon.circle(moonX + moonR * 0.22, moonY - moonR * 0.08, moonR * 0.08).fill({
-      color: 0xe8daa2,
-      alpha: 0.55,
-    });
-    moon.circle(moonX - moonR * 0.12, moonY + moonR * 0.22, moonR * 0.06).fill({
-      color: 0xe8daa2,
-      alpha: 0.45,
-    });
+    drawMoon(moon, moonX, moonY, moonR, 1);
 
     // ---------- Far city ----------
     farBuildings.clear();
@@ -456,7 +440,14 @@ export async function createStartScreenScene(
 
     // ---------- Vignette ----------
     vignette.clear();
-    vignette.rect(0, 0, w, h).stroke({ color: 0x000000, alpha: 0.5, width: 60 });
+    // Edge darkening as many thin, faint frames — one fat 60px stroke drew a
+    // hard-edged dark border 30px inside the viewport.
+    for (let i = 0; i < 24; i++) {
+      const inset = i * 5;
+      vignette
+        .rect(inset, inset, w - inset * 2, h - inset * 2)
+        .stroke({ color: 0x000000, alpha: 0.06 * (1 - i / 24), width: 6 });
+    }
     const cx = w / 2;
     const cy = h / 2;
     const maxR = Math.hypot(w, h) * 0.8;

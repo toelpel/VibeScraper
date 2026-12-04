@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import ActionRail from "../components/ActionRail.vue";
 import AlbumPanel from "../components/AlbumPanel.vue";
 import AudioToggle from "../components/AudioToggle.vue";
@@ -16,6 +16,8 @@ import PulseBar from "../components/PulseBar.vue";
 import QuestsPanel from "../components/QuestsPanel.vue";
 import RivalsPanel from "../components/RivalsPanel.vue";
 import RoomDetail from "../components/RoomDetail.vue";
+import ScenarioHud from "../components/ScenarioHud.vue";
+import ScenarioResultModal from "../components/ScenarioResultModal.vue";
 import StatusBar from "../components/StatusBar.vue";
 import TechTreePanel from "../components/TechTreePanel.vue";
 import TenantsPanel from "../components/TenantsPanel.vue";
@@ -35,7 +37,23 @@ import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
 
-import { computeVibe, getHoliday, hourOfDay, isWeekend } from "@vibescraper/shared";
+import {
+  computeTowerScore,
+  computeVibe,
+  createScenarioState,
+  dailySeed,
+  getAchievement,
+  getHoliday,
+  QUESTS,
+  hourOfDay,
+  isWeekend,
+  scenarioDaysElapsed,
+  scenarioMedal,
+  resolveScenarioDef,
+} from "@vibescraper/shared";
+import { submitRecord } from "../lib/records.js";
+import { isTypingTarget, setModalOpen } from "../lib/modal.js";
+import { syncAchievements } from "../lib/achievements.js";
 import { useEffectsStore } from "../stores/effects.js";
 import { useToastStore } from "../stores/toasts.js";
 
@@ -64,6 +82,114 @@ watch(
   { immediate: true, deep: true },
 );
 
+// Achievements: re-check once per sim-hour and on every structural change.
+// `syncAchievements` returns only what is new, so each one toasts once —
+// ever, across all towers. Capped per pass: loading a mature tower into a
+// fresh browser would otherwise bury the HUD under a dozen toasts.
+watch(
+  () =>
+    `${Math.floor(game.state.tick / 60)}|${game.state.rooms.length}|${game.state.stars}|${(game.state.unlockedNodes ?? []).length}`,
+  () => {
+    const fresh = syncAchievements(game.state);
+    if (fresh.length === 0) return;
+    for (const id of fresh.slice(0, 3)) {
+      const a = getAchievement(id);
+      if (!a) continue;
+      toasts.push({ kind: "celebrate", title: `Erfolg: ${a.title}`, message: a.blurb, icon: a.icon }, 6500);
+    }
+    if (fresh.length > 3) {
+      toasts.push(
+        { kind: "celebrate", title: `+${fresh.length - 3} weitere Erfolge`, message: "Alle in der Ruhmeshalle im Hauptmenü.", icon: "🏆" },
+        6500,
+      );
+    }
+    fx.celebrate();
+  },
+);
+
+// Scenario verdict: the game store flips `scenario.status` exactly once.
+// Loading an already-decided save never passes through "running" while this
+// screen is mounted, so the modal only opens for a verdict reached in play.
+const scenarioResultVisible = ref(false);
+const scenarioNewRecord = ref(false);
+watch(
+  () => game.state.scenario?.status,
+  (now, prev) => {
+    if (prev !== "running" || (now !== "won" && now !== "lost")) return;
+    const sc = game.state.scenario!;
+    scenarioNewRecord.value = false;
+    if (now === "won") {
+      const medal = scenarioMedal(sc);
+      if (medal) {
+        scenarioNewRecord.value = submitRecord(sc.id, {
+          medal,
+          days: scenarioDaysElapsed(sc, game.state.tick),
+          score: computeTowerScore(game.state).total,
+          at: new Date().toISOString(),
+        });
+      }
+      void photo.autoMemory({
+        title: `${sc.title} · geschafft`,
+        blurb: "Alle Szenario-Ziele erreicht.",
+        pinned: true,
+      });
+    }
+    clock.pause();
+    scenarioResultVisible.value = true;
+  },
+);
+function closeScenarioResult() {
+  scenarioResultVisible.value = false;
+  clock.resume();
+}
+/**
+ * Start the same scenario again as a fresh tower. The finished run stays in
+ * the saves list untouched; the retry is a new save with a new seed (the
+ * daily keeps its fixed seed, so it stays comparable).
+ */
+async function retryScenario() {
+  const sc = game.state.scenario;
+  if (!sc) return;
+  const def = resolveScenarioDef(sc.id);
+  if (!def) {
+    toasts.push({ kind: "warn", title: "Szenario nicht gefunden", message: "Starte es bitte aus dem Hauptmenü neu.", icon: "⚠" });
+    return;
+  }
+  const dailyMatch = /^daily-(\d{4}-\d{2}-\d{2})$/.exec(sc.id);
+  const seed = dailyMatch ? dailySeed(dailyMatch[1]) : Math.floor(Math.random() * 2 ** 31);
+  const fresh = createScenarioState(def, seed);
+  try {
+    // Flush the decided run first so its verdict is not lost.
+    if (session.activeSaveId != null) {
+      const res = await api.updateSave(session.activeSaveId, game.state);
+      session.setEtag(res.etag ?? null);
+    }
+    const created = await api.createSave(def.title, fresh);
+    scenarioResultVisible.value = false;
+    game.loadState(fresh);
+    ui.resetEndgameAck();
+    session.enterGame(created.id, def.title, created.etag ?? null);
+    lastSavedSignature = "";
+    clock.setSpeed(1);
+  } catch (e) {
+    toasts.push({ kind: "warn", title: "Neustart fehlgeschlagen", message: e instanceof Error ? e.message : "Server nicht erreichbar", icon: "⚠" });
+  }
+}
+
+/** Leave from the result modal: flush the verdict to the server first. */
+async function leaveToMenu() {
+  scenarioResultVisible.value = false;
+  if (session.activeSaveId != null) {
+    try {
+      const res = await api.updateSave(session.activeSaveId, game.state);
+      session.setEtag(res.etag ?? null);
+    } catch {
+      /* ignore: the autosave already holds everything but the last seconds */
+    }
+  }
+  session.backToStart();
+}
+
 // Win-state: open the endgame modal exactly once when the player's first
 // wedding completes (state.completedAt flips from null to a tick value).
 // Loading a save that's already completed shouldn't re-open the modal —
@@ -77,7 +203,7 @@ watch(
       // Auto-pin the wedding moment to the album.
       void photo.autoMemory({
         title: "Hochzeit · vollendet",
-        blurb: "Der Turm hat seine erste Hochzeit gefeiert.",
+        blurb: "Der Tower hat seine erste Hochzeit gefeiert.",
         pinned: true,
       });
     }
@@ -109,7 +235,7 @@ watch(
       const newest = game.state.completedQuests?.[now - 1];
       if (newest) {
         void photo.autoMemory({
-          title: `Quest · ${newest}`,
+          title: `Ziel · ${QUESTS.find((q) => q.id === newest)?.title ?? newest}`,
           blurb: "Auftrag erfüllt",
         });
       }
@@ -149,13 +275,73 @@ import { useBuildStore } from "../stores/build.js";
 
 const build = useBuildStore();
 
+// A modal overlay is in front of the game — game shortcuts go inert (see
+// lib/modal.ts). The tutorial counts: its card explains the very keys the
+// player would otherwise be firing blind underneath it.
+const TUTORIAL_STEPS = 4;
+
+// The sim holds still while the tutorial talks: the clock (and the rent)
+// used to run on behind the cards, so a careful reader started the game
+// hours into the first day.
+let speedBeforeTutorial: typeof clock.speed | null = null;
+watch(
+  () => ui.tutorialStep >= 0 && ui.tutorialStep < TUTORIAL_STEPS,
+  (active) => {
+    if (active) {
+      if (speedBeforeTutorial === null) speedBeforeTutorial = clock.speed || 1;
+      clock.setSpeed(0);
+    } else if (speedBeforeTutorial !== null) {
+      clock.setSpeed(speedBeforeTutorial);
+      speedBeforeTutorial = null;
+    }
+  },
+);
+
+const modalOpen = computed(
+  () =>
+    ui.showTechTree ||
+    ui.activeTopPanel === "help" ||
+    ui.endgameVisible ||
+    scenarioResultVisible.value ||
+    (ui.tutorialStep >= 0 && ui.tutorialStep < TUTORIAL_STEPS),
+);
+watch(modalOpen, (open) => setModalOpen(open), { immediate: true });
+onUnmounted(() => setModalOpen(false));
+
+// Snapshot in the CAPTURE phase. The overlays close themselves on Esc in
+// their own (earlier-registered) bubble listeners, so by the time
+// `onGlobalKey` runs the tree is already gone and `modalOpen` reads false —
+// which is exactly how Esc used to fall through to "cancel build".
+let modalAtKeydown = false;
+function snapshotModal() {
+  modalAtKeydown = modalOpen.value;
+}
+onMounted(() => window.addEventListener("keydown", snapshotModal, true));
+onUnmounted(() => window.removeEventListener("keydown", snapshotModal, true));
+
 function onGlobalKey(e: KeyboardEvent) {
-  // Skip when typing in an input/textarea
-  const t = e.target as HTMLElement | null;
-  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+  if (isTypingTarget(e)) return;
   // Photo mode is K-only — leave Space + Esc for PhotoMode's own handler so
   // they only act on the photo overlay when it's active.
   if (ui.photoModeActive) return;
+  if (modalAtKeydown || modalOpen.value) {
+    // The overlays close themselves on Esc (TechTreePanel, HelpModal). The
+    // one thing Esc must NOT do here is fall through to "cancel build" —
+    // closing the tech tree used to drop the room the player had selected.
+    // T still toggles the tree so the key that opened it also closes it.
+    if ((e.key === "t" || e.key === "T") && ui.showTechTree) {
+      e.preventDefault();
+      ui.toggleTechTree();
+    }
+    // Space on a still-focused HUD button *behind* the modal would click it
+    // (the build tile last clicked toggles its selection off). Buttons
+    // inside the modal keep their native Space activation.
+    if (e.key === " ") {
+      const el = e.target as HTMLElement | null;
+      if (!el?.closest?.(".tech-tree, .dialog, .tutorial-card, [role='dialog']")) e.preventDefault();
+    }
+    return;
+  }
   if (e.key === " ") {
     e.preventDefault();
     if (clock.speed === 0) clock.resume();
@@ -182,7 +368,12 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  clock.setSpeed(1);
+  if (ui.tutorialStep >= 0 && ui.tutorialStep < TUTORIAL_STEPS) {
+    speedBeforeTutorial = 1;
+    clock.setSpeed(0);
+  } else {
+    clock.setSpeed(1);
+  }
   window.addEventListener("keydown", onGlobalKey);
   // Switch the audio engine into the in-game pool (adaptive) — if it's
   // already playing a menu theme, it'll crossfade.
@@ -210,7 +401,7 @@ onMounted(() => {
  */
 function autosaveSignature(): string {
   const s = game.state;
-  return `${s.tick}|${s.cash}|${s.rooms.length}|${(s.persons ?? []).length}|${(s.events ?? []).length}|${(s.unlockedNodes ?? []).length}|${(s.completedQuests ?? []).length}`;
+  return `${s.tick}|${s.cash}|${s.rooms.length}|${(s.persons ?? []).length}|${(s.events ?? []).length}|${(s.unlockedNodes ?? []).length}|${(s.completedQuests ?? []).length}|${s.scenario?.status ?? ""}`;
 }
 
 let lastSavedSignature = "";
@@ -289,7 +480,15 @@ onUnmounted(() => {
     <!-- Desktop tech-tree only — mobile gets its own MobileTechSheet via MobileShell. -->
     <TechTreePanel v-if="!isMobile" />
     <TutorialOverlay />
+    <ScenarioHud />
     <EndgameModal v-if="ui.endgameVisible" />
+    <ScenarioResultModal
+      v-if="scenarioResultVisible && game.state.scenario"
+      :new-record="scenarioNewRecord"
+      @close="closeScenarioResult"
+      @menu="leaveToMenu"
+      @retry="retryScenario"
+    />
     <PhotoMode />
     <AlbumPanel />
   </div>

@@ -59,7 +59,7 @@ function selectPerson(id: string) {
     :open="props.open"
     tall
     title="Menschen"
-    :subtitle="`${persons.length} Personen im Turm`"
+    :subtitle="`${persons.length} Menschen im Tower`"
     @close="emit('close')"
   >
     <div class="people-filter" role="tablist">
@@ -94,7 +94,7 @@ function selectPerson(id: string) {
       </li>
     </ul>
     <div v-else class="people-empty">
-      Noch niemand im Turm. Baue Lobbys, Condos, Hotels & Büros, damit Bewohner einziehen.
+      Noch niemand im Tower. Baue Lobbys, Condos, Hotels & Büros, damit Bewohner einziehen.
     </div>
   </MobileSheet>
 </template>

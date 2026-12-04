@@ -1,6 +1,7 @@
 import { computeCommute } from "./commute.js";
 import type { GameState, TowerStars } from "./game-state.js";
 import type { RoomKind } from "./rooms.js";
+import { totalOccupancyFromState } from "./tenants.js";
 import { dayOfMonth, getSeason, monthOfYear, type Season } from "./time.js";
 
 /**
@@ -14,6 +15,11 @@ export type QuestCondition =
   | { kind: "stars-reached"; stars: TowerStars }
   | { kind: "cash-above"; amount: number }
   | { kind: "any-of-rooms"; rooms: RoomKind[]; count: number }
+  /**
+   * Own at least one of EVERY listed kind. ("any-of-rooms" with count 2 was
+   * used for "ein Restaurant und einen Shop" — two shops satisfied it.)
+   */
+  | { kind: "all-of-rooms"; rooms: RoomKind[] }
   | { kind: "commute-under"; minutes: number }
   | { kind: "wedding-completed" }
   /** Place a specific room during a specific season. */
@@ -23,7 +29,9 @@ export type QuestCondition =
   /** Own at least one of every listed room on a specific calendar date (month/day). */
   | { kind: "rooms-on-date"; rooms: RoomKind[]; month: number; day: number }
   /**
-   * Total simulated population (state.persons.length). Evergreen filler — never
+   * People in the tower right now — the same head count the star gates,
+   * the PulseBar and the scenarios use (`totalOccupancy`: residents,
+   * guests, employees plus current visitors). Evergreen filler — never
    * blocks on tech, scales with the tower's natural growth.
    */
   | { kind: "persons-count"; count: number }
@@ -108,7 +116,7 @@ export const QUESTS: Quest[] = [
   {
     id: "condo-row",
     title: "Wohnzeile",
-    blurb: "5 Condos halten den Wohnanteil im Turm gesund.",
+    blurb: "5 Condos halten den Wohnanteil im Tower gesund.",
     reward: 80_000,
     minStars: 1,
     condition: { kind: "room-count", room: "condo", count: 5 },
@@ -116,7 +124,7 @@ export const QUESTS: Quest[] = [
   {
     id: "evergreen-stairs",
     title: "Hochhaus",
-    blurb: "8 Treppen oder Aufzugschächte — der Turm wächst in die Höhe.",
+    blurb: "8 Treppen oder Aufzugschächte — der Tower wächst in die Höhe.",
     reward: 80_000,
     minStars: 1,
     condition: { kind: "any-of-rooms", rooms: ["stairs", "elevator-shaft"], count: 8 },
@@ -132,7 +140,7 @@ export const QUESTS: Quest[] = [
   {
     id: "first-population",
     title: "Erste Belegschaft",
-    blurb: "20 Personen leben oder arbeiten gleichzeitig im Turm.",
+    blurb: "20 Menschen sind gleichzeitig im Tower.",
     reward: 80_000,
     minStars: 1,
     condition: { kind: "persons-count", count: 20 },
@@ -140,7 +148,7 @@ export const QUESTS: Quest[] = [
   {
     id: "first-research",
     title: "Erste Forschung",
-    blurb: "Erforsche deinen ersten Tech-Knoten — das Forschungsbudget will spielen.",
+    blurb: "Erforsche deinen ersten Tech-Knoten — deine Tech-Punkte wollen ausgegeben werden.",
     reward: 80_000,
     minStars: 1,
     condition: { kind: "nodes-researched", count: 1 },
@@ -156,7 +164,7 @@ export const QUESTS: Quest[] = [
   {
     id: "first-50-people",
     title: "Bewohner-Stadt",
-    blurb: "50 Personen leben oder arbeiten gleichzeitig im Turm.",
+    blurb: "50 Menschen sind gleichzeitig im Tower.",
     reward: 150_000,
     minStars: 1,
     condition: { kind: "persons-count", count: 50 },
@@ -166,7 +174,7 @@ export const QUESTS: Quest[] = [
   {
     id: "first-million",
     title: "Erste Million",
-    blurb: "Erwirtschafte 1 Mio. $ in der Kasse — solider Cashflow.",
+    blurb: "Erwirtschafte $1M in der Kasse — solider Cashflow.",
     reward: 200_000,
     minStars: 2,
     condition: { kind: "cash-above", amount: 1_000_000 },
@@ -177,7 +185,7 @@ export const QUESTS: Quest[] = [
     blurb: "Bau mindestens ein Restaurant und einen Shop.",
     reward: 180_000,
     minStars: 2,
-    condition: { kind: "any-of-rooms", rooms: ["restaurant", "shop"], count: 2 },
+    condition: { kind: "all-of-rooms", rooms: ["restaurant", "shop"] },
   },
   {
     id: "reach-3-stars",
@@ -193,7 +201,7 @@ export const QUESTS: Quest[] = [
     blurb: "Platziere einen Rooftop-Garten und einen EV-Charger.",
     reward: 250_000,
     minStars: 2,
-    condition: { kind: "any-of-rooms", rooms: ["rooftop-garden", "ev-charger"], count: 2 },
+    condition: { kind: "all-of-rooms", rooms: ["rooftop-garden", "ev-charger"] },
   },
   {
     id: "commute-30min",
@@ -230,7 +238,7 @@ export const QUESTS: Quest[] = [
   {
     id: "evergreen-population-30",
     title: "Bewohner-Boom",
-    blurb: "30 Personen leben oder arbeiten gleichzeitig im Turm.",
+    blurb: "30 Menschen sind gleichzeitig im Tower.",
     reward: 120_000,
     minStars: 2,
     condition: { kind: "persons-count", count: 30 },
@@ -248,7 +256,7 @@ export const QUESTS: Quest[] = [
   {
     id: "millionaire",
     title: "Zweite Million",
-    blurb: "Erreiche 2 Mio. $ Kasse — der Turm trägt sich von selbst.",
+    blurb: "Erreiche $2M in der Kasse — der Tower trägt sich von selbst.",
     reward: 300_000,
     minStars: 3,
     condition: { kind: "cash-above", amount: 2_000_000 },
@@ -296,7 +304,7 @@ export const QUESTS: Quest[] = [
   {
     id: "five-million",
     title: "Fünfte Million",
-    blurb: "5 Mio. $ in der Kasse — der Turm wirft konstant Profit ab.",
+    blurb: "$5M in der Kasse — der Tower wirft konstant Profit ab.",
     reward: 400_000,
     minStars: 3,
     condition: { kind: "cash-above", amount: 5_000_000 },
@@ -304,7 +312,7 @@ export const QUESTS: Quest[] = [
   {
     id: "first-100-people",
     title: "Hundertschaft",
-    blurb: "100 Personen gleichzeitig im Turm.",
+    blurb: "100 Menschen gleichzeitig im Tower.",
     reward: 250_000,
     minStars: 3,
     condition: { kind: "persons-count", count: 100 },
@@ -320,7 +328,7 @@ export const QUESTS: Quest[] = [
   {
     id: "evergreen-population-75",
     title: "Vibrierende Skyline",
-    blurb: "75 Personen gleichzeitig im Turm.",
+    blurb: "75 Menschen gleichzeitig im Tower.",
     reward: 180_000,
     minStars: 3,
     condition: { kind: "persons-count", count: 75 },
@@ -346,14 +354,14 @@ export const QUESTS: Quest[] = [
   {
     id: "shadow-night-peak",
     title: "Schattennacht-Peak",
-    blurb: "Habe an Schattennacht (Monat 8 / Tag 30) ein Kino und eine Party-Hall offen.",
+    blurb: "Habe an der Schattennacht (30. Falllaub) ein Kino und einen Ballroom offen.",
     reward: 300_000,
     minStars: 4,
     condition: { kind: "rooms-on-date", rooms: ["cinema", "party-hall"], month: 8, day: 30 },
   },
   {
     id: "evergreen-tower-size-60",
-    title: "Stadt im Turm",
+    title: "Stadt im Tower",
     blurb: "Platziere insgesamt 60 Räume.",
     reward: 180_000,
     minStars: 4,
@@ -362,7 +370,7 @@ export const QUESTS: Quest[] = [
   {
     id: "evergreen-population-150",
     title: "Metropole vertikal",
-    blurb: "150 Personen gleichzeitig im Turm.",
+    blurb: "150 Menschen gleichzeitig im Tower.",
     reward: 200_000,
     minStars: 4,
     condition: { kind: "persons-count", count: 150 },
@@ -378,7 +386,7 @@ export const QUESTS: Quest[] = [
   {
     id: "tech-master",
     title: "Forschungs-Meisterschaft",
-    blurb: "Erforsche 20 Tech-Knoten — die Tech-Tree ist halb erschlossen.",
+    blurb: "Erforsche 20 Tech-Knoten — ein gutes Viertel des Tech-Trees.",
     reward: 500_000,
     minStars: 4,
     condition: { kind: "nodes-researched", count: 20 },
@@ -386,7 +394,7 @@ export const QUESTS: Quest[] = [
   {
     id: "ten-million",
     title: "Zehnte Million",
-    blurb: "10 Mio. $ in der Kasse — der Turm ist eine Marke.",
+    blurb: "$10M in der Kasse — der Tower ist eine Marke.",
     reward: 600_000,
     minStars: 4,
     condition: { kind: "cash-above", amount: 10_000_000 },
@@ -410,6 +418,8 @@ export function isQuestComplete(quest: Quest, state: GameState): boolean {
       return state.rooms.filter((r) => r.kind === c.room).length >= c.count;
     case "any-of-rooms":
       return state.rooms.filter((r) => c.rooms.includes(r.kind)).length >= c.count;
+    case "all-of-rooms":
+      return c.rooms.every((kind) => state.rooms.some((r) => r.kind === kind));
     case "stars-reached":
       return state.stars >= c.stars;
     case "cash-above":
@@ -438,7 +448,7 @@ export function isQuestComplete(quest: Quest, state: GameState): boolean {
       return c.rooms.every((kind) => state.rooms.some((r) => r.kind === kind));
     }
     case "persons-count":
-      return (state.persons ?? []).length >= c.count;
+      return totalOccupancyFromState(state).people >= c.count;
     case "total-room-count":
       return state.rooms.length >= c.count;
     case "nodes-researched":
@@ -454,6 +464,8 @@ export function questProgress(quest: Quest, state: GameState): number {
       return Math.min(1, state.rooms.filter((r) => r.kind === c.room).length / c.count);
     case "any-of-rooms":
       return Math.min(1, state.rooms.filter((r) => c.rooms.includes(r.kind)).length / c.count);
+    case "all-of-rooms":
+      return c.rooms.filter((kind) => state.rooms.some((r) => r.kind === kind)).length / c.rooms.length;
     case "stars-reached":
       return Math.min(1, state.stars / c.stars);
     case "cash-above":
@@ -496,7 +508,7 @@ export function questProgress(quest: Quest, state: GameState): number {
       return partialOwn * 0.6;
     }
     case "persons-count":
-      return Math.min(1, (state.persons ?? []).length / c.count);
+      return Math.min(1, totalOccupancyFromState(state).people / c.count);
     case "total-room-count":
       return Math.min(1, state.rooms.length / c.count);
     case "nodes-researched":

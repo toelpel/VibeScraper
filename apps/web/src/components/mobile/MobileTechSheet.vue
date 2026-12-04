@@ -37,16 +37,16 @@ const ROOM_LABEL: Record<string, string> = {
   restaurant: "Restaurant", shop: "Shop", housekeeping: "Housekeeping",
   security: "Security", cinema: "Kino", "party-hall": "Ballroom",
   metro: "Metro", cathedral: "Cathedral", stairs: "Treppe",
-  "elevator-shaft": "Aufzug", "rooftop-garden": "Dachgarten",
+  "elevator-shaft": "Aufzug", "rooftop-garden": "Rooftop-Garten",
   coworking: "Coworking", "data-center": "Datacenter",
   "ev-charger": "EV-Charger", warehouse: "Lager", gym: "Fitness",
   cafe: "Café", library: "Bibliothek", clinic: "Klinik",
-  "rooftop-bar": "Sky-Bar", "yoga-studio": "Yoga", "podcast-studio": "Podcast",
+  "rooftop-bar": "Rooftop-Bar", "yoga-studio": "Yoga", "podcast-studio": "Podcast",
   "art-gallery": "Galerie",
 };
 
 const BRANCH_ORDER: TechBranch[] = [
-  "commerce", "residential", "hospitality", "tech", "culture", "operations",
+  "commerce", "residential", "hospitality", "tech", "culture", "operations", "underground",
 ];
 
 // 'all' = no branch filter — useful as a default landing state.

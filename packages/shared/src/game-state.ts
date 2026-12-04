@@ -1,6 +1,7 @@
 import type { WorldEvent } from "./events.js";
 import type { Person } from "./persons.js";
 import type { RoomKind } from "./rooms.js";
+import type { ScenarioState } from "./scenarios.js";
 import { STARTING_TECH_POINTS } from "./tech-tree.js";
 import type { WeddingState } from "./wedding.js";
 
@@ -97,6 +98,12 @@ export interface GameState {
    * Optional / additive — older saves migrate transparently with `{}`.
    */
   vacatedRoomCooldowns?: Record<string, number>;
+  /**
+   * The scenario / challenge this tower is being played under, or null for
+   * a plain sandbox tower. Rules and objectives are frozen into the save at
+   * the start of the run — see `scenarios.ts`. Added in schema v8.
+   */
+  scenario?: ScenarioState | null;
 }
 
 /** Soft cap on `state.memories` — the oldest non-pinned entry is dropped. */
@@ -117,13 +124,17 @@ export const VACATED_COOLDOWN_TICKS = 3 * 1440;
  * banner the moment a new game starts. Day 8 is the second Monday of
  * spring: same season feel, no holiday, clean slate.
  *
- * 7 days × 24 h × 60 min/h = 10080 ticks.
+ * …and at 07:00 rather than midnight: the first thing a new player sees
+ * is a morning skyline, and the first office starts earning an hour later
+ * instead of sleeping through eight dark hours at a tenth of its rent.
+ *
+ * 7 days × 24 h × 60 min/h + 7 h × 60 min = 10500 ticks.
  */
-export const NEW_TOWER_START_TICK = 7 * 24 * 60;
+export const NEW_TOWER_START_TICK = 7 * 24 * 60 + 7 * 60;
 
 export function createInitialState(seed: number = Date.now()): GameState {
   return {
-    schemaVersion: 7,
+    schemaVersion: 8,
     seed,
     tick: NEW_TOWER_START_TICK,
     stars: 1,
@@ -144,6 +155,7 @@ export function createInitialState(seed: number = Date.now()): GameState {
     wedding: null,
     completedAt: null,
     memories: [],
+    scenario: null,
   };
 }
 

@@ -11,7 +11,9 @@
  */
 import {
   computeEventModifiers,
+  applyScenarioIncome,
   computeIncomeForTick,
+  computeRoomFill,
   computeSynergies,
   computeTechModifiers,
 } from "@vibescraper/shared";
@@ -32,12 +34,16 @@ const eventMods = computed(() =>
   computeEventModifiers(game.state.events ?? [], game.state.tick),
 );
 const incomeNet = computed(() =>
-  computeIncomeForTick(
-    game.state.rooms,
-    game.state.tick,
-    synergies.value,
-    techMods.value,
-    eventMods.value,
+  applyScenarioIncome(
+    computeIncomeForTick(
+      game.state.rooms,
+      game.state.tick,
+      synergies.value,
+      techMods.value,
+      eventMods.value,
+      computeRoomFill(game.state),
+    ),
+    game.state.scenario?.rules,
   ),
 );
 const incomeDisplay = computed(() => {

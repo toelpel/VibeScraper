@@ -11,7 +11,7 @@
  * continuous scrolling. Hidden when there are too few floors to bother
  * (≤ 6).
  */
-import { ROOM_SPECS, roomMeanHappiness, type RoomKind } from "@vibescraper/shared";
+import { floorLabel, floorShort, ROOM_SPECS, roomMeanHappiness, type RoomKind } from "@vibescraper/shared";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
@@ -230,7 +230,9 @@ const labelFloors = computed(() => {
   const out: number[] = [];
   const { minF, maxF } = floorRange.value;
   for (let f = minF; f < maxF; f++) {
-    if (f === 0 || f % labelEvery.value === 0) out.push(f);
+    // Label the floors whose DISPLAYED number is round ("Etage 5, 10 …" —
+    // index + 1 above ground), plus the ground floor and every basement.
+    if (f === 0 || f < 0 || (f + 1) % labelEvery.value === 0) out.push(f);
   }
   return out;
 });
@@ -248,7 +250,7 @@ function toggleMode() {
 <template>
   <aside v-if="visible" class="mini-map" :class="{ 'mini-map--mood': mode === 'mood' }" aria-label="Mini-Stack-Karte">
     <button class="mini-map__mode" :title="mode === 'category' ? 'Modus: Kategorie · Klick für Stimmung' : 'Modus: Stimmung · Klick für Kategorie'" @click="toggleMode">
-      {{ mode === "category" ? "KAT" : "MOOD" }}
+      {{ mode === "category" ? "KARTE" : "LAUNE" }}
     </button>
     <div class="mini-map__frame" :style="{ height: STRIP_H + 'px' }">
       <!-- On the left edge, the strip hugs the screen border and the labels
@@ -267,7 +269,7 @@ function toggleMode() {
           class="mini-map__row"
           :class="{ 'mini-map__row--ground': row.isGround }"
           :style="{ height: rowH + 'px', background: row.color }"
-          :title="`Etage ${row.floor + 1}`"
+          :title="floorLabel(row.floor)"
         ></div>
 
         <!-- Viewport indicator (gold frame around the currently visible floors) -->
@@ -283,7 +285,7 @@ function toggleMode() {
           class="mini-map__label"
           :class="{ 'mini-map__label--ground': f === 0 }"
           :style="{ top: fromTopPx(f) + 'px' }"
-        >{{ f === 0 ? "EG" : f }}</span>
+        >{{ floorShort(f) }}</span>
       </div>
     </div>
   </aside>

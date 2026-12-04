@@ -3,10 +3,17 @@ import { computeDemand, type DemandItem } from "@vibescraper/shared";
 import { computed, ref } from "vue";
 import { useBuildStore } from "../stores/build.js";
 import { useGameStore } from "../stores/game.js";
+import { useUiStore } from "../stores/ui.js";
+import { ROOM_DISPLAY } from "../data/room-display.js";
 
 const game = useGameStore();
 const build = useBuildStore();
+const ui = useUiStore();
 const expanded = ref(true);
+// One card by default: the list used to cover a third of the tower. The
+// most urgent hint is the one worth the space; the rest is a click away.
+const showAll = ref(false);
+const visibleDemands = computed(() => (showAll.value ? demands.value : demands.value.slice(0, 1)));
 
 const demands = computed<DemandItem[]>(() => computeDemand(game.state));
 const topDemand = computed(() => demands.value[0] ?? null);
@@ -14,7 +21,17 @@ const topDemand = computed(() => demands.value[0] ?? null);
 function pickDemand(d: DemandItem) {
   if (d.suggestedRoomKind) {
     build.select(d.suggestedRoomKind);
+  } else if (d.techNodeId) {
+    // The room that would help is still locked — send the player to the
+    // tech tree instead of selecting something they cannot place.
+    ui.openTechTree();
   }
+}
+
+function cardTitle(d: DemandItem): string {
+  if (d.suggestedRoomKind) return `Klick wählt «${ROOM_DISPLAY[d.suggestedRoomKind]?.label ?? d.suggestedRoomKind}» zum Bauen`;
+  if (d.techNodeId) return "Klick öffnet den Tech-Tree";
+  return "";
 }
 
 function priorityBadge(p: number): string {
@@ -32,8 +49,8 @@ function priorityBadge(p: number): string {
       :title="expanded ? 'Einklappen' : 'Aufklappen'"
       @click="expanded = !expanded"
     >
-      <span class="demand-hud__head-icon">📣</span>
-      <span class="demand-hud__head-label">Bedarf</span>
+      <span class="demand-hud__head-icon">💡</span>
+      <span class="demand-hud__head-label">Tipps</span>
       <span class="demand-hud__head-count">{{ demands.length }}</span>
       <span v-if="topDemand && !expanded" class="demand-hud__head-preview">
         · {{ topDemand.icon }} {{ topDemand.title }}
@@ -43,11 +60,11 @@ function priorityBadge(p: number): string {
     <transition name="demand-fade">
       <ul v-if="expanded" class="demand-hud__list">
         <li
-          v-for="d in demands"
+          v-for="d in visibleDemands"
           :key="d.id"
           class="demand-hud__card"
-          :class="[priorityBadge(d.priority), { 'demand-hud__card--clickable': !!d.suggestedRoomKind }]"
-          :title="d.suggestedRoomKind ? `Bauen: ${d.suggestedRoomKind}` : ''"
+          :class="[priorityBadge(d.priority), { 'demand-hud__card--clickable': !!d.suggestedRoomKind || !!d.techNodeId }]"
+          :title="cardTitle(d)"
           @click="pickDemand(d)"
         >
           <div class="demand-hud__card-icon">{{ d.icon }}</div>
@@ -59,12 +76,29 @@ function priorityBadge(p: number): string {
             </div>
           </div>
         </li>
+        <li v-if="demands.length > 1" class="demand-hud__more">
+          <button @click="showAll = !showAll">
+            {{ showAll ? "weniger zeigen" : `+${demands.length - 1} weitere Tipps` }}
+          </button>
+        </li>
       </ul>
     </transition>
   </div>
 </template>
 
 <style scoped>
+.demand-hud__more { list-style: none; display: flex; justify-content: flex-end; }
+.demand-hud__more button {
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-mid);
+  background: var(--surf-2);
+  color: var(--c-text-dim);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+.demand-hud__more button:hover { color: var(--c-accent); border-color: var(--gold-line-strong); }
+
 .demand-hud {
   /* Hosted inside `.bottom-right-stack` (GameScreen.vue), which owns the
      absolute positioning and stacks DemandHud + EventsHud as one column. */

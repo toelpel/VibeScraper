@@ -13,6 +13,7 @@ import {
   SEASON_LABELS_DE,
   weekdayLabel,
 } from "@vibescraper/shared";
+import { isModalOpen } from "../lib/modal.js";
 import { useGameStore } from "../stores/game.js";
 import { usePhotoStore } from "../stores/photo.js";
 import { useSessionStore } from "../stores/session.js";
@@ -39,6 +40,8 @@ function onKey(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
   if (e.key === "k" || e.key === "K") {
+    // Not behind the tech tree, help or a result dialog.
+    if (isModalOpen() && !ui.photoModeActive) return;
     e.preventDefault();
     ui.togglePhotoMode();
   } else if (e.key === "Escape" && ui.photoModeActive) {

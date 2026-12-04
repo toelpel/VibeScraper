@@ -5,7 +5,10 @@ import {
   ELEVATOR_CAB_CAPACITY,
   ROOM_ECONOMY,
   ROOM_SPECS,
+  applyScenarioIncome,
   cabsForChain,
+  computeRoomFill,
+  occupancyRentFactor,
   canScheduleWedding,
   chainStatsForShaftCell,
   computeSynergies,
@@ -30,6 +33,7 @@ import {
   weekendMultiplier,
   type RoomKind,
   type SynergyChain,
+  floorLabel,
 } from "@vibescraper/shared";
 import { computed, ref } from "vue";
 import { useBuildStore } from "../stores/build.js";
@@ -78,7 +82,7 @@ const LABEL: Record<RoomKind, string> = {
   "art-gallery": "Art-Galerie",
   // Untergrund
   parking: "Tiefgarage",
-  storage: "Lager-UG",
+  storage: "Kellerlager",
   "boiler-room": "Heizungsraum",
   workshop: "Werkstatt",
   laundry: "Wäscherei",
@@ -106,9 +110,12 @@ const details = computed(() => {
   // Mirrors `computeIncomeForTick` so the displayed net matches the actual
   // bookkeeping. Events scale rent only — maintenance is fixed.
   const baseRent = econ.rent * (active ? 1 : 0.1) * wkndMul * seasonMul;
-  const grossRent = baseRent * synMul * techRentMul * eventMul;
+  // Occupancy: an empty condo / unstaffed workplace earns a fraction.
+  const fillMul = occupancyRentFactor(computeRoomFill(game.state).get(r.id));
+  const grossRent = baseRent * synMul * techRentMul * eventMul * fillMul;
   const maintenance = econ.maintenance * techMaintMul;
-  const net = grossRent - maintenance;
+  // Scenario / founder income rules scale a surplus, exactly like the ledger.
+  const net = applyScenarioIncome(grossRent - maintenance, game.state.scenario?.rules);
   const cap = stats.capacity;
   const weekend = isWeekend(game.state.tick);
   return {
@@ -397,7 +404,7 @@ function callOffWedding() {
           {{ LABEL[room.kind] }}
           <span v-if="room.floor < 0" class="room-detail__ug-badge" title="Untergrund-Etage">⛏ UNTERGRUND</span>
         </div>
-        <div class="room-detail__addr">Etage {{ room.floor }}</div>
+        <div class="room-detail__addr">{{ floorLabel(room.floor) }}</div>
       </div>
       <button class="panel__close" @click="close">×</button>
     </header>
@@ -452,7 +459,7 @@ function callOffWedding() {
 
     <!-- Mean happiness of residents/staff in this room -->
     <section v-if="roomHappiness" class="room-detail__happy" :title="`Durchschnitt aus ${peopleHere.length} Person(en)`">
-      <small>Stimmung</small>
+      <small>Glück</small>
       <div class="room-detail__happy-row">
         <strong :style="{ color: roomHappiness.color }">{{ roomHappiness.mean }}/100</strong>
         <span :style="{ color: roomHappiness.color }">{{ roomHappiness.label }}</span>
@@ -514,7 +521,7 @@ function callOffWedding() {
          can see at a glance what their tech research has unlocked here. -->
     <section v-if="elevatorShaftStats" class="room-detail__capacity">
       <ul>
-        <li :title="`Schacht reicht von Etage ${elevatorShaftStats.chainLow + 1} bis ${elevatorShaftStats.chainHigh + 1}`">
+        <li :title="`Schacht reicht von ${floorLabel(elevatorShaftStats.chainLow)} bis ${floorLabel(elevatorShaftStats.chainHigh)}`">
           <span class="room-detail__capacity-icon" aria-hidden="true">📏</span>
           <span class="room-detail__capacity-label">Schacht-Höhe</span>
           <span class="room-detail__capacity-value">
@@ -528,7 +535,7 @@ function callOffWedding() {
             {{ elevatorShaftStats.cabs }}<span v-if="elevatorShaftStats.cabs > 1" style="opacity: 0.6"> parallel</span>
           </span>
         </li>
-        <li title="Plätze pro Kabine (Basis 8 + Tech-Boni)">
+        <li :title="`Plätze pro Kabine (Basis ${ELEVATOR_CAB_CAPACITY} + Tech-Boni)`">
           <span class="room-detail__capacity-icon" aria-hidden="true">👥</span>
           <span class="room-detail__capacity-label">Plätze / Kabine</span>
           <span class="room-detail__capacity-value">
@@ -583,7 +590,7 @@ function callOffWedding() {
               {{ s.bonus >= 0 ? "+" : "" }}{{ Math.round(s.bonus * 100) }}%
             </span>
             <span class="room-detail__syn-label">{{ s.label }}</span>
-            <span v-if="s.happinessBonus !== 0" class="room-detail__syn-happy" :title="`${s.happinessBonus >= 0 ? '+' : ''}${s.happinessBonus} Zufriedenheit`">
+            <span v-if="s.happinessBonus !== 0" class="room-detail__syn-happy" :title="`${s.happinessBonus >= 0 ? '+' : ''}${s.happinessBonus} Glück`">
               {{ s.happinessBonus >= 0 ? "♥" : "✕" }}{{ s.happinessBonus >= 0 ? "+" : "" }}{{ s.happinessBonus }}
             </span>
           </li>
@@ -727,17 +734,17 @@ function callOffWedding() {
         <strong>+${{ Math.round(details.grossRent) }}</strong>
       </div>
       <div>
-        <small>Unterhalt{{ details.techMaintMul !== 1 ? ` (×${details.techMaintMul.toFixed(2)})` : "" }}</small>
+        <small>Wartung{{ details.techMaintMul !== 1 ? ` (×${details.techMaintMul.toFixed(2)})` : "" }}</small>
         <strong>−${{ Math.round(details.maintenance) }}</strong>
       </div>
     </section>
 
     <footer v-if="room.id !== 'lobby-0'" class="room-detail__actions">
-      <button class="room-detail__move" @click="move" title="Raum an einer neuen Stelle absetzen — kostenlos">
-        Verschieben · gratis
+      <button class="room-detail__move" @click="move" title="Raum an einer neuen Stelle absetzen — kostenlos, ausser er wandert tiefer in den Untergrund (Aushub-Differenz)">
+        Verschieben
       </button>
       <button class="room-detail__demolish" @click="demolish">
-        Abreissen · {{ Math.round(details.spec.cost * DEMOLITION_REFUND_RATIO).toLocaleString("en-US") }}$ zurück
+        Abreissen · +${{ (game.state.scenario?.seededRoomIds?.includes(room.id) ? 0 : Math.round(build.effectiveCost(room.kind, room.floor) * DEMOLITION_REFUND_RATIO)).toLocaleString("en-US") }}
       </button>
     </footer>
   </aside>

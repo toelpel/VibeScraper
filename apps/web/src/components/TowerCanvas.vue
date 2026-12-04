@@ -7,6 +7,7 @@ import {
   computeVibe,
   emptyTechModifiers,
   isEventActive,
+  plotBounds,
   ROOM_ECONOMY,
   ROOM_SPECS,
   type TechModifiers,
@@ -81,6 +82,19 @@ onMounted(async () => {
     host: hostRef.value,
     state: game.state,
     getSelectedKind: () => build.selected,
+    canPlaceAt: (floor, x) => build.canPlaceAt(floor, x),
+    placementReason: (floor, x) => build.placementBlocker(floor, x),
+    getPlotLimits: () => {
+      const rules = game.state.scenario?.rules;
+      if (!rules) return null;
+      const bounds = rules.maxWidth !== undefined ? plotBounds(rules.maxWidth) : null;
+      return {
+        minX: bounds?.min,
+        maxX: bounds?.max,
+        maxFloor: rules.maxFloor,
+        noUnderground: rules.noUnderground,
+      };
+    },
     getClockTick: () => game.state.tick,
     getStars: () => game.state.stars,
     getIsPaused: () => clock.speed === 0,
@@ -178,7 +192,19 @@ onMounted(async () => {
     onPlace: (floor, x) => {
       const kind = build.selected;
       const wasMoving = build.movingId !== null;
+      // Ask *before* placing: a failed click should say why, not just do
+      // nothing. (After a successful place the blocker would read "belegt".)
+      const blocker = kind ? build.placementBlocker(floor, x) : null;
       const ok = build.place(floor, x);
+      if (!ok && kind && blocker) {
+        const spec = ROOM_SPECS[kind];
+        scene?.floatTextWorld(
+          (x + spec.width / 2) * CELL_PX,
+          -(floor + spec.height) * FLOOR_PX - 8,
+          blocker,
+          0xe8615a,
+        );
+      }
       if (ok && kind) {
         scene?.refreshRooms();
         const spec = ROOM_SPECS[kind];
@@ -194,9 +220,13 @@ onMounted(async () => {
           // beides ein und matcht damit, was tatsächlich von game.cash abging.
           const paid = build.effectiveCost(kind, floor);
           scene?.floatTextWorld(wx, wy, `−$${paid.toLocaleString("en-US")}`, 0xff9a6a);
-          if (econ.rent > 0) {
+          // Net, not gross — the same figure the tips and the status bar use.
+          const net = Math.round(econ.rent - econ.maintenance);
+          if (net > 0) {
             setTimeout(() => {
-              scene?.floatTextWorld(wx, wy, `+$${econ.rent}/min`, 0x9de6a8);
+              // One line lower than the cost: both float upward at the same
+              // speed, so sharing a start point made them unreadable.
+              scene?.floatTextWorld(wx, wy + 20, `+$${net}/min`, 0x9de6a8);
             }, 260);
           }
         }

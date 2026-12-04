@@ -85,7 +85,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <template #content>
         <strong>Ziele</strong>
         <p v-if="readyQuestCount > 0">{{ readyQuestCount }} {{ readyQuestCount === 1 ? "Ziel ist" : "Ziele sind" }} bereit zum Abschliessen.</p>
-        <p v-else>Aktive Quests mit Fortschrittsbalken — bringen Cash und Tech-Punkte.</p>
+        <p v-else>Offene Ziele mit Fortschrittsbalken — bringen Geld und Tech-Punkte.</p>
       </template>
       <button
         class="action-rail__btn"
@@ -135,7 +135,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     <Tooltip placement="bottom" key-hint="L">
       <template #content>
         <strong>Erinnerungen</strong>
-        <p>Foto-Album mit auto-generierten Schnappschüssen (Sterne, Hochzeiten, Quests) und manuellen Aufnahmen aus dem Foto-Modus (<kbd>K</kbd>).</p>
+        <p>Foto-Album mit auto-generierten Schnappschüssen (Sterne, Hochzeiten, Ziele) und manuellen Aufnahmen aus dem Foto-Modus (<kbd>K</kbd>).</p>
       </template>
       <button
         class="action-rail__btn"

@@ -15,12 +15,24 @@ import { useUiStore } from "../stores/ui.js";
 const game = useGameStore();
 const ui = useUiStore();
 
+/**
+ * The tree is wider than the panel (the detail pane takes a third), so the
+ * right-hand branches start off-screen. The header chips double as jump
+ * links, and the scroller fades at its right edge to show there is more.
+ */
+const graphScroll = ref<HTMLElement | null>(null);
+function scrollToBranch(branch: TechBranch) {
+  const col = BRANCH_ORDER.indexOf(branch);
+  if (col < 0 || !graphScroll.value) return;
+  graphScroll.value.scrollTo({ left: Math.max(0, col * (COL_W + COL_GAP) - 40), behavior: "smooth" });
+}
+
 const ROOM_LABEL: Record<string, string> = {
   lobby: "Lobby", office: "Büro", condo: "Condo", hotel: "Hotel",
   restaurant: "Restaurant", shop: "Shop", housekeeping: "Housekeeping",
   security: "Security", cinema: "Kino", "party-hall": "Ballroom",
   metro: "Metro", cathedral: "Cathedral", stairs: "Treppe",
-  "elevator-shaft": "Aufzug", "rooftop-garden": "Dachgarten",
+  "elevator-shaft": "Aufzug", "rooftop-garden": "Rooftop-Garten",
   coworking: "Coworking", "data-center": "Datacenter",
   "ev-charger": "EV-Charger", warehouse: "Lager", gym: "Fitness",
   cafe: "Café", library: "Bibliothek", clinic: "Klinik",
@@ -33,6 +45,9 @@ const BRANCH_ORDER: TechBranch[] = [
   "tech",
   "culture",
   "operations",
+  // Was missing here: the eight Untergrund nodes existed in the rules but
+  // had no column, so underground rooms could never be researched.
+  "underground",
 ];
 
 // ─────────────── Layout constants ───────────────
@@ -167,9 +182,9 @@ function effectLabel(e: TechEffect): string {
       return `−${pct}% Baukosten · ${categoryLabel(e.category)}`;
     }
     case "happiness-bonus":
-      return `+${e.bonus} Happiness · ${categoryLabel(e.category)}`;
+      return `+${e.bonus} Glück · ${categoryLabel(e.category)}`;
     case "happiness-tower":
-      return `+${e.bonus} Happiness Tower-weit`;
+      return `+${e.bonus} Glück im ganzen Tower`;
     case "pet-rate": {
       const pct = Math.round((e.mul - 1) * 100);
       return `${pct >= 0 ? "+" : ""}${pct}% Haustier-Quote`;
@@ -347,8 +362,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             v-for="b in branchProgress"
             :key="b.branch"
             class="tech-branch-chip"
+            role="button"
+            tabindex="0"
             :style="{ '--branch-color': b.meta.color }"
-            :title="`${b.meta.label}: ${b.got}/${b.total} erforscht`"
+            :title="`${b.meta.label}: ${b.got}/${b.total} erforscht — klicken springt zum Zweig`"
+            @click="scrollToBranch(b.branch)"
+            @keydown.enter.stop="scrollToBranch(b.branch)"
           >
             <span class="tech-branch-chip__dot"></span>
             <span class="tech-branch-chip__label">{{ b.meta.label }}</span>
@@ -376,7 +395,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <div class="tech-panel__body">
         <!-- ─── Tree column ─── -->
         <div class="tech-graph-wrap">
-          <div class="tech-graph-scroll">
+          <div ref="graphScroll" class="tech-graph-scroll">
             <svg
               :width="layoutWidth"
               :height="layoutHeight"
@@ -623,7 +642,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             </div>
 
             <p class="tech-detail__hint">
-              ⓘ Tech-Punkte verdienst du durch Quests (1–4 TP) und Stern-Aufstiege (4–16 TP).
+              ⓘ Tech-Punkte verdienst du mit Zielen (1–4 TP) und Stern-Aufstiegen (4–16 TP). Dazu kommt alle zwei Tage 1 TP Forschungsbudget.
               Du kannst die Reihenfolge der Forschung jederzeit ändern, aber nicht zurücksetzen.
             </p>
           </template>
@@ -727,8 +746,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .tech-branches-progress {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   justify-content: center;
+}
+.tech-branch-chip { cursor: pointer; transition: border-color 160ms ease, transform 160ms ease; }
+.tech-branch-chip:hover { border-color: var(--branch-color); transform: translateY(-1px); }
+.tech-graph-scroll {
+  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
 }
 .tech-branch-chip {
   display: grid;

@@ -6,7 +6,7 @@
  * ActionRail). The dropdown anchors itself top-right under the rail with a
  * dynamic offset that clears the build menu (collapsed vs. expanded).
  */
-import { ROOM_SPECS, totalEmployees, totalGuests, totalResidents, wishLabel, type Person } from "@vibescraper/shared";
+import { floorLabel, floorShort, ROOM_SPECS, totalEmployees, totalGuests, totalResidents, wishLabel, type Person } from "@vibescraper/shared";
 import { computed, ref } from "vue";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
@@ -103,7 +103,7 @@ function happinessColor(score: number): string {
           <span
             v-if="p.happiness !== undefined"
             class="tenants-panel__happy"
-            :title="`Zufriedenheit ${p.happiness}/100`"
+            :title="`Glück ${p.happiness}/100`"
           >
             <span
               class="tenants-panel__happy-bar"
@@ -121,11 +121,11 @@ function happinessColor(score: number): string {
             class="tenants-panel__wish tenants-panel__wish--granted"
             :title="`Wunsch erfüllt: ${wishLabel(p.wish)}`"
           >✨</span>
-          <span v-if="locate(p.homeRoomId)" class="tenants-panel__floor" :title="`Wohnt: Etage ${locate(p.homeRoomId)?.floor}`">
-            🏠{{ locate(p.homeRoomId)?.floor }}
+          <span v-if="locate(p.homeRoomId)" class="tenants-panel__floor" :title="`Wohnt: ${floorLabel(locate(p.homeRoomId)!.floor)}`">
+            🏠{{ floorShort(locate(p.homeRoomId)!.floor) }}
           </span>
-          <span v-if="locate(p.workRoomId)" class="tenants-panel__floor" :title="`Arbeitet: Etage ${locate(p.workRoomId)?.floor}`">
-            💼{{ locate(p.workRoomId)?.floor }}
+          <span v-if="locate(p.workRoomId)" class="tenants-panel__floor" :title="`Arbeitet: ${floorLabel(locate(p.workRoomId)!.floor)}`">
+            💼{{ floorShort(locate(p.workRoomId)!.floor) }}
           </span>
         </li>
       </ul>

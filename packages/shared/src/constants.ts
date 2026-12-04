@@ -1,5 +1,5 @@
 /** Current save-game schema version. Bump on breaking changes and add a migration. */
-export const SAVE_SCHEMA_VERSION = 7;
+export const SAVE_SCHEMA_VERSION = 8;
 
 /** One simulated minute per tick. */
 export const TICK_MINUTES = 1;

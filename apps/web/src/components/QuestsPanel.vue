@@ -6,7 +6,7 @@
  * ActionRail). Anchored under the rail with a right-offset that clears
  * the build menu (collapsed vs. expanded).
  */
-import { isQuestComplete, questProgress, QUESTS } from "@vibescraper/shared";
+import { isQuestComplete, questProgress, questTechReward, QUESTS } from "@vibescraper/shared";
 import { computed } from "vue";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
@@ -39,6 +39,11 @@ function progress(qId: string) {
   return questProgress(q, game.state);
 }
 
+/** "$150k" / "$1M" — the same short money format the build menu uses. */
+function money(v: number): string {
+  return v >= 1_000_000 ? `$${v / 1_000_000}M` : `$${Math.round(v / 1000)}k`;
+}
+
 function isDone(qId: string) {
   const q = QUESTS.find((x) => x.id === qId);
   if (!q) return false;
@@ -69,7 +74,7 @@ function isDone(qId: string) {
         >
           <div class="quest-row__head">
             <strong>{{ q.title }}</strong>
-            <span class="quest-row__reward">+${{ (q.reward / 1000).toFixed(0) }}k</span>
+            <span class="quest-row__reward" title="Belohnung: Kasse und Tech-Punkte">+{{ money(q.reward) }} · +{{ questTechReward(q.reward) }} TP</span>
           </div>
           <div class="quest-row__blurb">{{ q.blurb }}</div>
           <div class="quest-row__bar">
@@ -134,7 +139,9 @@ function isDone(qId: string) {
 .quests-panel__list {
   list-style: none;
   margin: 0;
-  padding: 10px 12px 12px;
+  /* Fade the bottom edge: a row cut mid-text otherwise looks like a bug. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+  padding: 10px 12px 26px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;

@@ -6,6 +6,7 @@
  * ActionRail and the `?` / `H` keyboard shortcuts route through one source
  * of truth.
  */
+import { DEMOLITION_REFUND_RATIO } from "@vibescraper/shared";
 import { onMounted, onUnmounted } from "vue";
 import { useUiStore } from "../stores/ui.js";
 
@@ -34,24 +35,41 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener("keydown", onKey));
 onUnmounted(() => window.removeEventListener("keydown", onKey));
 
-const keys: Array<[string, string]> = [
-  ["Linksklick", "Raum platzieren oder Detail öffnen"],
-  ["Rechtsklick", "Raum abreissen (75% Refund)"],
-  ["Drag", "Kamera bewegen"],
-  ["Mausrad", "Zoomen"],
-  ["W A S D", "Pan"],
-  ["+ / −", "Zoom"],
-  ["0", "Ansicht zurücksetzen"],
-  ["Leertaste", "Pause / Weiter"],
-  ["1 / 2 / 3", "Geschwindigkeit 1× / 3× / 9×"],
-  ["B", "Bau-Menü ein/aus"],
-  ["T", "Tech-Tree öffnen / schliessen"],
-  ["M", "Stimmungs-Heatmap an / aus"],
-  ["Shift + M", "Metropolis-View (Stadt-Panorama)"],
-  ["K", "Foto-Modus (Leertaste löst aus)"],
-  ["L", "Erinnerungen-Album"],
-  ["Esc", "Menü schliessen / Bau abbrechen"],
-  ["? oder H", "Diese Hilfe"],
+const refundPct = Math.round(DEMOLITION_REFUND_RATIO * 100);
+
+const groups: Array<{ title: string; keys: Array<[string, string]> }> = [
+  {
+    title: "Bauen",
+    keys: [
+      ["Linksklick", "Raum platzieren — ohne Auswahl: Raum-Details öffnen"],
+      ["Klicken + Ziehen", "Im Baumodus: Reihe oder Spalte desselben Raums"],
+      ["Rechtsklick auf Raum", `Sofort abreissen (${refundPct} % der Baukosten zurück)`],
+      ["B", "Bau-Menü ein / aus"],
+      ["Esc", "Bauauswahl abbrechen / Fenster schliessen"],
+    ],
+  },
+  {
+    title: "Kamera",
+    keys: [
+      ["Ziehen", "Kamera bewegen (ohne Bauauswahl: links; immer: Mitte oder rechts auf freier Fläche)"],
+      ["W A S D / Pfeile", "Kamera bewegen"],
+      ["Mausrad, + / −", "Zoomen"],
+      ["0", "Ganzen Tower einpassen"],
+      ["Shift + M", "Stadt-Panorama"],
+    ],
+  },
+  {
+    title: "Spiel",
+    keys: [
+      ["Leertaste", "Pause / Weiter"],
+      ["1 / 2 / 3", "Tempo 1× / 3× / 9×"],
+      ["T", "Tech-Tree — Enter erforscht den gewählten Knoten"],
+      ["M", "Stimmungs-Karte an / aus"],
+      ["K", "Foto-Modus (Leertaste löst aus)"],
+      ["L", "Erinnerungen"],
+      ["? oder H", "Diese Hilfe"],
+    ],
+  },
 ];
 </script>
 
@@ -60,12 +78,15 @@ const keys: Array<[string, string]> = [
     <div class="scrim" @click="close"></div>
     <div class="dialog help-dialog" @click.stop>
       <h2>Tastenkürzel</h2>
-      <ul class="help-list">
-        <li v-for="[k, label] in keys" :key="k">
-          <kbd>{{ k }}</kbd>
-          <span>{{ label }}</span>
-        </li>
-      </ul>
+      <template v-for="g in groups" :key="g.title">
+        <h3 class="help-group">{{ g.title }}</h3>
+        <ul class="help-list">
+          <li v-for="[k, label] in g.keys" :key="k">
+            <kbd>{{ k }}</kbd>
+            <span>{{ label }}</span>
+          </li>
+        </ul>
+      </template>
       <div class="dialog__actions">
         <button class="menu-btn menu-btn--ghost" @click="replayTutorial">
           Tutorial neu starten
@@ -75,3 +96,15 @@ const keys: Array<[string, string]> = [
     </div>
   </template>
 </template>
+
+<style scoped>
+.help-dialog { width: clamp(360px, 44vw, 520px); max-height: calc(100vh - 32px); overflow-y: auto; }
+.help-group {
+  margin: 8px 0 -4px;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--c-accent);
+  font-weight: 600;
+}
+</style>

@@ -77,10 +77,11 @@ export function evaluateProgression(
   let target: TowerStars = 1;
   let newlyUnlocked: StarGate | null = null;
   for (const gate of STAR_GATES) {
-    if (people >= gate.peopleMin && hasKinds(rooms, gate.requiresKinds)) {
-      target = gate.stars;
-      if (previousStars < gate.stars) newlyUnlocked = gate;
-    }
+    // Cumulative: a tier only counts while every tier below it holds, so a
+    // hotel-and-restaurant tower without a single office cannot skip 2★.
+    if (people < gate.peopleMin || !hasKinds(rooms, gate.requiresKinds)) break;
+    target = gate.stars;
+    if (previousStars < gate.stars) newlyUnlocked = gate;
   }
   return { stars: target, newUpgrade: newlyUnlocked };
 }

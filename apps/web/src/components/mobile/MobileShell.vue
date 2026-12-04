@@ -104,10 +104,8 @@ function pumpHover(clientX: number, clientY: number) {
   const targetY = clientY - DRAG_OFFSET_Y;
   build.hoverAtScreen?.(clientX, targetY);
   if (build.hoverFloor !== null && build.hoverX !== null) {
-    dragValid.value =
-      !build.collides(build.hoverFloor, build.hoverX) &&
-      build.canAfford() &&
-      build.isUnlocked();
+    // Same verdict the desktop ghost uses — every reason a drop would fail.
+    dragValid.value = build.canPlaceAt(build.hoverFloor, build.hoverX);
   } else {
     dragValid.value = false;
   }

@@ -7,6 +7,7 @@ import {
   UNHAPPY_THRESHOLD,
 } from "./happiness.js";
 import type { RoomKind } from "./rooms.js";
+import { computeTechModifiers } from "./tech-tree.js";
 import { generateWish, isWishSatisfied } from "./wishes.js";
 
 /**
@@ -277,6 +278,9 @@ export const ROOM_EMPLOYEES: Readonly<Partial<Record<RoomKind, number>>> = {
   "wine-cellar": 1,
 };
 
+/** Share of new residents that bring a pet, before tech. */
+export const BASE_PET_RATE = 0.22;
+
 function residentsPerRoom(kind: RoomKind): number {
   return ROOM_RESIDENTS[kind] ?? 0;
 }
@@ -371,7 +375,49 @@ const GUEST_STAY_DAYS_MAX = 4;
  */
 const OFF_TOWER_SPAWN_RATE = 0.6;
 
-export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
+/**
+ * Occupancy per room for the rent model: residents/guests over the room's
+ * resident target, or staff over its staffing target. Rooms that neither
+ * house nor employ anyone are absent (= they always earn full rent).
+ */
+export function computeRoomFill(state: GameState): Map<string, number> {
+  const homes = new Map<string, number>();
+  const jobs = new Map<string, number>();
+  for (const p of state.persons ?? []) {
+    if (p.homeRoomId && (p.role === "resident" || p.role === "guest")) {
+      homes.set(p.homeRoomId, (homes.get(p.homeRoomId) ?? 0) + 1);
+    }
+    if (p.workRoomId) jobs.set(p.workRoomId, (jobs.get(p.workRoomId) ?? 0) + 1);
+  }
+  const fill = new Map<string, number>();
+  for (const room of state.rooms) {
+    const res = residentsPerRoom(room.kind);
+    if (res > 0) {
+      fill.set(room.id, Math.min(1, (homes.get(room.id) ?? 0) / res));
+      continue;
+    }
+    const emp = employeesPerRoom(room.kind);
+    if (emp > 0) fill.set(room.id, Math.min(1, (jobs.get(room.id) ?? 0) / emp));
+  }
+  return fill;
+}
+
+export interface SyncPersonsOptions {
+  /**
+   * Roll the move-out dice for chronically unhappy residents. Only the
+   * hourly sync should: placing or demolishing a room also triggers a sync,
+   * and every extra roll was another hidden 50% chance to lose a tenant.
+   */
+  rollMoveOuts?: boolean;
+}
+
+export function syncPersons(
+  state: GameState,
+  tick: number,
+  options: SyncPersonsOptions = {},
+): SyncPersonsResult {
+  const rollMoveOuts = options.rollMoveOuts ?? true;
+  const petRate = Math.min(0.9, BASE_PET_RATE * computeTechModifiers(state.unlockedNodes ?? []).petRateMul);
   const existing = state.persons ?? [];
   const byHome = new Map<string, Person[]>();
   const byWork = new Map<string, Person[]>();
@@ -460,7 +506,7 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
         lifeStage: stage,
         arrivedTick: tick,
         leavesTick: role === "guest" ? tick + stayDays * 1440 : null,
-        hasPet: role === "resident" && rng() < 0.22,
+        hasPet: role === "resident" && rng() < petRate,
         color: a.color,
         bestFriendId: null,
         wish: null,
@@ -643,6 +689,7 @@ export function syncPersons(state: GameState, tick: number): SyncPersonsResult {
       // Move-out check: chronically unhappy residents may pack up.
       const since = p.unhappySinceTick;
       if (
+        rollMoveOuts &&
         since !== null &&
         since !== undefined &&
         tick - since >= UNHAPPY_GRACE_TICKS

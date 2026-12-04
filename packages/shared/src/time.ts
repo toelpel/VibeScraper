@@ -153,12 +153,12 @@ export interface Holiday {
 }
 
 const HOLIDAY_BY_DATE: Record<string, Holiday> = {
-  "0:1":  { id: "new-year",     label: "Neujahr",        emoji: "🎆", blurb: "Die Stadt feiert den Jahreswechsel — Bars und Party-Halls sind voll." },
-  "1:15": { id: "spring-bloom", label: "Blütentag",      emoji: "🌸", blurb: "Frische Knospen überall — Gärten und Cafés ziehen Spaziergänger an." },
-  "4:21": { id: "midsummer",    label: "Mittsommer",     emoji: "🌞", blurb: "Längster Tag — Rooftops und Bars werden gestürmt." },
-  "7:14": { id: "harvest-fest", label: "Erntefest",      emoji: "🌾", blurb: "Restaurants und Märkte verzeichnen Spitzenumsätze." },
-  "8:30": { id: "shadow-night", label: "Schattennacht",  emoji: "🎃", blurb: "Geisterstunde — Kinos und Party-Halls bersten vor Besuchern." },
-  "11:24": { id: "lights-week", label: "Lichterfest",    emoji: "🕯️", blurb: "Warme Lichter überall — Cafés und Hotels blühen auf." },
+  "0:1":  { id: "new-year",     label: "Neujahr",        emoji: "🎆", blurb: "Die Stadt feiert den Jahreswechsel — in den Bars und Ballrooms wird angestossen." },
+  "1:15": { id: "spring-bloom", label: "Blütentag",      emoji: "🌸", blurb: "Frische Knospen überall — die Stadt spaziert." },
+  "4:21": { id: "midsummer",    label: "Mittsommer",     emoji: "🌞", blurb: "Längster Tag — die Stadt bleibt bis spät auf den Dächern." },
+  "7:14": { id: "harvest-fest", label: "Erntefest",      emoji: "🌾", blurb: "Die Stadt deckt lange Tafeln — es duftet nach frischem Brot." },
+  "8:30": { id: "shadow-night", label: "Schattennacht",  emoji: "🎃", blurb: "Geisterstunde — Kostüme in jedem Flur, Kürbisse in jeder Lobby." },
+  "11:24": { id: "lights-week", label: "Lichterfest",    emoji: "🕯️", blurb: "Warme Lichter in jedem Fenster." },
   "11:30": { id: "year-end",    label: "Silvester",      emoji: "🎇", blurb: "Mitternacht naht — Feuerwerk über der ganzen Skyline." },
 };
 

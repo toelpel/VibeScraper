@@ -70,11 +70,17 @@ export function computeCommute(
   };
 }
 
+/**
+ * Grade bands follow the happiness model (`happiness.ts`): the commute
+ * bonus runs out at 60 min and the penalty starts there, so "gut" must end
+ * at 60 — it used to run to 70, calling a commute "gut" that was already
+ * costing happiness while the hint panel called it "kritisch".
+ */
 export function gradeFor(min: number): CommuteGrade {
   if (min < 30) return "excellent";
-  if (min < 70) return "good";
-  if (min < 120) return "ok";
-  if (min < 200) return "bad";
+  if (min < 60) return "good";
+  if (min < 90) return "ok";
+  if (min < 120) return "bad";
   return "terrible";
 }
 

@@ -27,7 +27,7 @@ function vibeClass(vibe: string) {
     <aside v-if="ui.showRivalsPanel && ui.visualOptions.rivals" class="rivals-panel">
       <header class="rivals-panel__header">
         <h3>Skyline-Rivalen</h3>
-        <button class="rivals-panel__close" @click="ui.toggleRivalsPanel()" title="Schließen">×</button>
+        <button class="rivals-panel__close" @click="ui.toggleRivalsPanel()" title="Schliessen">×</button>
       </header>
       <p class="rivals-panel__hint">
         Nachbartürme wachsen mit dir. Ihr Vibe und ihre Höhe verschieben sich,

@@ -80,6 +80,19 @@ const memorySchema = z.looseObject({
   pinned: z.boolean().optional(),
 });
 
+const scenarioSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  icon: z.string(),
+  rules: z.looseObject({}),
+  objectives: z.array(z.looseObject({ kind: z.string() })),
+  medals: z.looseObject({ goldDays: z.number(), silverDays: z.number() }),
+  startTick: z.number().int(),
+  status: z.union([z.literal("running"), z.literal("won"), z.literal("lost")]),
+  endTick: z.number().int().nullable().optional(),
+  epilogue: z.string().optional(),
+});
+
 export const gameStateSchema = z.object({
   schemaVersion: z.number().int().positive(),
   seed: z.number(),
@@ -97,6 +110,10 @@ export const gameStateSchema = z.object({
   completedAt: z.number().int().nullable().optional(),
   memories: z.array(memorySchema).optional(),
   seenQuests: z.array(z.string()).optional(),
+  // Was missing from the schema until v8 — `z.object` strips unknown keys,
+  // so every load silently reset the move-out cooldowns.
+  vacatedRoomCooldowns: z.record(z.string(), z.number()).optional(),
+  scenario: scenarioSchema.nullable().optional(),
 });
 
 export class SaveMigrationError extends Error {
@@ -207,6 +224,17 @@ function migrateV6ToV7(data: GameState): GameState {
 }
 
 /**
+ * Migration v7 → v8: introduces `scenario` (campaign scenarios, daily and
+ * random challenges). Every existing tower is a sandbox tower, so the field
+ * backfills to null. The bump exists so a v7 client — whose top-level schema
+ * would strip the field — refuses a scenario save instead of silently
+ * turning it into a rule-free sandbox on its next autosave.
+ */
+function migrateV7ToV8(data: GameState): GameState {
+  return { ...data, schemaVersion: 8, scenario: data.scenario ?? null };
+}
+
+/**
  * Parse a raw unknown value into a validated GameState, running migrations
  * forward as schemas evolve.
  */
@@ -238,6 +266,9 @@ export function loadGameState(raw: unknown): GameState {
   }
   if (data.schemaVersion < 7) {
     data = migrateV6ToV7(data);
+  }
+  if (data.schemaVersion < 8) {
+    data = migrateV7ToV8(data);
   }
   return data;
 }

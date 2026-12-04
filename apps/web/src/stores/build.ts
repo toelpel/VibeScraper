@@ -5,8 +5,10 @@ import {
   computeTechModifiers,
   costMulFor,
   excavationMultiplier,
+  hasSupport,
   isLegalFloor,
   isRoomUnlocked,
+  scenarioPlacementError,
   type PlacedRoom,
   type RoomKind,
 } from "@vibescraper/shared";
@@ -43,7 +45,8 @@ export const useBuildStore = defineStore("build", () => {
    */
   function effectiveCost(kind: RoomKind, floor?: number): number {
     const mods = computeTechModifiers(game.state.unlockedNodes ?? []);
-    const baseCost = ROOM_SPECS[kind].cost * costMulFor(mods, kind);
+    const scenarioMul = game.state.scenario?.rules.costMul ?? 1;
+    const baseCost = ROOM_SPECS[kind].cost * costMulFor(mods, kind) * scenarioMul;
     const dig = floor !== undefined ? excavationMultiplier(floor) : 1;
     return Math.round(baseCost * dig);
   }
@@ -70,8 +73,20 @@ export const useBuildStore = defineStore("build", () => {
     hoverX.value = x;
   }
 
+  /**
+   * What relocating the room being moved to `floor` costs: the extra
+   * excavation if it goes deeper, nothing otherwise. Moving used to be free
+   * while the demolition refund followed the *current* floor — build at
+   * street level, drag to −4, demolish, and pocket the difference.
+   */
+  function moveCost(floor: number): number {
+    const room = movingId.value ? game.state.rooms.find((r) => r.id === movingId.value) : null;
+    if (!room) return 0;
+    return Math.max(0, effectiveCost(room.kind, floor) - effectiveCost(room.kind, room.floor));
+  }
+
   function canAfford(floor?: number): boolean {
-    if (movingId.value) return true;
+    if (movingId.value) return floor === undefined || game.state.cash >= moveCost(floor);
     if (!selected.value) return false;
     return game.state.cash >= effectiveCost(selected.value, floor);
   }
@@ -82,7 +97,51 @@ export const useBuildStore = defineStore("build", () => {
     // built).
     if (movingId.value) return true;
     if (!selected.value) return false;
+    if (game.state.scenario?.rules.bannedKinds?.includes(selected.value)) return false;
     return isRoomUnlocked(game.state.unlockedNodes ?? [], selected.value);
+  }
+
+  /**
+   * Why the active scenario forbids the selected room at (floor, x) — a
+   * banned kind, the plot width, the height cap — or null when it is fine.
+   * Relocations obey the plot limits too, otherwise "move" would be a
+   * loophole around them.
+   */
+  function scenarioError(floor: number, x: number): string | null {
+    if (!selected.value) return null;
+    return scenarioPlacementError(game.state.scenario?.rules, selected.value, floor, x);
+  }
+
+  /**
+   * Why a click at (floor, x) would not build — short UI copy — or null
+   * when it would. Mirrors the checks in `place` one by one, ordered so the
+   * most fundamental reason wins ("verboten" before "zu teuer").
+   */
+  function placementBlocker(floor: number, x: number): string | null {
+    const kind = selected.value;
+    if (!kind) return null;
+    const banned = scenarioError(floor, x);
+    if (banned && game.state.scenario?.rules.bannedKinds?.includes(kind)) return banned;
+    if (!isUnlocked()) return "Noch nicht erforscht";
+    const spec = ROOM_SPECS[kind];
+    if (floor < MIN_FLOOR) return "Tiefer geht es nicht";
+    if (!isLegalFloor(kind, floor)) {
+      return spec.requiresUnderground ? "Nur im Untergrund baubar" : "Nicht im Untergrund baubar";
+    }
+    if (!isLegalPlacement(floor)) return "Nur 1× pro Tower";
+    if (!hasSupport(game.state.rooms, kind, floor, x, movingId.value)) {
+      return floor > 0 ? "Braucht Räume darunter" : "Erst die Etage darüber ausheben";
+    }
+    if (banned) return banned;
+    if (collides(floor, x)) return "Platz belegt";
+    if (!canAfford(floor)) return "Kasse reicht nicht";
+    return null;
+  }
+
+  /** Everything `place` checks, without placing — drives the ghost colour. */
+  function canPlaceAt(floor: number, x: number): boolean {
+    if (!selected.value) return false;
+    return placementBlocker(floor, x) === null;
   }
 
   /**
@@ -128,10 +187,14 @@ export const useBuildStore = defineStore("build", () => {
     if (!canAfford(floor)) return false;
     if (!isUnlocked()) return false;
     if (!isLegalPlacement(floor)) return false;
+    if (!hasSupport(game.state.rooms, selected.value, floor, x, movingId.value)) return false;
+    if (scenarioError(floor, x) !== null) return false;
     if (collides(floor, x)) return false;
     if (movingId.value) {
       const id = movingId.value;
+      const fee = moveCost(floor);
       const ok = game.moveRoom(id, floor, x);
+      if (ok && fee > 0) game.spend(fee);
       if (ok) {
         movingId.value = null;
         selected.value = null;
@@ -159,7 +222,10 @@ export const useBuildStore = defineStore("build", () => {
     const room = roomAt(floor, x);
     if (!room) return false;
     if (room.id === "lobby-0") return false;
+    const seeded = game.state.scenario?.seededRoomIds?.includes(room.id) ?? false;
     game.removeRoom(room.id);
+    // Rooms inherited at the start of a scenario cost nothing to build.
+    if (seeded) return true;
     // Refund spiegelt auch die Aushubkosten — wer eine Tiefgarage auf -3 baut
     // und wieder abreisst, bekommt 75% von 1.75× zurück (nicht nur 75% Basis).
     game.credit(Math.round(effectiveCost(room.kind, room.floor) * DEMOLITION_REFUND_RATIO));
@@ -194,11 +260,15 @@ export const useBuildStore = defineStore("build", () => {
     canAfford,
     isUnlocked,
     isLegalPlacement,
+    scenarioError,
+    placementBlocker,
+    canPlaceAt,
     collides,
     place,
     demolishAt,
     roomAt,
     effectiveCost,
+    moveCost,
     placeAtScreen,
     hoverAtScreen,
     setSceneHooks,

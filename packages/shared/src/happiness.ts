@@ -2,6 +2,7 @@ import { diagnoseRoute, elevatorRoute, type ElevatorRoute } from "./elevator.js"
 import type { GameState, PlacedRoom } from "./game-state.js";
 import type { Person } from "./persons.js";
 import type { RoomKind } from "./rooms.js";
+import { synergiesAt } from "./synergies.js";
 import { computeTechModifiers, happinessBonusFor } from "./tech-tree.js";
 import type { Vibe } from "./vibe.js";
 import { computeVibe } from "./vibe.js";
@@ -114,10 +115,52 @@ function clamp(value: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, value));
 }
 
+/**
+ * id → room lookup, rebuilt only when the room list changes. Happiness asks
+ * "which room is this?" several times per person; as a linear scan that was
+ * the single hottest path of the whole sim on a 300-room tower.
+ */
+let roomIndex: {
+  rooms: PlacedRoom[];
+  length: number;
+  lastId: string | undefined;
+  map: Map<string, PlacedRoom>;
+} | null = null;
+
 function findRoom(rooms: PlacedRoom[], id: string | null): PlacedRoom | null {
   if (id === null) return null;
-  for (const r of rooms) if (r.id === id) return r;
-  return null;
+  const lastId = rooms[rooms.length - 1]?.id;
+  if (
+    !roomIndex ||
+    roomIndex.rooms !== rooms ||
+    roomIndex.length !== rooms.length ||
+    roomIndex.lastId !== lastId
+  ) {
+    const map = new Map<string, PlacedRoom>();
+    for (const r of rooms) map.set(r.id, r);
+    roomIndex = { rooms, length: rooms.length, lastId, map };
+  }
+  return roomIndex.map.get(id) ?? null;
+}
+
+/**
+ * How many people live on each floor — computed once per (tick, population)
+ * instead of once per person. The per-person version made crowding
+ * O(persons² × rooms): ~60 million steps per sync at 450 people.
+ */
+let floorCrowd: { key: string; persons: Person[]; byFloor: Map<number, number> } | null = null;
+
+function homesPerFloor(persons: Person[], rooms: PlacedRoom[], tick: number): Map<number, number> {
+  const key = `${tick}|${persons.length}|${rooms.length}`;
+  if (!floorCrowd || floorCrowd.key !== key || floorCrowd.persons !== persons) {
+    const byFloor = new Map<number, number>();
+    for (const p of persons) {
+      const home = findRoom(rooms, p.homeRoomId);
+      if (home) byFloor.set(home.floor, (byFloor.get(home.floor) ?? 0) + 1);
+    }
+    floorCrowd = { key, persons, byFloor };
+  }
+  return floorCrowd.byFloor;
 }
 
 /**
@@ -126,15 +169,35 @@ function findRoom(rooms: PlacedRoom[], id: string | null): PlacedRoom | null {
  * Returns null if the person doesn't have both a home and a workplace in
  * this tower (employees-from-outside don't suffer commute pain in our model).
  */
-function commuteRouteFor(person: Person, rooms: PlacedRoom[]): ElevatorRoute | null {
+function commuteRouteFor(
+  person: Person,
+  rooms: PlacedRoom[],
+  comfortBonus = 0,
+): ElevatorRoute | null {
   const home = findRoom(rooms, person.homeRoomId);
   const work = findRoom(rooms, person.workRoomId);
   if (!home || !work) return null;
-  return elevatorRoute(home, work, rooms);
+  return elevatorRoute(home, work, rooms, { comfortBonus });
 }
 
-function commuteMinutesFor(person: Person, rooms: PlacedRoom[]): number | null {
-  const route = commuteRouteFor(person, rooms);
+/** Extra comfortable cab load from researched elevator tech. */
+function cabComfortBonus(state: GameState): number {
+  return computeTechModifiers(state.unlockedNodes ?? []).cabCapacityBonus;
+}
+
+/**
+ * Happiness from room synergies ("Café nebenan", bass from the speakeasy
+ * below …) for this person's home, or workplace if they live elsewhere.
+ * The ♥ numbers in the build menu and room detail are these values.
+ */
+function synergyHappinessDeltaFor(person: Person, state: GameState, tick: number): number {
+  const anchorId = person.homeRoomId ?? person.workRoomId;
+  if (!anchorId) return 0;
+  return synergiesAt(state.rooms, tick).get(anchorId)?.happiness ?? 0;
+}
+
+function commuteMinutesFor(person: Person, rooms: PlacedRoom[], comfortBonus = 0): number | null {
+  const route = commuteRouteFor(person, rooms, comfortBonus);
   return route ? route.totalMinutes : null;
 }
 
@@ -189,15 +252,11 @@ function amenityLabel(kind: RoomKind): string {
 }
 
 /** -2 per resident on the same floor beyond 4, capped at -10. */
-function crowdingDelta(person: Person, persons: Person[], rooms: PlacedRoom[]): number {
+function crowdingDelta(person: Person, persons: Person[], rooms: PlacedRoom[], tick = 0): number {
   const home = findRoom(rooms, person.homeRoomId);
   if (!home) return 0;
-  let sameFloor = 0;
-  for (const other of persons) {
-    if (other.id === person.id) continue;
-    const otherHome = findRoom(rooms, other.homeRoomId);
-    if (otherHome && otherHome.floor === home.floor) sameFloor++;
-  }
+  // Neighbours on the same floor, not counting the person themselves.
+  const sameFloor = (homesPerFloor(persons, rooms, tick).get(home.floor) ?? 1) - 1;
   if (sameFloor <= 4) return 0;
   return clamp(-(sameFloor - 4) * 2, -10, 0);
 }
@@ -243,7 +302,7 @@ export function computeHappiness(
   let score = HAPPINESS_BASE;
 
   // 1) Commute
-  const commute = commuteMinutesFor(person, state.rooms);
+  const commute = commuteMinutesFor(person, state.rooms, cabComfortBonus(state));
   if (commute !== null) {
     const delta = commuteDelta(commute);
     score += delta;
@@ -280,7 +339,7 @@ export function computeHappiness(
   }
 
   // 4) Crowding
-  const crowd = crowdingDelta(person, state.persons ?? [], state.rooms);
+  const crowd = crowdingDelta(person, state.persons ?? [], state.rooms, tick);
   if (crowd < 0) {
     score += crowd;
     reasons.push("Etage überfüllt");
@@ -320,6 +379,13 @@ export function computeHappiness(
   if (parkingDelta > 0) {
     score += parkingDelta;
     reasons.push(`Tiefgarage im Tower (+${parkingDelta})`);
+  }
+
+  // 8c) Room synergies
+  const synergyDelta = synergyHappinessDeltaFor(person, state, tick);
+  if (synergyDelta !== 0) {
+    score += synergyDelta;
+    reasons.push(synergyDelta > 0 ? `Gute Nachbarschaft (+${synergyDelta})` : `Störende Nachbarn (${synergyDelta})`);
   }
 
   // 9) Worklessness — a resident with no job in the tower drifts unhappy.
@@ -389,7 +455,8 @@ export type HappinessFactorKind =
   | "tech"
   | "wish"
   | "workless"
-  | "parking";
+  | "parking"
+  | "synergy";
 
 export interface HappinessFactor {
   kind: HappinessFactorKind;
@@ -421,7 +488,7 @@ export function computeHappinessReport(
   factors.push({ kind: "base", label: "Grundwert", delta: HAPPINESS_BASE });
 
   // 1) Commute
-  const commuteRoute = commuteRouteFor(person, state.rooms);
+  const commuteRoute = commuteRouteFor(person, state.rooms, cabComfortBonus(state));
   if (commuteRoute !== null) {
     const minutes = commuteRoute.totalMinutes;
     const delta = commuteDelta(minutes);
@@ -483,7 +550,7 @@ export function computeHappinessReport(
   });
 
   // 4) Crowding
-  const crowd = crowdingDelta(person, state.persons ?? [], state.rooms);
+  const crowd = crowdingDelta(person, state.persons ?? [], state.rooms, tick);
   score += crowd;
   factors.push({
     kind: "crowding",
@@ -518,6 +585,21 @@ export function computeHappinessReport(
       });
     }
   }
+
+  // 6b) Room synergies
+  const synergyDelta = synergyHappinessDeltaFor(person, state, tick);
+  score += synergyDelta;
+  factors.push({
+    kind: "synergy",
+    label: "Nachbarschaft",
+    delta: synergyDelta,
+    detail:
+      synergyDelta > 0
+        ? "Synergien am Raum"
+        : synergyDelta < 0
+          ? "Störende Nachbarn"
+          : "Keine Synergie am Raum",
+  });
 
   // 7) Tech-tree
   const techDelta = techHappinessDeltaFor(person, state);

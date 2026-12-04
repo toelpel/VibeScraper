@@ -259,3 +259,39 @@ export function isLegalFloor(kind: RoomKind, floor: number): boolean {
   if (spec.forbidsUnderground && floor < GROUND_FLOOR) return false;
   return true;
 }
+
+/**
+ * Structural support. A room stands on the street (floor 0), or on rooms
+ * that cover every one of its cells on the floor below; underground it
+ * hangs directly under the street (floor -1) or under rooms covering every
+ * cell on the floor above. Without this rule offices could float in mid-air
+ * beside a one-cell lobby — legal, but it never looked like a building.
+ *
+ * Only *placement* is checked. Demolishing a room below is allowed and
+ * leaves an overhang: we do not want a click to be refused because of what
+ * stands on top, and there is no collapse mechanic.
+ *
+ * @param ignoreId the room being relocated — it cannot support itself.
+ */
+export function hasSupport(
+  rooms: readonly { id: string; kind: RoomKind; floor: number; x: number }[],
+  kind: RoomKind,
+  floor: number,
+  x: number,
+  ignoreId?: string | null,
+): boolean {
+  if (floor === GROUND_FLOOR || floor === GROUND_FLOOR - 1) return true;
+  const spec = ROOM_SPECS[kind];
+  // The floor that carries this one: below when above ground, above when under it.
+  const carrier = floor > 0 ? floor - 1 : floor + spec.height;
+  const covered = new Array<boolean>(spec.width).fill(false);
+  for (const r of rooms) {
+    if (r.id === ignoreId) continue;
+    const s = ROOM_SPECS[r.kind];
+    if (carrier < r.floor || carrier >= r.floor + s.height) continue;
+    for (let cx = Math.max(x, r.x); cx < Math.min(x + spec.width, r.x + s.width); cx++) {
+      covered[cx - x] = true;
+    }
+  }
+  return covered.every(Boolean);
+}

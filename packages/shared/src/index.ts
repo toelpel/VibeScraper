@@ -3,6 +3,7 @@ export * from "./rooms.js";
 export * from "./constants.js";
 export * from "./save-io.js";
 export * from "./grid.js";
+export * from "./floor-label.js";
 export * from "./economy.js";
 export * from "./vibe.js";
 export {
@@ -33,3 +34,5 @@ export * from "./elevator.js";
 export * from "./tech-tree.js";
 export * from "./wedding.js";
 export * from "./wishes.js";
+export * from "./scenarios.js";
+export * from "./achievements.js";

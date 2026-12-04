@@ -1,3 +1,4 @@
+import { floorLabel } from "./floor-label.js";
 import type { PlacedRoom } from "./game-state.js";
 import type { NamedTenant } from "./named-tenants.js";
 import type { RoomKind } from "./rooms.js";
@@ -21,20 +22,20 @@ const TEMPLATES: Record<RoomKind, string[]> = {
     "{room}: Floor-Couple zieht ein, bringt eine Katze namens Tofu.",
     "{room}: Laute Party verstummt um {time}.",
     "{room}: Balkon-Tomaten werden gefeiert.",
-    "{room}: {tenant} hängt eine Lichterkette — Floor {floor} glüht.",
+    "{room}: {tenant} hängt eine Lichterkette — {floor} glüht.",
     "{room}: {tenant} probt Klaviersonate um {time}.",
   ],
   hotel: [
     "{room}: Gast checkt spät ein, fragt nach WLAN-Passwort.",
     "{room}: Frühstück um {time} — Rühreier top.",
     "{room}: Suite-Upgrade wegen überbuchtem Floor.",
-    "{room}: {tenant} bucht Longstay-Suite auf Floor {floor}.",
+    "{room}: {tenant} bucht Longstay-Suite auf {floor}.",
     "{room}: {tenant} ({archetype}) lässt Minibar leer zurück.",
   ],
   restaurant: [
     "{room}: Kritiker entdeckt das Menü — Blog-Post kommt.",
     "{room}: Küche improvisiert bei Zutat-Lieferfail.",
-    "{room}: Date auf Floor {floor} verlief erfolgreich.",
+    "{room}: Date auf {floor} verlief erfolgreich.",
   ],
   shop: [
     "{room}: Pop-up zieht Schlange bis in die Lobby.",
@@ -62,51 +63,51 @@ const TEMPLATES: Record<RoomKind, string[]> = {
   housekeeping: [],
   security: [],
   "rooftop-garden": [
-    "Rooftop-Garden: Tomaten-Ernte läuft, Floor {floor} teilt großzügig.",
+    "Rooftop-Garden: Tomaten-Ernte läuft, {floor} teilt grosszügig.",
     "Rooftop-Garden: Yoga-Session bei Sonnenaufgang, {time}.",
     "Rooftop-Garden: Bienen eingezogen — kein Stich bisher.",
   ],
   coworking: [
     "Coworking: Hot-Desk um {time} voll besetzt.",
-    "Coworking: Community-Lunch auf Floor {floor} läuft über.",
+    "Coworking: Community-Lunch auf {floor} läuft über.",
   ],
   "data-center": [
-    "Datacenter: Kühlung läuft heiß — Wartung alarmiert.",
+    "Datacenter: Kühlung läuft heiss — Wartung alarmiert.",
     "Datacenter: Heute volle Uptime, Server schnurren.",
   ],
   "ev-charger": [],
   warehouse: [],
   gym: [
     "Fitness: Spinning-Class um {time} ausgebucht.",
-    "Fitness: PT-Slot frei auf Floor {floor}.",
+    "Fitness: PT-Slot frei auf {floor}.",
     "Fitness: {tenant} bricht Bank-Press-Rekord.",
     "Fitness: Sauna nach Run-Session voll.",
   ],
   cafe: [
     "Café: {tenant} ordert dritten Espresso vor {time}.",
-    "Café: Latte-Art-Workshop auf Floor {floor}.",
+    "Café: Latte-Art-Workshop auf {floor}.",
     "Café: Frühe Schicht — Croissants schon halb leer.",
   ],
   library: [
     "Bibliothek: Lesestunde um {time}, Saal still.",
     "Bibliothek: {tenant} entdeckt vergessenen Bildband.",
-    "Bibliothek: Buch-Tausch-Regal auf Floor {floor} überquillt.",
+    "Bibliothek: Buch-Tausch-Regal auf {floor} überquillt.",
   ],
   clinic: [
     "Klinik: Sprechstunde voll, neue Slots ab {time}.",
-    "Klinik: Floor {floor} meldet Grippewelle abgeklungen.",
+    "Klinik: {floor} meldet Grippewelle abgeklungen.",
     "Klinik: {tenant} bekommt Auffrischungs-Impfung.",
   ],
   "rooftop-bar": [
-    "Rooftop-Bar: Sundown-Set zieht Schlange bis Aufzug Floor {floor}.",
+    "Rooftop-Bar: Sundown-Set zieht Schlange bis Aufzug {floor}.",
     "Rooftop-Bar: Signature-Cocktail um {time} ausverkauft.",
     "Rooftop-Bar: {tenant} chillt mit Aussicht — Selfie-Spot des Abends.",
     "Rooftop-Bar: DJ-Wechsel um {time} — Tanzfläche füllt sich.",
   ],
   "yoga-studio": [
-    "Yoga: Sonnengruß-Klasse um {time} ausgebucht.",
+    "Yoga: Sonnengruss-Klasse um {time} ausgebucht.",
     "Yoga: {tenant} bleibt 20 Min länger in Savasana.",
-    "Yoga: Workshop „Yin & Klang“ auf Floor {floor} startet bald.",
+    "Yoga: Workshop „Yin & Klang“ auf {floor} startet bald.",
   ],
   "podcast-studio": [
     "Podcast: Take 7 — die Lacher hallen bis ins Treppenhaus.",
@@ -114,7 +115,7 @@ const TEMPLATES: Record<RoomKind, string[]> = {
     "Podcast: Folge {floor} live — Kopfhörer aufgesetzt.",
   ],
   "art-gallery": [
-    "Galerie: Vernissage auf Floor {floor} — Champagner schon halb leer.",
+    "Galerie: Vernissage auf {floor} — Champagner schon halb leer.",
     "Galerie: {tenant} kauft das umstrittene Hauptwerk.",
     "Galerie: Kuratoren-Talk um {time} füllt den Raum.",
   ],
@@ -136,7 +137,7 @@ const TEMPLATES: Record<RoomKind, string[]> = {
   workshop: [
     "Werkstatt: {tenant} repariert Aufzugs-Riemen vor der Frühschicht.",
     "Werkstatt: Funkenflug um {time}, Sicherheit gibt Entwarnung.",
-    "Werkstatt: Neuer 3D-Drucker geliefert — Floor {floor} feiert.",
+    "Werkstatt: Neuer 3D-Drucker geliefert — {floor} feiert.",
   ],
   laundry: [
     "Wäscherei: Berg an Hotel-Bettwäsche um {time} bewältigt.",
@@ -207,7 +208,7 @@ export function generateNews(
   const text = seeded(t, seed)
     .replace(/{room}/g, roomKindLabel(room.kind as RoomKind))
     .replace(/{time}/g, `${hh}:${mm}`)
-    .replace(/{floor}/g, String(room.floor))
+    .replace(/{floor}/g, floorLabel(room.floor))
     .replace(/{tenant}/g, tenant?.name ?? "jemand")
     .replace(/{archetype}/g, tenant?.archetype ?? "Tenant");
   return {

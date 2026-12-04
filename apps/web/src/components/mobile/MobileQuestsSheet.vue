@@ -36,7 +36,7 @@ function isReady(qId: string) {
 <template>
   <MobileSheet :open="props.open" tall title="Ziele" :subtitle="`${buckets.active.length} aktiv · ${buckets.done.length} erledigt`" @close="emit('close')">
     <div v-if="buckets.active.length === 0 && buckets.done.length === 0" class="quests-empty">
-      Noch keine Quests verfügbar — baue ein paar Räume, dann erscheinen sie hier.
+      Noch keine Ziele verfügbar — baue ein paar Räume, dann erscheinen sie hier.
     </div>
 
     <ul v-else class="quests-list">

@@ -160,7 +160,7 @@ function drawGroundGlow(
   const groundY = 4;
   const tierK = Math.max(0, stars - 2);              // 0 at 2★, 3 at 5★
   const breathe = 0.5 + 0.5 * Math.sin(elapsed * 0.0018);
-  const nightT = Math.min(1, Math.abs(dayPhase) * 2);
+  const nightT = nightFactor(dayPhase);
   // Wide elliptical pool — width scales with both ground footprint and tier.
   const widthK = (shape.groundRight - shape.groundLeft) * CELL_PX;
   const radiusX = widthK * 0.95 + 18 * tierK + 8 * breathe;
@@ -207,7 +207,7 @@ function drawEdgePinstripes(
 ): void {
   if (shape.perFloor.length === 0) return;
   const pal = paletteFor(vibe);
-  const nightT = Math.min(1, Math.abs(dayPhase) * 2);
+  const nightT = nightFactor(dayPhase);
   // Stripe width + glow scale with tier (4★ subtle, 5★ pronounced).
   const tierK = stars >= 5 ? 1.0 : 0.6;
   const stripeAlpha = 0.55 * tierK * (0.5 + 0.5 * nightT);
@@ -526,8 +526,8 @@ function drawCrown(
   const baseY = -(shape.topFloor + 1) * FLOOR_PX;     // top of topmost room
   const widthPx = (shape.topRight - shape.topLeft) * CELL_PX;
   // How "lit" the crown reads — bright at night, dim at noon. dayPhase is
-  // 0=noon, 0.5≈midnight; we want a smooth bell that peaks at 0.5.
-  const nightT = Math.min(1, Math.abs(dayPhase - 0) * 2);
+  // the scene's day-ness (0 = night, 1 = noon) — see nightFactor.
+  const nightT = nightFactor(dayPhase);
   const beacon = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(elapsed * 0.0025));
 
   switch (vibe) {
@@ -1071,6 +1071,16 @@ function drawCrown(
 }
 
 /**
+ * How strongly night lighting should show, 0..1. `dayPhase` is the scene's
+ * day-ness: 0 = deep night, 1 = noon. Every glow in this file used to treat
+ * it the other way round (`|dayPhase| * 2`), so marquee glow, lobby light
+ * pool and crown beam all peaked at midday and went dark at midnight.
+ */
+function nightFactor(dayPhase: number): number {
+  return Math.max(0, Math.min(1, 1 - dayPhase * 1.5));
+}
+
+/**
  * Subtle vibe-tinted halo around the tower at night. Sits BEHIND the rooms
  * (drawn into the lower layer) and adds atmospheric color — a Bohemian
  * tower bathes the surrounding sky pink, an Eco one pushes it green.
@@ -1084,18 +1094,24 @@ function drawNightHalo(
   stars: TowerStars,
 ): void {
   const pal = paletteFor(vibe);
-  const nightT = Math.min(1, Math.abs(dayPhase - 0) * 2);
+  // Strongest in deep night, gone by full daylight. (This used to be
+  // `|dayPhase| * 2` — i.e. inverted: three hard-edged discs glowing over
+  // the roof at noon and nothing at midnight.)
+  const nightT = nightFactor(dayPhase);
   if (nightT < 0.05) return;
   const cx = ((shape.topLeft + shape.topRight) / 2) * CELL_PX;
   const cy = -(shape.topFloor + 1) * FLOOR_PX - 8;
   const breathe = 0.5 + 0.5 * Math.sin(elapsed * 0.0015);
-  const r0 = 22 + 4 * breathe;
-  const r1 = 56 + 14 * breathe + (stars - 4) * 12;
-  const r2 = 110 + 30 * breathe + (stars - 4) * 24;
-  const baseAlpha = 0.045 * nightT * (stars - 3);
-  g.circle(cx, cy, r2).fill({ color: pal.glow, alpha: baseAlpha });
-  g.circle(cx, cy, r1).fill({ color: pal.glow, alpha: baseAlpha * 1.6 });
-  g.circle(cx, cy, r0).fill({ color: pal.lampWarmth, alpha: baseAlpha * 2.4 });
+  const radius = 110 + 30 * breathe + (stars - 4) * 24;
+  const peak = 0.05 * nightT * (stars - 3);
+  // Many thin layers with a quadratic falloff read as one soft bloom; the
+  // old three discs showed their edges as rings.
+  const STEPS = 14;
+  for (let i = 0; i < STEPS; i++) {
+    const t = i / (STEPS - 1);
+    const r = radius * (1 - t * 0.88);
+    g.circle(cx, cy, r).fill({ color: t > 0.8 ? pal.lampWarmth : pal.glow, alpha: peak * (0.12 + t * t * 0.5) });
+  }
 }
 
 export function createFacadeFX(): FacadeFXLayer {

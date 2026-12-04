@@ -6,6 +6,7 @@ import {
   type HappinessFactor,
   type Person,
   type RoomKind,
+  floorLabel,
 } from "@vibescraper/shared";
 import { computed } from "vue";
 import { activityForPersonAt } from "../pixi/tenant-routines.js";
@@ -51,7 +52,7 @@ const ROOM_LABEL: Record<RoomKind, string> = {
   "rooftop-bar": "Rooftop-Bar", "yoga-studio": "Yoga-Studio",
   "podcast-studio": "Podcast-Studio", "art-gallery": "Art-Galerie",
   // Untergrund
-  parking: "Tiefgarage", storage: "Lager-UG", "boiler-room": "Heizungsraum",
+  parking: "Tiefgarage", storage: "Kellerlager", "boiler-room": "Heizungsraum",
   workshop: "Werkstatt", laundry: "Wäscherei", speakeasy: "Speakeasy",
   "wine-cellar": "Weinkeller",
 };
@@ -78,6 +79,7 @@ const FACTOR_ICON: Record<HappinessFactor["kind"], string> = {
   wish: "🌟",
   workless: "💼",
   parking: "🅿",
+  synergy: "🔗",
 };
 
 const happinessReport = computed(() => {
@@ -119,7 +121,7 @@ const ACTIVITY_LABELS: Record<ScheduleSlot["state"], string> = {
   shop: "Shopping",
   leisure: "Freizeit",
   idle: "Daheim",
-  absent: "Außer Haus",
+  absent: "Ausser Haus",
   commute: "Pendeln",
 };
 
@@ -235,7 +237,7 @@ function workKindLabel(): string {
     </header>
 
     <section v-if="happinessLabel" class="person-detail__happy">
-      <small>Zufriedenheit</small>
+      <small>Glück</small>
       <div class="person-detail__happy-row">
         <strong :style="{ color: happinessLabel.color }">{{ person.happiness }}/100</strong>
         <span :style="{ color: happinessLabel.color }">{{ happinessLabel.label }}</span>
@@ -265,11 +267,11 @@ function workKindLabel(): string {
         class="person-detail__roomcard"
         :disabled="!homeRoom"
         @click="jumpToHome"
-        :title="homeRoom ? 'Wohnung anzeigen' : 'Lebt außerhalb des Towers'"
+        :title="homeRoom ? 'Zuhause anzeigen' : 'Lebt ausserhalb des Towers'"
       >
         <small>🏠 Zuhause</small>
         <strong>{{ homeKindLabel() }}</strong>
-        <span v-if="homeRoom">Etage {{ homeRoom.floor }}</span>
+        <span v-if="homeRoom">{{ floorLabel(homeRoom.floor) }}</span>
       </button>
       <button
         class="person-detail__roomcard"
@@ -279,7 +281,7 @@ function workKindLabel(): string {
       >
         <small>💼 Arbeit</small>
         <strong>{{ workKindLabel() }}</strong>
-        <span v-if="workRoom">Etage {{ workRoom.floor }}</span>
+        <span v-if="workRoom">{{ floorLabel(workRoom.floor) }}</span>
       </button>
     </section>
 

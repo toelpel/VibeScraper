@@ -59,6 +59,12 @@ export interface ElevatorRoute {
 export interface ElevatorRouteOptions {
   /** Per shaftX cell, current count of `waiting` persons across all floors. */
   queueByShaft?: Map<number, number>;
+  /**
+   * Extra riders a cab carries before queue pressure starts — the sum of
+   * researched `cab-capacity-bonus` tech. Without it the elevator research
+   * changed the cab animation but never the commute numbers.
+   */
+  comfortBonus?: number;
 }
 
 /** sim-min per horizontal cell of walking. */
@@ -203,7 +209,7 @@ export function elevatorRoute(
     // while the player watches a real-time queue snake out of the lobby.
     const liveQueue = options?.queueByShaft?.get(shaftPick.picked.x) ?? 0;
     const load = staticLoad + liveQueue;
-    const excess = Math.max(0, load - COMFORT_LOAD);
+    const excess = Math.max(0, load - COMFORT_LOAD - (options?.comfortBonus ?? 0));
     const perFloor = Math.min(MAX_ELEVATOR_PER_FLOOR, 6 + excess * QUEUE_PRESSURE);
     const verticalMinutes = vDist * perFloor;
     const walkMinutes = shaftPick.picked.walk * HORIZONTAL_COST;

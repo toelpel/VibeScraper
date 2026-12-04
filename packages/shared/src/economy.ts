@@ -121,6 +121,20 @@ export function globalUndergroundMaintMul(
   return mul;
 }
 
+/** Share of the rent an empty room still brings in (lease, base fees). */
+export const VACANT_RENT_FACTOR = 0.35;
+
+/**
+ * Rent factor for a room that is `fill` (0..1) occupied or staffed. An empty
+ * condo or an unstaffed office earns only {@link VACANT_RENT_FACTOR} of its
+ * rent — so a move-out, and the cooldown before the next tenant, finally
+ * costs what the UI always claimed it does.
+ */
+export function occupancyRentFactor(fill: number | undefined): number {
+  if (fill === undefined) return 1;
+  return VACANT_RENT_FACTOR + (1 - VACANT_RENT_FACTOR) * Math.max(0, Math.min(1, fill));
+}
+
 /**
  * Income minus maintenance for one tick, summed across all placed rooms,
  * rounded to integer cash units.
@@ -137,6 +151,11 @@ export function computeIncomeForTick(
   synergies?: Map<string, RoomSynergy>,
   techMods?: TechModifiers,
   eventMods?: EventModifiers,
+  /**
+   * Room id → how full the room is (0..1): residents of a condo/hotel,
+   * staff of a workplace. Rooms missing from the map count as full.
+   */
+  fill?: ReadonlyMap<string, number>,
 ): number {
   const hour = hourOfDay(tick);
   const weekend = isWeekend(tick);
@@ -157,7 +176,8 @@ export function computeIncomeForTick(
     const eventRentMul = eventMods?.roomMul.get(r.kind) ?? 1;
     // Events scale rent only — maintenance is a fixed cost, so a blackout
     // hurts (you still pay bills) and a viral-moment doesn't inflate them.
-    const rent = baseRent * synMul * techRentMul * eventRentMul * towerMul;
+    const fillMul = occupancyRentFactor(fill && r.id ? fill.get(r.id) : undefined);
+    const rent = baseRent * synMul * techRentMul * eventRentMul * towerMul * fillMul;
     total += rent - e.maintenance * techMaintMul * undergroundMaintMul;
   }
   return Math.round(total);

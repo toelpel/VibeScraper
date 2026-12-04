@@ -1,3 +1,4 @@
+import { floorLabel } from "./floor-label.js";
 import type { GameState, PlacedRoom } from "./game-state.js";
 import type { NewsItem } from "./news.js";
 import type { Person } from "./persons.js";
@@ -12,7 +13,7 @@ import type { RoomKind } from "./rooms.js";
 
 const FRIEND_TEMPLATES = [
   "{a} traf {b} zum Kaffee in {place}.",
-  "{a} und {b} planen eine WG-Party auf Etage {floor}.",
+  "{a} und {b} planen eine WG-Party auf {floor}.",
   "{a} schenkte {b} eine Pflanze fürs Büro.",
   "{a} sah {b} morgens im Aufzug — kurzes Tratschen.",
   "{a} lud {b} ins {place} ein.",
@@ -20,12 +21,12 @@ const FRIEND_TEMPLATES = [
 
 const SOLO_TEMPLATES_BY_ARCH: Record<string, string[]> = {
   "Architekt:in": [
-    "{a} skizzierte heute auf Etage {floor} einen Anbau.",
+    "{a} skizzierte heute auf {floor} einen Anbau.",
     "{a} fotografierte das Treppenhaus für Inspiration.",
   ],
   "Komponist:in": [
     "{a} hörte ungewöhnlichen Beat aus dem Aufzug — neue Idee.",
-    "{a} lud Demo-Track auf Floor {floor} hoch.",
+    "{a} lud Demo-Track auf {floor} hoch.",
   ],
   "Foundler:in": [
     "{a} sucht Co-Founder im Coworking.",
@@ -33,7 +34,7 @@ const SOLO_TEMPLATES_BY_ARCH: Record<string, string[]> = {
   ],
   "Therapeut:in": [
     "{a} hatte heute fünf Sitzungen — Pausen wären schön.",
-    "{a} bot Floor {floor} eine Spontan-Meditation an.",
+    "{a} bot auf {floor} eine Spontan-Meditation an.",
   ],
   "Künstler:in": [
     "{a} stellt neue Reihe im Treppenhaus aus.",
@@ -41,7 +42,7 @@ const SOLO_TEMPLATES_BY_ARCH: Record<string, string[]> = {
   ],
   "Forscher:in": [
     "{a} las die ganze Nacht in der Bibliothek.",
-    "{a} machte ein Experiment auf Etage {floor}.",
+    "{a} machte ein Experiment auf {floor}.",
   ],
   "Rentner:in": [
     "{a} fütterte Tauben am Rooftop.",
@@ -64,7 +65,7 @@ const SOLO_TEMPLATES_BY_ARCH: Record<string, string[]> = {
     "{a} fragt an der Lobby nach dem besten Café.",
   ],
   "Geschäftsreisender": [
-    "{a} videocallt aus Suite auf Etage {floor}.",
+    "{a} videocallt aus Suite auf {floor}.",
     "{a} verlängert um eine Nacht.",
   ],
   "Konferenzgast": [
@@ -144,7 +145,7 @@ export function generatePersonStory(opts: StoryOpts): NewsItem | null {
           .replace("{a}", a.name)
           .replace("{b}", b.name)
           .replace("{place}", place)
-          .replace("{floor}", String(floor)),
+          .replace("{floor}", floorLabel(floor)),
         kind: "good",
       };
     }
@@ -182,7 +183,7 @@ function tryNonFriend(persons: Person[], state: GameState, tick: number): NewsIt
     text: tmpl
       .replace("{a}", a.name)
       .replace("{place}", place)
-      .replace("{floor}", String(floor)),
+      .replace("{floor}", floorLabel(floor)),
     kind: "info",
   };
 }

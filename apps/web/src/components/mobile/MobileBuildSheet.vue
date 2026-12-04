@@ -88,12 +88,17 @@ watch(activeCategory, () => {
 });
 
 function effectiveCost(kind: RoomKind): number {
-  return Math.round(ROOM_SPECS[kind].cost * costMulFor(techMods.value, kind));
+  const scenarioMul = game.state.scenario?.rules.costMul ?? 1;
+  return Math.round(ROOM_SPECS[kind].cost * costMulFor(techMods.value, kind) * scenarioMul);
+}
+function isBanned(kind: RoomKind) {
+  return game.state.scenario?.rules.bannedKinds?.includes(kind) ?? false;
 }
 function isAffordable(kind: RoomKind) {
   return game.state.cash >= effectiveCost(kind);
 }
 function isUnlocked(kind: RoomKind) {
+  if (isBanned(kind)) return false;
   return isRoomUnlocked(game.state.unlockedNodes ?? [], kind);
 }
 function nodeUnlockingRoom(kind: RoomKind): { id: string; title: string } | null {
@@ -164,6 +169,7 @@ function pickAt(idx: number) {
   pick(room.kind);
 }
 function pick(kind: RoomKind) {
+  if (isBanned(kind)) return;
   if (!isUnlocked(kind)) {
     emit("close");
     ui.openTechTree();

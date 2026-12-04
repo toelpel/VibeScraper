@@ -1,10 +1,13 @@
-import { computeCommute } from "./commute.js";
+import { computeCommute, formatCommute } from "./commute.js";
+import { ROOM_ECONOMY } from "./economy.js";
+import { floorLabel } from "./floor-label.js";
 import type { GameState } from "./game-state.js";
 import type { Person } from "./persons.js";
 import { STAR_GATES } from "./progression.js";
 import type { RoomKind } from "./rooms.js";
 import { ROOM_SPECS } from "./rooms.js";
 import { previewSynergies } from "./synergies.js";
+import { isRoomUnlocked, TECH_NODES } from "./tech-tree.js";
 import { roomOccupancy, totalOccupancy } from "./tenants.js";
 
 /**
@@ -32,7 +35,29 @@ export interface DemandItem {
   body: string;
   /** Build-menu shortcut: clicking the card pre-selects this kind. */
   suggestedRoomKind?: RoomKind;
+  /**
+   * Set instead of {@link suggestedRoomKind} when the room that would help
+   * is still locked: clicking the card opens the tech tree on this node
+   * rather than selecting something the build menu refuses to place.
+   */
+  techNodeId?: string;
   expectedGain?: string;
+}
+
+/** Net income of a room while it is open, straight from ROOM_ECONOMY. */
+function netGain(kind: RoomKind): string {
+  const e = ROOM_ECONOMY[kind];
+  return `+$${Math.round(e.rent - e.maintenance)}/min`;
+}
+
+/** The tech node that unlocks a room kind, if any. */
+function unlockingNode(kind: RoomKind): { id: string; title: string } | null {
+  for (const node of TECH_NODES) {
+    for (const eff of node.effects) {
+      if (eff.kind === "unlock-room" && eff.room === kind) return { id: node.id, title: node.title };
+    }
+  }
+  return null;
 }
 
 const RES_KINDS: RoomKind[] = ["condo", "hotel"];
@@ -65,37 +90,55 @@ function countKinds(state: GameState): KindCount {
   return { total, residents, guests, employees };
 }
 
-const NEW_TOWER_TIPS: DemandItem[] = [
-  {
-    id: "first-elevator",
-    kind: "first-steps",
-    priority: 95,
-    icon: "🛗",
-    title: "Erstmal Aufzug bauen",
-    body: "Ohne Aufzüge oder Treppen kommt niemand in höhere Etagen.",
-    suggestedRoomKind: "elevator-shaft",
-  },
-  {
-    id: "first-office",
-    kind: "first-steps",
-    priority: 90,
-    icon: "💼",
-    title: "Erste Einnahmequelle",
-    body: "Ein Büro produziert ab 8 Uhr morgens Geld.",
-    suggestedRoomKind: "office",
-    expectedGain: "+13$/min",
-  },
-  {
-    id: "first-condo",
-    kind: "first-steps",
-    priority: 85,
-    icon: "🏠",
-    title: "Wohnraum schaffen",
-    body: "Condos ziehen 1-3 Bewohner an, die im Tower bleiben.",
-    suggestedRoomKind: "condo",
-    expectedGain: "+9$/min",
-  },
-];
+/**
+ * First steps, in the order a new player should take them: income first,
+ * then residents, then the vertical connection. Each tip stays until it is
+ * actually done (they used to vanish after the very first placement, and
+ * the list opened with "build an elevator" on an empty plot).
+ */
+function firstSteps(total: Map<RoomKind, number>, hasUpperRooms: boolean): DemandItem[] {
+  const tips: DemandItem[] = [];
+  if ((total.get("office") ?? 0) === 0) {
+    tips.push({
+      id: "first-office",
+      kind: "first-steps",
+      priority: 98,
+      icon: "💼",
+      title: "Erste Einnahmequelle",
+      body: "Ein Büro verdient werktags von 8 bis 19 Uhr.",
+      suggestedRoomKind: "office",
+      expectedGain: netGain("office"),
+    });
+  }
+  if ((total.get("condo") ?? 0) === 0) {
+    tips.push({
+      id: "first-condo",
+      kind: "first-steps",
+      priority: 96,
+      icon: "🏠",
+      title: "Wohnraum schaffen",
+      body: "Jede Condo bringt 2 Bewohner — und Miete rund um die Uhr.",
+      suggestedRoomKind: "condo",
+      expectedGain: netGain("condo"),
+    });
+  }
+  if (
+    hasUpperRooms &&
+    (total.get("elevator-shaft") ?? 0) === 0 &&
+    (total.get("stairs") ?? 0) === 0
+  ) {
+    tips.push({
+      id: "need-transport",
+      kind: "first-steps",
+      priority: 94,
+      icon: "🛗",
+      title: "Etagen verbinden",
+      body: "Ohne Aufzug oder Treppe pendeln Bewohner 45 min je Etage — das kostet Glück.",
+      suggestedRoomKind: "elevator-shaft",
+    });
+  }
+  return tips;
+}
 
 export function computeDemand(state: GameState): DemandItem[] {
   const out: DemandItem[] = [];
@@ -103,21 +146,10 @@ export function computeDemand(state: GameState): DemandItem[] {
   const persons = state.persons ?? [];
   const nonLobbyRooms = state.rooms.filter((r) => r.kind !== "lobby");
 
-  // --- New tower tutorial path ------------------------------------------
-  if (nonLobbyRooms.length === 0) {
-    return NEW_TOWER_TIPS;
-  }
-  if ((total.get("elevator-shaft") ?? 0) === 0 && (total.get("stairs") ?? 0) === 0 && state.rooms.some((r) => r.floor > 0)) {
-    out.push({
-      id: "need-transport",
-      kind: "first-steps",
-      priority: 99,
-      icon: "🛗",
-      title: "Vertikaler Verkehr fehlt!",
-      body: "Bewohner kommen nicht in höhere Etagen. Baue Treppen oder Aufzüge.",
-      suggestedRoomKind: "elevator-shaft",
-    });
-  }
+  // --- First steps (Büro → Condo → vertical connection) -----------------
+  const steps = firstSteps(total, state.rooms.some((r) => r.floor !== 0));
+  if (nonLobbyRooms.length === 0) return steps;
+  out.push(...steps);
 
   // --- Missing-amenity demand (drives early-mid game) -------------------
   function pushMissing(
@@ -143,13 +175,13 @@ export function computeDemand(state: GameState): DemandItem[] {
     if (expectedGain !== undefined) item.expectedGain = expectedGain;
     out.push(item);
   }
-  pushMissing("restaurant", 3, "🍽", "Restaurant fehlt", "Bewohner und Mitarbeitende suchen Mittagessen.", 75, "+50$/min");
-  pushMissing("cafe", 5, "☕", "Café fehlt", "Coworking + Büros wären produktiver mit Café in der Nähe.", 65, "+24$/min");
-  pushMissing("shop", 4, "🛍", "Shopping fehlt", "Niemand kann hier einkaufen.", 60, "+22$/min");
-  pushMissing("rooftop-garden", 8, "🌿", "Grün-Oase fehlt", "Steigert Bewohner-Zufriedenheit deutlich.", 55, "Vibe + Happiness");
-  pushMissing("gym", 10, "🏋", "Fitness fehlt", "Aktive Bewohner bleiben länger im Tower.", 50, "Happiness +4");
-  pushMissing("library", 12, "📚", "Bibliothek fehlt", "Künstler:innen und Schreiber:innen vermissen Ruhe.", 45, "Happiness +3");
-  pushMissing("clinic", 15, "🏥", "Klinik fehlt", "Familien wollen einen Arzt im Haus.", 50, "Happiness +5");
+  pushMissing("restaurant", 3, "🍽", "Restaurant fehlt", "Bewohner und Mitarbeitende suchen Mittagessen.", 75, netGain("restaurant"));
+  pushMissing("cafe", 5, "☕", "Café fehlt", "Büros und Coworking verdienen mehr mit einem Café auf der Etage.", 65, netGain("cafe"));
+  pushMissing("shop", 4, "🛍", "Shopping fehlt", "Niemand kann hier einkaufen.", 60, netGain("shop"));
+  pushMissing("rooftop-garden", 8, "🌿", "Grün-Oase fehlt", "Hebt das Glück der Bewohner und schiebt den Charakter Richtung Eco.", 55, "Glück + Eco");
+  pushMissing("gym", 10, "🏋", "Fitness fehlt", "Aktive Bewohner bleiben länger im Tower.", 50, "Glück +");
+  pushMissing("library", 12, "📚", "Bibliothek fehlt", "Künstler:innen und Schreiber:innen vermissen Ruhe.", 45, "Glück +");
+  pushMissing("clinic", 15, "🏥", "Klinik fehlt", "Familien wollen einen Arzt im Haus.", 50, "Glück +");
 
   // --- Overcrowded rooms ------------------------------------------------
   for (const r of state.rooms) {
@@ -163,7 +195,7 @@ export function computeDemand(state: GameState): DemandItem[] {
         priority: 50 + Math.round(occ.fill * 20),
         icon: "📈",
         title: `${labelOf(r.kind)} platzt`,
-        body: `Etage ${r.floor}, ${Math.round(occ.fill * 100)}% Auslastung — eine zweite Einheit absorbieren?`,
+        body: `${floorLabel(r.floor)}, ${Math.round(occ.fill * 100)} % Auslastung — eine zweite Einheit entlastet.`,
         suggestedRoomKind: r.kind,
       });
     }
@@ -178,7 +210,7 @@ export function computeDemand(state: GameState): DemandItem[] {
       priority: 80,
       icon: "🚇",
       title: "Pendelzeit kritisch",
-      body: `Ø ${Math.round(commute.averageMinutes)} min — Bewohner werden unzufrieden. Mehr Aufzüge platzieren.`,
+      body: `Ø ${formatCommute(commute.averageMinutes)} — ab 1 h sinkt das Glück. Mehr Aufzüge, kürzere Wege.`,
       suggestedRoomKind: "elevator-shaft",
     });
   }
@@ -205,13 +237,31 @@ export function computeDemand(state: GameState): DemandItem[] {
   const synOpp = findSynergyOpportunity(state);
   if (synOpp) out.push(synOpp);
 
-  // Drop suggestions for rooms the player hasn't unlocked yet — pointless
-  // to prompt for something the build menu won't let them place.
-  // Star-progression hints have no suggestedRoomKind and stay regardless.
-  const filtered = out.filter((d) => {
-    if (!d.suggestedRoomKind) return true;
-    return ROOM_SPECS[d.suggestedRoomKind].minStars <= state.stars;
-  });
+  // Building is gated by the tech tree, not by stars. A hint whose room is
+  // still locked would select something the build menu refuses to place —
+  // so it becomes a research pointer instead. Only the most urgent locked
+  // hint survives: a wall of "erforsche X" cards is noise, one is a nudge.
+  const unlockedNodes = state.unlockedNodes ?? [];
+  const filtered: DemandItem[] = [];
+  let lockedHint: DemandItem | null = null;
+  for (const d of out) {
+    if (!d.suggestedRoomKind || isRoomUnlocked(unlockedNodes, d.suggestedRoomKind)) {
+      filtered.push(d);
+      continue;
+    }
+    const node = unlockingNode(d.suggestedRoomKind);
+    if (!node) continue;
+    if (lockedHint && lockedHint.priority >= d.priority) continue;
+    const { suggestedRoomKind: _locked, expectedGain: _gain, ...rest } = d;
+    lockedHint = {
+      ...rest,
+      // Below anything the player can act on by building right now.
+      priority: Math.min(d.priority, 45),
+      body: `${d.body} Erforsche «${node.title}» im Tech-Tree (T).`,
+      techNodeId: node.id,
+    };
+  }
+  if (lockedHint) filtered.push(lockedHint);
 
   filtered.sort((a, b) => b.priority - a.priority);
   return filtered.slice(0, 6);
@@ -221,7 +271,7 @@ function labelOf(kind: RoomKind): string {
   const map: Partial<Record<RoomKind, string>> = {
     office: "Büro", coworking: "Coworking", shop: "Shop", restaurant: "Restaurant",
     cafe: "Café", library: "Bibliothek", clinic: "Klinik", gym: "Fitness",
-    "rooftop-garden": "Garten", "data-center": "Datacenter", warehouse: "Lager",
+    "rooftop-garden": "Rooftop-Garten", "data-center": "Datacenter", warehouse: "Lager",
     cinema: "Kino", "party-hall": "Ballroom", hotel: "Hotel", condo: "Condo",
     cathedral: "Cathedral", lobby: "Lobby", stairs: "Treppe",
     "elevator-shaft": "Aufzug", "ev-charger": "EV-Charger",
@@ -249,7 +299,7 @@ function starProgressionHint(state: GameState, total: Map<RoomKind, number>): De
   const people = totalOccupancy(state.rooms, state.tick, state.stars, state.persons).people;
   const need: string[] = [];
   if (people < gate.peopleMin) {
-    need.push(`${people}/${gate.peopleMin} Personen im Tower`);
+    need.push(`${people}/${gate.peopleMin} Menschen im Tower`);
   }
   for (const k of gate.requiresKinds) {
     if ((total.get(k) ?? 0) < 1) need.push(roomKindLabel(k));
@@ -290,10 +340,10 @@ function findSynergyOpportunity(state: GameState): DemandItem | null {
         kind: "synergy-opportunity",
         priority: 35,
         icon: "🔗",
-        title: "Lager neben Shop = +25%",
-        body: "Synergie-Bonus für jeden Shop in Reichweite.",
+        title: "Lager neben Shop",
+        body: "Jeder Shop auf Nachbaretagen (≤4 Zellen) verdient +25 %.",
         suggestedRoomKind: "warehouse",
-        expectedGain: "+25% Shop",
+        expectedGain: "+25 % Shop",
       };
     }
   }
@@ -304,9 +354,9 @@ function findSynergyOpportunity(state: GameState): DemandItem | null {
       priority: 30,
       icon: "🔗",
       title: "Café für Büros bauen",
-      body: "Café auf gleicher Etage gibt Büros +12% Produktivität.",
+      body: "Ein Café auf derselben Etage (≤6 Zellen) hebt die Büro-Miete um 10 %.",
       suggestedRoomKind: "cafe",
-      expectedGain: "+12% Office",
+      expectedGain: "+10 % Büro",
     };
   }
   return null;

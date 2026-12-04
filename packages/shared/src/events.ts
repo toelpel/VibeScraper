@@ -94,7 +94,7 @@ const CATALOG: EventTemplate[] = [
     kind: "blackout",
     durationMin: 90,
     title: "Blackout",
-    blurb: "Stromausfall im Quartier — die ganze Etage steht still.",
+    blurb: "Stromausfall im Quartier — der ganze Tower läuft auf Notstrom.",
     icon: "⚡",
     incomeMul: 0.55,
     severity: "negative",
@@ -115,7 +115,7 @@ const CATALOG: EventTemplate[] = [
     kind: "inspector",
     durationMin: 120,
     title: "Inspektor",
-    blurb: "Das Ordnungsamt macht Runde. Unterhalt zählt doppelt, Bürobetrieb gestört.",
+    blurb: "Das Ordnungsamt macht die Runde — der Betrieb stockt, Büros trifft es am härtesten.",
     icon: "🔍",
     incomeMul: 0.78,
     roomMul: { office: 0.7, restaurant: 0.85 },
@@ -185,7 +185,7 @@ const CATALOG: EventTemplate[] = [
     kind: "viral-moment",
     durationMin: 300,
     title: "Viral Moment",
-    blurb: "Ein TikTok über den Turm geht steil. Menschen strömen rein.",
+    blurb: "Ein Clip über den Tower geht steil. Menschen strömen rein.",
     icon: "📈",
     incomeMul: 1.4,
     roomMul: { restaurant: 1.6, cafe: 1.5, shop: 1.4 },
@@ -220,7 +220,7 @@ const CATALOG: EventTemplate[] = [
     kind: "food-festival",
     durationMin: 360,
     title: "Food-Festival",
-    blurb: "Foodies tingeln durch den Turm — Restaurants, Cafés und Shops voll.",
+    blurb: "Foodies tingeln durch den Tower — Restaurants, Cafés und Shops voll.",
     icon: "🍜",
     incomeMul: 1.08,
     roomMul: { restaurant: 1.55, cafe: 1.45, shop: 1.25 },
@@ -232,7 +232,7 @@ const CATALOG: EventTemplate[] = [
     kind: "art-night",
     durationMin: 300,
     title: "Kulturnacht",
-    blurb: "Lange Nacht der Kultur — Kinos, Bibliothek und Party-Hall im Einsatz.",
+    blurb: "Lange Nacht der Kultur — Kinos, Bibliothek und Ballroom im Einsatz.",
     icon: "🎭",
     incomeMul: 1.05,
     roomMul: { cinema: 1.55, library: 1.6, "party-hall": 1.4, restaurant: 1.2 },
@@ -392,12 +392,14 @@ export function maybeTriggerEvent(
   rooms: PlacedRoom[],
   stars: TowerStars,
   activeCount = 0,
+  /** The save's seed — without it every tower lived the same event calendar. */
+  seed = 0,
 ): WorldEvent | null {
   if (tick % ROLL_CADENCE_MIN !== 0 || tick === 0) return null;
   if (activeCount >= MAX_CONCURRENT_EVENTS) return null;
 
   const baseChance = Math.min(0.14, 0.025 + rooms.length * 0.003 + stars * 0.012);
-  const rng = mulberry32(tick ^ 0xbabef00d);
+  const rng = mulberry32((tick ^ 0xbabef00d ^ Math.imul(seed | 0, 0x9e3779b1)) >>> 0);
   if (rng() > baseChance) return null;
 
   const season = getSeason(tick);
@@ -561,7 +563,7 @@ export function maybeTriggerRivalEvent(
       startTick: tick,
       durationMin: 30,
       title: `Notlage bei ${stricken.name}`,
-      blurb: `Brand drüben in ${stricken.name}. Refugees strömen — kurzfristig +Zuzug.`,
+      blurb: `Brand drüben in ${stricken.name}. Deren Gäste weichen zu dir aus — kurz mehr Umsatz.`,
       icon: "🚨",
       incomeMul: 1.18,
       severity: "positive",
@@ -586,7 +588,7 @@ export function maybeTriggerRivalEvent(
           startTick: tick,
           durationMin: 240,
           title: "Abwerb-Versuch",
-          blurb: `${courter.name} umwirbt ${target.name} — bleib charmant, sonst ist sie/er weg.`,
+          blurb: `${courter.name} umwirbt ${target.name}. Mal sehen, wer das bessere Angebot hat.`,
           icon: "💌",
           incomeMul: 1.0,
           severity: "neutral",
@@ -673,18 +675,20 @@ export function describeEventEffect(e: WorldEvent): Array<{ label: string; sign:
   if (Math.abs(e.incomeMul - 1) > 0.01) {
     const pct = Math.round((e.incomeMul - 1) * 100);
     out.push({
-      label: `${pct >= 0 ? "+" : ""}${pct}% gesamt`,
+      label: `${pct >= 0 ? "+" : ""}${pct} % gesamt`,
       delta: Math.abs(pct),
       sign: pct >= 0 ? 1 : -1,
     });
   }
   if (e.roomMul) {
     for (const [kind, mul] of Object.entries(e.roomMul)) {
-      const m = mul ?? 1;
+      // The sim multiplies the room factor with the tower-wide one
+      // (economy.ts), so the chip shows the combined effect on that room.
+      const m = (mul ?? 1) * e.incomeMul;
       if (Math.abs(m - 1) < 0.01) continue;
       const pct = Math.round((m - 1) * 100);
       out.push({
-        label: `${pct >= 0 ? "+" : ""}${pct}% ${roomKindLabel(kind as RoomKind)}`,
+        label: `${pct >= 0 ? "+" : ""}${pct} % ${roomKindLabel(kind as RoomKind)}`,
         delta: Math.abs(pct),
         sign: pct >= 0 ? 1 : -1,
       });

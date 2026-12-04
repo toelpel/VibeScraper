@@ -164,6 +164,27 @@ function suggestionLabel(item: DemandPressureItem): string {
 </template>
 
 <style scoped>
+/* Compact desktop layout: a 2×2 grid of icon + label + bar. The verbose
+   header and the per-row status word made this panel a 150px block parked
+   on top of the tower; the bar colour already says "urgent" or "surplus",
+   and the tooltip carries the detail. */
+.demand-bar .demand-bar__head { display: none; }
+.demand-bar .demand-bar__list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 8px;
+}
+.demand-bar .demand-bar__row {
+  grid-template-columns: 16px 46px 1fr auto;
+  gap: 5px;
+  padding: 3px 4px;
+}
+/* The word only where it asks for action; "stabil"/"Überfluss" stay silent. */
+.demand-bar .demand-bar__status { display: none; font-size: 8px; letter-spacing: 0.04em; min-width: 0; text-align: right; }
+.demand-bar .demand-bar__status--urgent,
+.demand-bar .demand-bar__status--demand { display: block; }
+.demand-bar .demand-bar__track { height: 8px; }
+
 /* ────────────── Desktop / vertical ────────────── */
 .demand-bar {
   pointer-events: auto;

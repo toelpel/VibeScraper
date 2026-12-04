@@ -1,3 +1,4 @@
+import { mixColor } from "./skyline-art.js";
 import type { RivalTower } from "@vibescraper/shared";
 import { Container, Graphics, Text } from "pixi.js";
 
@@ -97,19 +98,37 @@ export function createRivalsLayer(): RivalsLayer {
       const y = baseY - towerH;
       // Body — flat silhouette darkened toward the bottom for visual weight.
       gfx.body.clear();
-      gfx.body.rect(x, y, rival.width, towerH).fill({ color: rival.body, alpha: 0.92 });
-      gfx.body.rect(x, y + towerH * 0.6, rival.width, towerH * 0.4).fill({ color: 0x000000, alpha: 0.18 });
+      // By day the rivals stand in sunlight like everything else: the dark
+      // night silhouette lifts toward a hazy slate, with a lit left edge
+      // and a glazing grid so the facade is not a blank slab.
+      const bodyColor = mixColor(rival.body, mixColor(rival.tint, 0x8a9cc0, 0.75), dayPhase * 0.62);
+      gfx.body.rect(x, y, rival.width, towerH).fill({ color: bodyColor, alpha: 0.96 });
+      gfx.body.rect(x + rival.width * 0.7, y, rival.width * 0.3, towerH).fill({ color: 0x000000, alpha: 0.14 });
+      gfx.body.rect(x, y, 2, towerH).fill({ color: 0xffffff, alpha: 0.1 + 0.22 * dayPhase });
+      gfx.body.rect(x, y, rival.width, 1.5).fill({ color: 0xffffff, alpha: 0.12 + 0.25 * dayPhase });
+      gfx.body.rect(x, y + towerH * 0.6, rival.width, towerH * 0.4).fill({ color: 0x000000, alpha: 0.14 });
+      if (dayPhase > 0.2) {
+        const gCols = Math.max(3, Math.floor(rival.width / 9));
+        const gW = (rival.width - gCols * 2 - 4) / gCols;
+        for (let gy = y + 5; gy < y + towerH - 6; gy += 9) {
+          for (let c = 0; c < gCols; c++) {
+            gfx.body
+              .rect(x + 3 + c * (gW + 2), gy, gW, 4)
+              .fill({ color: 0xdff0ff, alpha: 0.16 * dayPhase });
+          }
+        }
+      }
       // Tier-based crown: taller rivals get a stepped silhouette
       if (rival.growth > 0.55) {
         const crownH = Math.min(20, rival.floors * 0.4);
         gfx.body
           .rect(x + rival.width * 0.18, y - crownH, rival.width * 0.64, crownH)
-          .fill({ color: rival.body, alpha: 0.92 });
+          .fill({ color: bodyColor, alpha: 0.96 });
       }
       if (rival.growth > 0.78) {
         gfx.body
           .rect(x + rival.width * 0.46, y - 28, 2, 14)
-          .fill({ color: rival.body, alpha: 0.92 });
+          .fill({ color: bodyColor, alpha: 0.96 });
         gfx.body.circle(x + rival.width * 0.5, y - 28, 2).fill({ color: 0xff7060, alpha: 0.85 });
       }
 

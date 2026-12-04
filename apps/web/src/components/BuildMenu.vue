@@ -14,6 +14,7 @@ import {
   type SynergyRule,
 } from "@vibescraper/shared";
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { isModalOpen, isTypingTarget } from "../lib/modal.js";
 import { useBuildStore } from "../stores/build.js";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
@@ -66,8 +67,7 @@ function toggle() {
 }
 
 function onKey(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null;
-  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+  if (isTypingTarget(e) || isModalOpen()) return;
   if (e.key === "b" || e.key === "B") {
     toggle();
   }
@@ -87,13 +87,13 @@ const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string 
   housekeeping: { label: "Housekeeping", desc: "Service", category: "Service" },
   security: { label: "Security", desc: "Sicherheit", category: "Service" },
   hotel: { label: "Hotel", desc: "Übernachtung", category: "Wohnen" },
-  cinema: { label: "Kino", desc: "Entertainment, 5 Zellen", category: "Entertainment" },
-  "party-hall": { label: "Ballroom", desc: "Grosse Events", category: "Entertainment" },
-  metro: { label: "Metro", desc: "Untergrund-Anbindung", category: "Transport" },
-  cathedral: { label: "Cathedral", desc: "5★ Ziel", category: "Special" },
+  cinema: { label: "Kino", desc: "Entertainment, 5 Zellen × 2 Etagen", category: "Entertainment" },
+  "party-hall": { label: "Ballroom", desc: "Grosse Events, 5 Zellen × 2 Etagen", category: "Entertainment" },
+  metro: { label: "Metro", desc: "Station (oberirdisch), bringt Pendler", category: "Transport" },
+  cathedral: { label: "Cathedral", desc: "Für den 5. Stern — und die Hochzeit", category: "Special" },
   "rooftop-garden": {
     label: "Rooftop-Garten",
-    desc: "Grüne Oase, eco Vibe",
+    desc: "Grüne Oase, Eco-Charakter",
     category: "Amenities",
   },
   coworking: {
@@ -113,12 +113,12 @@ const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string 
   },
   warehouse: {
     label: "Lager",
-    desc: "Versorgt Gewerbe, schlechtere Atmosphäre",
+    desc: "Versorgt Shops und Gastronomie in der Nähe",
     category: "Service",
   },
   gym: {
     label: "Fitness",
-    desc: "Steigert Bewohner-Zufriedenheit",
+    desc: "Hebt das Glück der Bewohner",
     category: "Amenities",
   },
   cafe: {
@@ -138,7 +138,7 @@ const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string 
   },
   "rooftop-bar": {
     label: "Rooftop-Bar",
-    desc: "Sky-Bar mit Aussicht — abends rappelvoll",
+    desc: "Bar mit Aussicht — abends rappelvoll",
     category: "Entertainment",
   },
   "yoga-studio": {
@@ -158,11 +158,11 @@ const DISPLAY: Record<RoomKind, { label: string; desc: string; category: string 
   },
   // Untergrund
   parking: { label: "Tiefgarage", desc: "Stellplätze, +Glück für Pendler", category: "Untergrund" },
-  storage: { label: "Lager-Untergrund", desc: "Versorgt Gewerbe tower-weit", category: "Untergrund" },
-  "boiler-room": { label: "Heizungsraum", desc: "−15% Wartung Tower-weit (1×)", category: "Untergrund" },
+  storage: { label: "Kellerlager", desc: "Versorgt Gewerbe im ganzen Tower", category: "Untergrund" },
+  "boiler-room": { label: "Heizungsraum", desc: "−15 % Wartung im ganzen Tower (nur 1×)", category: "Untergrund" },
   workshop: { label: "Werkstatt", desc: "Wartet Tech-Räume", category: "Untergrund" },
   laundry: { label: "Wäscherei", desc: "Boostet Hotel & Wellness", category: "Untergrund" },
-  speakeasy: { label: "Speakeasy", desc: "Geheime Bar — höchste Mieten, abends", category: "Untergrund" },
+  speakeasy: { label: "Speakeasy", desc: "Geheime Bar — höchste Miete pro Zelle, nur abends", category: "Untergrund" },
   "wine-cellar": { label: "Weinkeller", desc: "Boostet Restaurants & Bars", category: "Untergrund" },
 };
 
@@ -216,7 +216,7 @@ const SHORT: Record<RoomKind, string> = {
   hotel: "Hotel",
   restaurant: "Restaurant",
   shop: "Shop",
-  housekeeping: "Housekeeping",
+  housekeeping: "Reinigung",
   security: "Security",
   cinema: "Kino",
   "party-hall": "Ballroom",
@@ -226,20 +226,20 @@ const SHORT: Record<RoomKind, string> = {
   "elevator-shaft": "Aufzug",
   "rooftop-garden": "Garten",
   coworking: "Coworking",
-  "data-center": "Datacenter",
-  "ev-charger": "EV-Charger",
+  "data-center": "Server",
+  "ev-charger": "E-Lader",
   warehouse: "Lager",
   gym: "Fitness",
   cafe: "Café",
   library: "Bibliothek",
   clinic: "Klinik",
-  "rooftop-bar": "Sky-Bar",
+  "rooftop-bar": "Rooftop-Bar",
   "yoga-studio": "Yoga",
   "podcast-studio": "Podcast",
   "art-gallery": "Galerie",
   // Untergrund
   parking: "Tiefgarage",
-  storage: "Lager-UG",
+  storage: "Kellerlager",
   "boiler-room": "Heizung",
   workshop: "Werkstatt",
   laundry: "Wäscherei",
@@ -260,12 +260,17 @@ const byCategory = computed(() => {
 });
 
 function effectiveCost(kind: RoomKind): number {
-  return Math.round(ROOM_SPECS[kind].cost * costMulFor(techMods.value, kind));
+  const scenarioMul = game.state.scenario?.rules.costMul ?? 1;
+  return Math.round(ROOM_SPECS[kind].cost * costMulFor(techMods.value, kind) * scenarioMul);
+}
+function isBanned(kind: RoomKind) {
+  return game.state.scenario?.rules.bannedKinds?.includes(kind) ?? false;
 }
 function isAffordable(kind: RoomKind) {
   return game.state.cash >= effectiveCost(kind);
 }
 function isUnlocked(kind: RoomKind) {
+  if (isBanned(kind)) return false;
   return isRoomUnlocked(game.state.unlockedNodes ?? [], kind);
 }
 function isStarter(kind: RoomKind) {
@@ -278,6 +283,9 @@ function fmt(v: number) {
   return `$${v}`;
 }
 function pick(kind: RoomKind) {
+  // Banned by the scenario — no tech node fixes that, so don't bounce the
+  // player into the tech tree.
+  if (isBanned(kind)) return;
   if (!isUnlocked(kind)) {
     // Locked? Send the player to the tech tree so they can do something about it.
     ui.openTechTree();
@@ -299,14 +307,15 @@ function tileTitle(kind: RoomKind, label: string): string {
   const cost = fmt(effectiveCost(kind));
   // Untergrund-Hinweis: zusätzliche Info im Tooltip, dass Aushubkosten je
   // Etage (+25% pro Tiefe) fällig werden.
-  const ugTag = spec.requiresUnderground
-    ? "\n⛏ Nur unter Floor 0 baubar (+25% Aushubkosten je Etage)"
-    : spec.singleton ? "\n☝ Nur 1× pro Tower" : "";
+  const ugTag =
+    (spec.requiresUnderground ? "\n⛏ Nur im Untergrund baubar (+25 % Aushubkosten je Etage)" : "") +
+    (spec.singleton ? "\n☝ Nur 1× pro Tower" : "");
+  if (isBanned(kind)) return `🚫 ${label} · in diesem Szenario verboten`;
   if (!isUnlocked(kind)) {
     const tech = nodeUnlockingRoom(kind);
     if (tech) return `🔒 ${label} · gesperrt\nFreischalten via Tech-Tree → ${tech.title}\n(Klick öffnet den Tech-Tree)${ugTag}`;
     if (spec.minStars > game.state.stars) {
-      return `🔒 ${label} · gesperrt\nBenötigt ★${spec.minStars} (du hast ★${game.state.stars})${ugTag}`;
+      return `🔒 ${label} · gesperrt\nBenötigt ${spec.minStars}★ (du hast ${game.state.stars}★)${ugTag}`;
     }
     return `🔒 ${label} · gesperrt${ugTag}`;
   }
@@ -510,11 +519,11 @@ const tooltipInfo = computed(() => {
             @blur="onItemLeave"
           >
             <span class="build-tile__icon" aria-hidden="true">{{ ICON[room.kind] }}</span>
+            <span class="build-tile__name">{{ SHORT[room.kind] }}</span>
             <span
               v-if="!isUnlocked(room.kind)"
-              class="build-tile__overlay"
-              title="Tech-Tree öffnen"
-            >⚛</span>
+              class="build-tile__cost build-tile__cost--locked"
+            >{{ isBanned(room.kind) ? "verboten" : "🔒 Tech" }}</span>
             <span
               v-else
               class="build-tile__cost"
@@ -659,6 +668,12 @@ const tooltipInfo = computed(() => {
 </template>
 
 <style scoped>
+/* Fade the last row so a cut-off tile reads as "scroll for more". */
+.build-menu__scroll {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  padding-bottom: 20px;
+}
+
 .build-menu__header-actions {
   display: flex;
   gap: 6px;

@@ -5,13 +5,26 @@ import NewTowerDialog from "../components/NewTowerDialog.vue";
 import RecoverDialog from "../components/RecoverDialog.vue";
 import RecoveryCodeDialog from "../components/RecoveryCodeDialog.vue";
 import SavesPanel from "../components/SavesPanel.vue";
+import ScenarioPicker from "../components/ScenarioPicker.vue";
+import AchievementsPanel from "../components/AchievementsPanel.vue";
+import { loadEarned } from "../lib/achievements.js";
+import { loadRecords } from "../lib/records.js";
 import StartScreenBg from "../components/StartScreenBg.vue";
 import { api, ApiError } from "../lib/api.js";
 import { useAudioStore } from "../stores/audio.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
 import { useUiStore } from "../stores/ui.js";
-import { createInitialState } from "@vibescraper/shared";
+import {
+  ACHIEVEMENTS,
+  createFounderState,
+  createInitialState,
+  createScenarioState,
+  dailyKey,
+  FOUNDERS,
+  type GameState,
+  type ScenarioDef,
+} from "@vibescraper/shared";
 
 const session = useSessionStore();
 const game = useGameStore();
@@ -44,6 +57,11 @@ onUnmounted(() => {
 
 const showSaves = ref(false);
 const showNewTower = ref(false);
+const showScenarios = ref(false);
+const showHall = ref(false);
+/** Read once per visit to the menu — the screen remounts after every run. */
+const earnedCount = Object.keys(loadEarned()).length;
+const dailyDone = loadRecords()[`daily-${dailyKey()}`] !== undefined;
 const showRecover = ref(false);
 const recoveryCode = ref<string | null>(null);
 /** Pending entry-into-game once the user has dismissed the recovery dialog. */
@@ -77,17 +95,31 @@ async function maybeOfferRecoveryCode() {
   }
 }
 
-async function createTower(name: string, seed: number) {
+function createTower(name: string, seed: number, founderId: string) {
+  const founder = FOUNDERS.find((f) => f.id === founderId);
+  return enterNewTower(name, founder ? createFounderState(founder, seed) : createInitialState(seed));
+}
+
+/** Scenario runs are ordinary saves — the rules travel inside the state. */
+function startScenario(def: ScenarioDef, seed: number) {
+  return enterNewTower(def.title, createScenarioState(def, seed));
+}
+
+async function enterNewTower(name: string, state: GameState) {
   try {
-    const state = createInitialState(seed);
     const res = await api.createSave(name, state);
     game.loadState(state);
     // Each freshly-built tower restarts the onboarding tutorial — even for
     // returning players who dismissed it on a previous tower. Loading an
     // existing save (loadSave) intentionally does NOT trigger this so a
     // veteran isn't bothered when continuing their main tower.
-    ui.tutorialReset();
+    // … except scenario runs: whoever picks a challenge is past onboarding,
+    // and the tutorial card would sit on top of the scenario HUD.
+    if (state.scenario && state.scenario.objectives.length > 0) ui.tutorialFinish();
+    else ui.tutorialReset();
+    ui.resetEndgameAck();
     showNewTower.value = false;
+    showScenarios.value = false;
     // Defer entering the game until the player has dismissed the recovery
     // dialog (if any) — the StartScreen needs to stay mounted while the
     // modal is open since it owns the modal.
@@ -169,29 +201,36 @@ function onImport() {
 
     <div class="start__logo">
       <h1>VIBESCRAPER</h1>
-      <div class="start__sub">a vertical empire, reimagined</div>
+      <div class="start__sub">dein Imperium in der Vertikalen</div>
     </div>
 
     <nav class="start__menu" role="menu">
+      <div class="start__menu-main">
       <button class="menu-btn menu-btn__primary" @click="showNewTower = true">
         Neuer Tower
         <small>von null beginnen</small>
+      </button>
+      <button class="menu-btn menu-btn__challenge" @click="showScenarios = true">
+        Szenarien
+        <small>{{ dailyDone ? "Tages-Lauf ✓ geschafft" : "Tages-Lauf wartet" }}</small>
       </button>
       <button class="menu-btn" @click="showSaves = true">
         Laden
         <small>gespeicherte Türme</small>
       </button>
-      <button class="menu-btn" @click="onImport">
-        Import
-        <small>JSON-Save laden</small>
+      <button class="menu-btn" @click="showHall = true">
+        Ruhmeshalle
+        <small>{{ earnedCount }} / {{ ACHIEVEMENTS.length }} Erfolge</small>
       </button>
-      <button class="menu-btn" @click="showRecover = true">
-        Code eingeben
-        <small>Türme von anderem Gerät</small>
-      </button>
+      </div>
+      <div class="start__menu-util">
+        <button class="menu-link" @click="onImport">JSON-Save importieren</button>
+        <span aria-hidden="true">·</span>
+        <button class="menu-link" @click="showRecover = true">Recovery-Code eingeben</button>
+      </div>
     </nav>
 
-    <div class="start__version">v0.0.1 · phase 0</div>
+    <div class="start__version">v0.1</div>
 
     <SavesPanel
       v-if="showSaves"
@@ -205,6 +244,14 @@ function onImport() {
       @close="showNewTower = false"
       @create="createTower"
     />
+
+    <ScenarioPicker
+      v-if="showScenarios"
+      @close="showScenarios = false"
+      @start="startScenario"
+    />
+
+    <AchievementsPanel v-if="showHall" @close="showHall = false" />
 
     <RecoverDialog
       v-if="showRecover"

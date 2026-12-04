@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { summarizeTower } from "@vibescraper/shared";
+import { computeTowerScore, summarizeTower } from "@vibescraper/shared";
 import { computed } from "vue";
 import { useGameStore } from "../stores/game.js";
 import { useUiStore } from "../stores/ui.js";
@@ -18,6 +18,7 @@ const game = useGameStore();
 const ui = useUiStore();
 
 const stats = computed(() => summarizeTower(game.state));
+const score = computed(() => computeTowerScore(game.state));
 
 function dismiss() {
   ui.dismissEndgame();
@@ -59,12 +60,25 @@ function dismiss() {
           <strong>{{ "★".repeat(stats.stars) }}</strong>
         </div>
         <div class="endgame__stat">
-          <small>Quests</small>
+          <small>Ziele</small>
           <strong>{{ stats.questsCompleted }}</strong>
         </div>
         <div class="endgame__stat">
           <small>Tech-Knoten</small>
           <strong>{{ stats.techNodesUnlocked }}</strong>
+        </div>
+      </section>
+
+      <section class="endgame__score">
+        <div class="endgame__grade">{{ score.grade }}</div>
+        <div class="endgame__score-main">
+          <small>Tower-Score</small>
+          <strong>{{ score.total.toLocaleString("en-US") }}</strong>
+          <div class="endgame__parts">
+            <span v-for="p in score.parts.filter((x) => x.points > 0)" :key="p.label">
+              {{ p.label }} <b>{{ p.points.toLocaleString("en-US") }}</b>
+            </span>
+          </div>
         </div>
       </section>
 
@@ -77,6 +91,41 @@ function dismiss() {
 </template>
 
 <style scoped>
+.endgame__score {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 4px 0 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 196, 81, 0.35);
+  background: linear-gradient(180deg, rgba(245, 196, 81, 0.1), rgba(245, 196, 81, 0.02));
+  text-align: left;
+}
+.endgame__grade {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--c-accent);
+  font-family: var(--font-display);
+  font-size: 34px;
+  color: var(--c-accent);
+  box-shadow: var(--gold-glow-strong);
+}
+.endgame__score-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.endgame__score-main small {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--c-text-dim);
+}
+.endgame__score-main strong { font-size: 26px; font-variant-numeric: tabular-nums; }
+.endgame__parts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--c-text-dim); }
+.endgame__parts b { color: var(--c-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
 .endgame__overlay {
   position: fixed;
   inset: 0;

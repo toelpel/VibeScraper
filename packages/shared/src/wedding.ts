@@ -48,6 +48,13 @@ export const WEDDING_GUEST_COUNT = 8;
 /** Cash bonus paid out when a wedding completes (the first one also flips `completedAt`). */
 export const WEDDING_PAYOUT = 500_000;
 
+/**
+ * Bonus for every wedding after the first. Deliberately small: weddings can
+ * be booked back to back, and at the full payout that was a $500k faucet
+ * every 5½ sim-hours.
+ */
+export const WEDDING_REPEAT_PAYOUT = 100_000;
+
 /** Find a cathedral suitable for hosting a wedding (the highest one). */
 export function findHostCathedral(rooms: readonly PlacedRoom[]): PlacedRoom | null {
   let best: PlacedRoom | null = null;
