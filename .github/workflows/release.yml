@@ -1,9 +1,12 @@
 name: Release
 
 # Push a tag like v1.0.0 to build the Windows app and publish a GitHub release.
+# A push to a release/** branch only builds (artifacts, no release), so the
+# Windows build can be tried before tagging.
 on:
   push:
     tags: ['v*']
+    branches: ['release/**']
   workflow_dispatch:
 
 permissions:
