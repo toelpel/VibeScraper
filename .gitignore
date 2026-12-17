@@ -34,8 +34,8 @@ Thumbs.db
 coverage/
 .nyc_output/
 
-# Docker volumes mounted locally
-.docker-data/
+# Desktop build (Rust)
+apps/desktop/src-tauri/target/
 
 # Claude Code local
 .claude/settings.local.json
@@ -45,3 +45,4 @@ coverage/
 playwright/.cache/
 test-results/
 playwright-report/
+.claude/scheduled_tasks.lock

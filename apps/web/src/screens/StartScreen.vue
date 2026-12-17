@@ -2,15 +2,13 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import MenuAudioToggle from "../components/MenuAudioToggle.vue";
 import NewTowerDialog from "../components/NewTowerDialog.vue";
-import RecoverDialog from "../components/RecoverDialog.vue";
-import RecoveryCodeDialog from "../components/RecoveryCodeDialog.vue";
 import SavesPanel from "../components/SavesPanel.vue";
 import ScenarioPicker from "../components/ScenarioPicker.vue";
 import AchievementsPanel from "../components/AchievementsPanel.vue";
 import { loadEarned } from "../lib/achievements.js";
 import { loadRecords } from "../lib/records.js";
 import StartScreenBg from "../components/StartScreenBg.vue";
-import { api, ApiError } from "../lib/api.js";
+import { saveDb as api } from "../lib/save-db.js";
 import { useAudioStore } from "../stores/audio.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
@@ -62,10 +60,6 @@ const showHall = ref(false);
 /** Read once per visit to the menu — the screen remounts after every run. */
 const earnedCount = Object.keys(loadEarned()).length;
 const dailyDone = loadRecords()[`daily-${dailyKey()}`] !== undefined;
-const showRecover = ref(false);
-const recoveryCode = ref<string | null>(null);
-/** Pending entry-into-game once the user has dismissed the recovery dialog. */
-let pendingEnter: { id: number; name: string; etag: string | null } | null = null;
 const toast = ref<string | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -73,26 +67,6 @@ function say(msg: string) {
   toast.value = msg;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (toast.value = null), 2600);
-}
-
-/**
- * Try to mint a recovery code for the current player. Silent when the player
- * is already registered (409) — we never resurface the code after the first
- * showing because we only have its hash. Surfaced inline as a modal because
- * losing the only copy of localStorage means losing the tower.
- */
-async function maybeOfferRecoveryCode() {
-  try {
-    const me = await api.player.me();
-    if (me.hasRecoveryCode) return;
-    const res = await api.player.register();
-    recoveryCode.value = res.recoveryCode;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 409) return;
-    // Non-fatal — the player can still play; the code can be regenerated
-    // later via a future settings panel. We just log and move on.
-    console.warn("recovery code registration failed:", e);
-  }
 }
 
 function createTower(name: string, seed: number, founderId: string) {
@@ -120,36 +94,9 @@ async function enterNewTower(name: string, state: GameState) {
     ui.resetEndgameAck();
     showNewTower.value = false;
     showScenarios.value = false;
-    // Defer entering the game until the player has dismissed the recovery
-    // dialog (if any) — the StartScreen needs to stay mounted while the
-    // modal is open since it owns the modal.
-    await maybeOfferRecoveryCode();
-    if (recoveryCode.value) {
-      pendingEnter = { id: res.id, name, etag: res.etag ?? null };
-    } else {
-      session.enterGame(res.id, name, res.etag ?? null);
-    }
+    session.enterGame(res.id, name, res.etag ?? null);
   } catch (e) {
     say(e instanceof Error ? e.message : "Fehler beim Erstellen");
-  }
-}
-
-function dismissRecoveryDialog() {
-  recoveryCode.value = null;
-  if (pendingEnter) {
-    session.enterGame(pendingEnter.id, pendingEnter.name, pendingEnter.etag);
-    pendingEnter = null;
-  }
-}
-
-async function onRecovered(_playerId: string) {
-  showRecover.value = false;
-  say("Willkommen zurück — Türme übernommen.");
-  // Refresh the saves list against the new identity so the panel doesn't
-  // show the empty state from the previous browser-local UUID.
-  if (showSaves.value) {
-    const { useSavesStore } = await import("../stores/saves.js");
-    await useSavesStore().refresh();
   }
 }
 
@@ -179,13 +126,12 @@ function onImport() {
       const text = await file.text();
       const parsed = JSON.parse(text) as { name?: string; state?: unknown };
       const name = typeof parsed.name === "string" ? parsed.name : file.name.replace(/\.json$/i, "");
-      const res = await api.createSave(name, parsed.state as never);
+      await api.createSave(name, parsed.state as never);
       say(`Import ok — "${name}"`);
       if (showSaves.value) {
         const { useSavesStore } = await import("../stores/saves.js");
         await useSavesStore().refresh();
       }
-      void res;
     } catch (e) {
       say(e instanceof Error ? e.message : "Import fehlgeschlagen");
     }
@@ -226,11 +172,11 @@ function onImport() {
       <div class="start__menu-util">
         <button class="menu-link" @click="onImport">JSON-Save importieren</button>
         <span aria-hidden="true">·</span>
-        <button class="menu-link" @click="showRecover = true">Recovery-Code eingeben</button>
+        <span class="menu-note">Spielstände liegen lokal in diesem Browser — exportiere sie zur Sicherung.</span>
       </div>
     </nav>
 
-    <div class="start__version">v0.1</div>
+    <div class="start__version">v1.0.0</div>
 
     <SavesPanel
       v-if="showSaves"
@@ -252,18 +198,6 @@ function onImport() {
     />
 
     <AchievementsPanel v-if="showHall" @close="showHall = false" />
-
-    <RecoverDialog
-      v-if="showRecover"
-      @close="showRecover = false"
-      @recovered="onRecovered"
-    />
-
-    <RecoveryCodeDialog
-      v-if="recoveryCode"
-      :code="recoveryCode"
-      @close="dismissRecoveryDialog"
-    />
 
     <div v-if="toast" class="toast">{{ toast }}</div>
   </section>

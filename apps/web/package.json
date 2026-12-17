@@ -1,6 +1,6 @@
 {
   "name": "@vibescraper/web",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,9 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/limelight": "^5.3.1",
     "@vibescraper/shared": "workspace:*",
     "@vue/devtools-api": "^8.2.1",
     "midi-writer-js": "^3.2.1",

@@ -185,7 +185,7 @@ async function boot(): Promise<void> {
   state.synthGain = synthGain;
 
   // Load the AudioWorklet processor
-  await ctx.audioWorklet.addModule("/spessasynth_processor.min.js");
+  await ctx.audioWorklet.addModule(`${import.meta.env.BASE_URL}spessasynth_processor.min.js`);
 
   // Create synth + connect
   const synth = new WorkletSynthesizer(ctx);
@@ -194,7 +194,7 @@ async function boot(): Promise<void> {
   state.synth = synth;
 
   // Fetch + load the SoundFont (large — first load takes a few seconds)
-  const sfResp = await fetch("/audio/soundfont.sf3");
+  const sfResp = await fetch(`${import.meta.env.BASE_URL}audio/soundfont.sf3`);
   if (!sfResp.ok) throw new Error(`Failed to fetch SoundFont: ${sfResp.status}`);
   const sfBuf = await sfResp.arrayBuffer();
   await synth.soundBankManager.addSoundBank(sfBuf, "main");

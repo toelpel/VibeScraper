@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NEW_TOWER_START_TICK } from "@vibescraper/shared";
 import { computed, onMounted } from "vue";
-import { api } from "../lib/api.js";
+import { saveDb as api } from "../lib/save-db.js";
 import { useSavesStore } from "../stores/saves.js";
 
 const emit = defineEmits<{
@@ -90,7 +90,8 @@ async function onExport(id: number, name: string) {
     <div v-if="saves.loading" class="saves-list__empty">laden …</div>
     <div v-else-if="saves.error" class="saves-list__empty">
       Fehler: {{ saves.error }}<br /><br />
-      Läuft der API-Server? <code>pnpm --filter @vibescraper/api dev</code>
+      Der Browser erlaubt keinen lokalen Speicher (IndexedDB) — im privaten
+      Modus ist er oft gesperrt.
     </div>
     <div v-else-if="!hasSaves" class="saves-list__empty">
       Noch keine Saves.<br />Starte einen neuen Tower, um hier etwas zu sehen.

@@ -18,7 +18,7 @@ import {
   computeTechModifiers,
 } from "@vibescraper/shared";
 import { computed } from "vue";
-import { api } from "../../lib/api.js";
+import { saveDb as api } from "../../lib/save-db.js";
 import { useClockStore, type SimSpeed } from "../../stores/clock.js";
 import { useGameStore } from "../../stores/game.js";
 import { useSessionStore } from "../../stores/session.js";

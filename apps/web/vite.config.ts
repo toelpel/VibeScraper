@@ -3,18 +3,11 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [vue()],
+  // Relative asset URLs: the same build runs from a GitHub Pages subpath
+  // (/VibeScraper/) and from the desktop app's local origin.
+  base: "./",
   server: {
     port: 5173,
-    proxy: {
-      "/api": {
-        target: "http://localhost:3000",
-        changeOrigin: true,
-      },
-      "/health": {
-        target: "http://localhost:3000",
-        changeOrigin: true,
-      },
-    },
   },
   build: {
     target: "es2022",

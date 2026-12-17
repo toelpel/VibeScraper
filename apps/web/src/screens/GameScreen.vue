@@ -32,7 +32,7 @@ import { useViewport } from "../composables/use-viewport.js";
 import { useAudioStore } from "../stores/audio.js";
 import { usePhotoStore } from "../stores/photo.js";
 import { useUiStore } from "../stores/ui.js";
-import { api, ConflictError } from "../lib/api.js";
+import { saveDb as api, ConflictError } from "../lib/save-db.js";
 import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";
@@ -390,7 +390,31 @@ onMounted(() => {
   autosaveTimer = setInterval(() => {
     void runAutosave();
   }, 20_000);
+  // Saves are local now, so a write is cheap — also save the moment the tab
+  // is hidden or the (desktop) window closes, instead of losing up to 20 s.
+  document.addEventListener("visibilitychange", saveWhenHidden);
+  window.addEventListener("pagehide", saveOnExit);
 });
+
+function saveWhenHidden() {
+  if (document.visibilityState === "hidden") saveOnExit();
+}
+
+/** Synchronous write for hide/close — the async autosave would not finish. */
+function saveOnExit() {
+  if (session.activeSaveId == null) return;
+  const sig = autosaveSignature();
+  if (sig === lastSavedSignature) return;
+  try {
+    const rev = api.flushOnExit(session.activeSaveId, game.state);
+    if (rev) {
+      session.setEtag(rev);
+      lastSavedSignature = sig;
+    }
+  } catch {
+    // The page is going away; nothing useful to do with the error.
+  }
+}
 
 /**
  * Cheap dirty-check signature. The autosave loop skips the network round-trip
@@ -406,9 +430,9 @@ function autosaveSignature(): string {
 
 let lastSavedSignature = "";
 // Mutex against overlapping autosaves. setInterval doesn't await our async
-// handler, so if a PUT runs longer than the interval (large save state, slow
-// DB, sleepy laptop) two requests would race with the same If-Match — the
-// loser would 412 even though the user only has one tab.
+// handler, and the hide/close hooks can fire mid-write; two writes with the
+// same revision would race and the loser would be refused as a conflict even
+// though the user only has one tab.
 let autosaveInFlight = false;
 
 async function runAutosave() {
@@ -425,12 +449,12 @@ async function runAutosave() {
     lastSavedSignature = sig;
   } catch (e) {
     if (e instanceof ConflictError) {
-      // Adopt the server's current etag so the next tick can retry. Don't
+      // Adopt the slot's current revision so the next tick can retry. Don't
       // halt and don't toast — overlapping autosaves from this same tab
       // are the only realistic cause and the next attempt will succeed.
       if (e.currentEtag) session.setEtag(e.currentEtag);
     }
-    // Other errors (network blip, 5xx) — silently retry next tick.
+    // Other errors (storage briefly unavailable) — silently retry next tick.
   } finally {
     autosaveInFlight = false;
   }
@@ -439,6 +463,8 @@ async function runAutosave() {
 onUnmounted(() => {
   window.removeEventListener("keydown", onGlobalKey);
   if (autosaveTimer) clearInterval(autosaveTimer);
+  document.removeEventListener("visibilitychange", saveWhenHidden);
+  window.removeEventListener("pagehide", saveOnExit);
   clock.pause();
 });
 </script>

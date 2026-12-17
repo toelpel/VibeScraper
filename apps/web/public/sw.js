@@ -5,8 +5,10 @@
 // navigation, and stale-while-revalidate for everything else.
 //
 // Bump CACHE_VERSION when shipping a release that needs old caches purged.
-const CACHE_VERSION = "vibescraper-v1";
-const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest"];
+const CACHE_VERSION = "vibescraper-v2";
+// Relative to the worker's own URL, so the game also works under a subpath
+// (GitHub Pages serves it from /<repo>/).
+const APP_SHELL = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -31,8 +33,6 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  // Don't intercept the API — it's stateful and live-only.
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/health")) return;
   // Cross-origin (Google Fonts, etc.): let the browser handle it.
   if (url.origin !== self.location.origin) return;
 
@@ -45,7 +45,7 @@ self.addEventListener("fetch", (event) => {
           caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match("/index.html").then((r) => r ?? Response.error())),
+        .catch(() => caches.match("./index.html").then((r) => r ?? Response.error())),
     );
     return;
   }

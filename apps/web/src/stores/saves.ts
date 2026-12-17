@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { api, type SaveSummary } from "../lib/api.js";
+import { saveDb as api, type SaveSummary } from "../lib/save-db.js";
 
 export const useSavesStore = defineStore("saves", () => {
   const list = ref<SaveSummary[]>([]);

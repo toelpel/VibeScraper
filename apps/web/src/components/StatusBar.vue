@@ -20,7 +20,7 @@ import {
 } from "@vibescraper/shared";
 import { computed } from "vue";
 import { ROOM_DISPLAY } from "../data/room-display.js";
-import { api } from "../lib/api.js";
+import { saveDb as api } from "../lib/save-db.js";
 import { useClockStore } from "../stores/clock.js";
 import { useGameStore } from "../stores/game.js";
 import { useSessionStore } from "../stores/session.js";

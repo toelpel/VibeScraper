@@ -1,0 +1,13 @@
+{
+  "name": "@vibescraper/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Windows desktop shell (Tauri) around the static web build.",
+  "scripts": {
+    "tauri": "tauri",
+    "desktop:build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

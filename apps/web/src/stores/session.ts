@@ -8,9 +8,9 @@ export const useSessionStore = defineStore("session", () => {
   const activeSaveId = ref<number | null>(null);
   const activeSaveName = ref<string | null>(null);
   /**
-   * Strong ETag from the most recent server response for `activeSaveId`. The
-   * autosave loop sends it as `If-Match` so two browser tabs can't silently
-   * stomp on each other. Null if we don't have one yet.
+   * Revision token of the last write this tab made to `activeSaveId` (see
+   * `lib/save-db.ts`). The autosave loop passes it back so two browser tabs
+   * can't silently stomp on each other. Null if we don't have one yet.
    */
   const activeSaveEtag = ref<string | null>(null);
 

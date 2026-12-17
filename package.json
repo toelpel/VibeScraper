@@ -1,25 +1,21 @@
 {
   "name": "vibescraper",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
-  "description": "VibeScraper — a modern browser remake of SimTower (1994).",
+  "description": "VibeScraper — a browser tower-building sim, homage to SimTower (1994).",
   "packageManager": "pnpm@11.24.0",
   "engines": {
     "node": ">=26"
   },
   "scripts": {
-    "setup": "pnpm install && pnpm --filter @vibescraper/shared build && pnpm db:up",
     "dev": "pnpm --filter @vibescraper/shared build && pnpm -r --parallel --stream run dev",
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
-    "typecheck": "pnpm --filter @vibescraper/shared build && pnpm -r run typecheck",
-    "db:up": "docker compose -f docker-compose.dev.yml up -d",
-    "db:down": "docker compose -f docker-compose.dev.yml down",
-    "db:migrate": "pnpm --filter @vibescraper/api db:migrate",
-    "db:reset": "docker compose -f docker-compose.dev.yml down -v && pnpm db:up"
+    "typecheck": "pnpm --filter @vibescraper/shared build && pnpm -r run typecheck"
   },
   "devDependencies": {
     "playwright": "1.66.0",
     "typescript": "^5.6.3"
-  }
+  },
+  "license": "MIT"
 }

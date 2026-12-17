@@ -1,6 +1,14 @@
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
+// Fonts are bundled, not fetched from Google: the game must run offline
+// (desktop build) and should not call out to third parties.
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/limelight/400.css";
+import "@fontsource/jetbrains-mono/500.css";
 import "./styles/main.css";
 
 const pinia = createPinia();

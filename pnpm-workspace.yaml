@@ -11,13 +11,6 @@ overrides:
   # einer Major-Version, die den Web-Build bricht. Der Pin muss zur
   # lib-Version passen und wird mit ihr zusammen angehoben, nie einzeln.
   spessasynth_core: 4.4.16
-  # drizzle-kit haengt auch in 0.31.10 noch am deprecated
-  # @esbuild-kit/esm-loader, der esbuild auf 0.18.20 festnagelt (GHSA fuer
-  # <=0.24.2). @esbuild-kit nutzt esbuild nur zum Transpilieren von
-  # drizzle.config.ts, nie als Dev-Server — der Override auf 0.25.x ist
-  # verifiziert (drizzle-kit generate laeuft). Entfernen, sobald drizzle-kit
-  # auf tsx umgestellt hat.
-  "@esbuild-kit/core-utils>esbuild": ^0.25.12
 
 # pnpm 11 setzt strictDepBuilds standardmaessig auf true: ein Install bricht
 # mit ERR_PNPM_IGNORED_BUILDS ab, solange ein Postinstall-Script weder

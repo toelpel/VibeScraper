@@ -291,6 +291,10 @@ body.photo-mode-active .app-shell > :not(.tower-canvas):not(.photo-mode) {
   transition: color 180ms ease;
 }
 .menu-link:hover { color: var(--c-accent); }
+.menu-note {
+  font-size: 11px;
+  color: var(--c-text-mute);
+}
 
 .menu-btn {
   position: relative;
