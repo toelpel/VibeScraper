@@ -2,27 +2,30 @@
 
 A modern browser-based homage to Yoot Saito's **SimTower** (1994). Faithful to the original's charm (2D cross-section view, pixel aesthetic, tick-based sim), but with modern polish — WebGL rendering, smooth animations, responsive UI.
 
+> **Status (2026-12): finished and open-sourced, no longer actively developed.** v1.0.0 removed the Fastify/Postgres backend: the game is a static client, saves live in IndexedDB (`apps/web/src/lib/save-db.ts`), it ships via GitHub Pages and as a Tauri Windows app. The roadmap below is history.
+
 > Project codename during development: **SimTowerVibe** (vibe-coded SimTower remake). Renamed to **VibeScraper** in 2026-04. Some historical artefacts in `.claude/plans/` and persistent memory still use the old name; that is intentional — they are frozen-in-time docs.
 
 ## Tech Stack
 
 - **Monorepo:** pnpm workspaces
 - **Frontend (`apps/web`):** Vue 3 + TypeScript + Vite + **Pixi.js v8** (WebGL 2D). Pinia for state. Vue handles UI chrome (menus, HUD, modals); Pixi handles the tower canvas.
-- **Backend (`apps/api`):** Fastify + TypeScript. Drizzle ORM. Postgres 16.
-- **Shared (`packages/shared`):** Domain types and pure logic usable on both sides (e.g. save-game schema, economy formulas).
-- **Tests:** Vitest. 166 unit tests in `packages/shared`, 42 API integration tests in `apps/api` (real Fastify + real Postgres).
-- **Runtime:** Node.js 26+ (LTS ab 2026-10-28; Node 24 "Krypton" ist ab 2026-10-20 nur noch Maintenance). CI, beide Dockerfiles, `.nvmrc`, `engines` und `@types/node` bewegen sich gemeinsam.
-- **Prod:** Docker Compose, multi-stage builds. Dev: native node + Postgres-in-Docker.
+- **Desktop (`apps/desktop`):** Tauri 2 shell around `apps/web/dist` for the Windows release. Needs Rust + MSVC to build; CI builds it on `windows-latest`.
+- **Shared (`packages/shared`):** Domain types and pure game logic (save-game schema, economy formulas, simulation rules).
+- **Saves:** IndexedDB in the browser (`apps/web/src/lib/save-db.ts`). No server, no accounts.
+- **Tests:** Vitest. 166 unit tests in `packages/shared`.
+- **Runtime:** Node.js 26+. CI, `.nvmrc`, `engines` und `@types/node` bewegen sich gemeinsam.
+- **Prod:** static build. GitHub Pages on every push to `main`; a `v*` tag builds the Windows app and publishes a GitHub release.
 
 ## Directory Layout
 
 ```
 apps/
   web/      Vue + Pixi.js client
-  api/      Fastify server
+  desktop/  Tauri shell (Windows release)
 packages/
   shared/   Shared types & domain logic
-docker/     Dockerfiles
+docs/       README screenshots (scripts/readme-screenshots.mjs)
 ```
 
 ## Conventions
@@ -47,62 +50,44 @@ docker/     Dockerfiles
 - Versioned: every save carries `schemaVersion`. Migrations in `packages/shared/migrations`.
 
 ### Tests
-Two suites, both Vitest, both run by `pnpm -r run test`:
-
-- **`packages/shared/src/__tests__/`** — 166 unit tests over the pure domain
-  logic (save migrations, economy, elevator routing, tech-tree DAG, calendar,
-  room rules, scenarios/challenges, achievements). No I/O, no fixtures. `packages/shared` runs **without**
-  `--passWithNoTests`, so a deleted suite turns CI red instead of green.
-- **`apps/api/src/__tests__/`** — 42 integration tests that drive the real
-  Fastify app against real Postgres via `app.inject()`. Covers saves CRUD,
-  ETag/`If-Match` conflicts, cross-player isolation, the recovery-code flow,
-  CORS preflights and the rate limiter.
-
-Run the API suite locally:
-```bash
-pnpm --filter @vibescraper/api test:db:up    # throwaway Postgres on :55433
-pnpm --filter @vibescraper/api test
-pnpm --filter @vibescraper/api test:db:down
-```
-The suite picks its database itself (`:5432` under `CI`, `:55433` locally) and
-reads **only** `TEST_DATABASE_URL` as an override — never `DATABASE_URL`,
-because it `TRUNCATE`s tables and must never touch a dev database.
-
-**Why the API suite exists:** three defects reached or nearly reached `main`
-that typecheck and build both waved through — a removed module subpath that
-only crashed at boot, `@fastify/cors` narrowing its default methods so PUT and
-DELETE preflights would fail, and a rate limiter answering 500 instead of 429.
-Static checks cannot see any of those. When touching the API, add a test at
-that layer rather than trusting a green build.
+`pnpm -r run test` runs the 166 Vitest unit tests in
+`packages/shared/src/__tests__/` over the pure domain logic (save migrations,
+economy, elevator routing, tech-tree DAG, calendar, room rules,
+scenarios/challenges, achievements). No I/O, no fixtures. `packages/shared`
+runs **without** `--passWithNoTests`, so a deleted suite turns CI red.
 
 **Why the save forward-compat suite exists:** the nested schemas in
 `save-io.ts` use `z.looseObject` so a save written by a *newer* build keeps
 fields this client has never heard of — drop them and an older tab destroys
-the player's data on its next autosave. Nothing about the schema shows whether
-it strips or keeps, and neither typecheck nor build can see the difference, so
-a zod bump could silently flip it. If you touch those schemas, check the
+the player's data on its next autosave. If you touch those schemas, check the
 mutation still bites: swap `z.looseObject` for `z.object` and exactly the four
 passthrough cases must go red.
 
-Both `tsconfig.build.json` files exclude `src/__tests__/**` from emit — tests
-must not land in `dist/` or the prod image. The typecheck still covers them.
+`packages/shared/tsconfig.build.json` excludes `src/__tests__/**` from emit.
+
+**Saves:** `lib/save-db.ts` keeps the contract the old server had: every write
+goes through `loadGameState` (validate + migrate), and each slot carries a
+revision token so a second tab's stale write is refused (`ConflictError`).
+Hiding or closing the page triggers `flushOnExit`, a synchronous blind put —
+the regular read-then-write would not finish during unload.
 
 ### Dependencies
 pnpm is pinned in `packageManager` (root `package.json`) and mirrored in
-`PNPM_VERSION` in `.github/workflows/ci.yml` — **both move together**. The
-Dockerfiles need no change: they call bare `pnpm` via Corepack, which follows
-`packageManager` on its own. Since Node 25 Corepack is no longer part of the
-Node distribution or the official `node:*` images. Both Dockerfiles (and
-every fresh local Node install) run `npm install -g corepack` before
-`corepack enable`. A `node:26-alpine` image without that step fails at build
-time with `corepack: not found` — and PR CI cannot see it, because the Docker
-jobs only run on pushes to `main`.
+`PNPM_VERSION` in both `.github/workflows/ci.yml` and `release.yml` — **all
+three move together**. Since Node 25 Corepack is no longer part of the Node
+distribution: every fresh local Node install runs `npm install -g corepack`
+before `corepack enable`.
 
 - **All pnpm settings live in `pnpm-workspace.yaml`.** Since pnpm 11 the
   `pnpm` field in `package.json` is no longer read — a stray `pnpm.overrides`
   there is silently ignored, and both of ours are load-bearing. Each override
   carries a comment saying **why** it exists and **when** it may go; an
   undocumented override is indistinguishable from a mistake.
+- Fonts come from `@fontsource/*` (imported in `main.ts`), not Google Fonts:
+  the desktop build must work offline.
+- `vite.config.ts` sets `base: "./"`: the same build runs under the Pages
+  subpath `/VibeScraper/` and from Tauri's local origin. Public assets must be
+  referenced relative or via `import.meta.env.BASE_URL`, never as `/foo`.
 - `allowBuilds` in the same file is not a mute button. pnpm 11 defaults
   `strictDepBuilds` to true, so an install fails with `ERR_PNPM_IGNORED_BUILDS`
   until every postinstall script is explicitly allowed or blocked. Read the
@@ -116,43 +101,25 @@ jobs only run on pushes to `main`.
 - `apps/web/public/spessasynth_processor.min.js` is copied from the installed
   package by `scripts/sync-worklet.mjs`, wired into `dev` and `build`. Never
   hand-edit it; it drifted silently once already.
-- Dependabot config lives in `.github/dependabot.yml` and uses
-  `directory: "/"` — the workspace root. Anything narrower misses the root
-  `pnpm-lock.yaml` and produces PRs that cannot pass `--frozen-lockfile`.
+- Dependabot version updates were switched off with the 1.0 release.
 
 ## Local Dev
 
 ```bash
-pnpm setup     # install + start Postgres (one-shot bootstrap)
-pnpm dev       # web + api in parallel; API auto-migrates on boot
-```
-
-Reset the dev DB to a clean slate:
-```bash
-pnpm db:reset  # destroys the dev volume; next API boot re-applies migrations
+pnpm install
+pnpm dev       # builds packages/shared, then starts Vite
 ```
 
 Run everything CI runs, in CI's order:
 ```bash
-pnpm --filter @vibescraper/shared build   # the other packages typecheck against dist/
+pnpm --filter @vibescraper/shared build   # the web app typechecks against dist/
 pnpm -r run typecheck
-pnpm --filter @vibescraper/api test:db:up # the API suite needs a database
 pnpm -r run test
 pnpm -r run build
 ```
 
-`drizzle-kit generate` diffs the schema against the snapshot chain in
-`apps/api/src/db/migrations/meta/`. **Every** migration needs its snapshot —
-a hand-written `.sql` without one breaks the chain, and the next `generate`
-then emits a migration that re-creates existing tables.
-
-## Prod
-
-```bash
-docker compose up -d --build
-```
-
-Serves web via API's static route (or a separate static container — TBD when we pick a host).
+Windows app (needs Rust + MSVC): `pnpm --filter @vibescraper/desktop desktop:build`
+after building shared and web.
 
 ## Reference: Original SimTower mechanics
 
@@ -267,8 +234,7 @@ evidence that a dependency bump is safe. Established the hard way, 2026-08:
 - A CI run reported green against an outdated base; the same tree failed once
   merged into current `main`. Trust a local merge + verify over a PR's badge.
 
-So: **boot the thing.** `pnpm --filter @vibescraper/api test` for API changes,
-and for renderer/store changes launch the app and check the browser console —
+So: **boot the thing.** For renderer/store changes launch the app and check the browser console —
 zero errors, and confirm the sim actually advances (cash changes, clock moves),
 not merely that the page mounts.
 
